@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 
 use crate::command_palette::{PaletteCommand, render_command_palette};
+use crate::settings_modal::{SettingsAction, render_settings_modal};
 use crate::state::{TelemetryEntity, TelemetryState};
 use crate::theme::ThemePalette;
 use crate::tray::TrayCapabilities;
@@ -37,6 +38,7 @@ pub struct WorkspaceView {
     search_query: String,
     palette_open: bool,
     palette_query: String,
+    settings_open: bool,
     tray_caps: TrayCapabilities,
 }
 
@@ -65,6 +67,7 @@ impl WorkspaceView {
             search_query: String::new(),
             palette_open: false,
             palette_query: String::new(),
+            settings_open: false,
             tray_caps,
         }
     }
@@ -95,7 +98,23 @@ impl WorkspaceView {
             PaletteCommand::ToggleTheme => {
                 self.telemetry.update(cx, |s, cx| s.toggle_theme(cx));
             }
+            PaletteCommand::OpenSettings => {
+                self.settings_open = true;
+            }
         }
+        cx.notify();
+    }
+
+    fn apply_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
+        self.telemetry.update(cx, |state, cx| match action {
+            SettingsAction::SampleIntervalMs(ms) => state.set_sample_interval_ms(ms, cx),
+            SettingsAction::AdaptiveHighRefresh(enabled) => {
+                state.set_adaptive_high_refresh(enabled, cx);
+            }
+            SettingsAction::DarkMode(dark) => state.set_dark_mode(dark, cx),
+            SettingsAction::CloseToTray(enabled) => state.set_close_to_tray(enabled, cx),
+            SettingsAction::McpEnabled(enabled) => state.set_mcp_enabled(enabled, cx),
+        });
         cx.notify();
     }
 
@@ -114,7 +133,32 @@ impl WorkspaceView {
         if ctrl_or_cmd && key.eq_ignore_ascii_case("k") {
             self.palette_open = !self.palette_open;
             self.palette_query.clear();
+            if self.palette_open {
+                self.settings_open = false;
+            }
             cx.notify();
+            return;
+        }
+
+        if ctrl_or_cmd
+            && (key == ","
+                || key.eq_ignore_ascii_case("comma")
+                || ev.keystroke.key_char.as_deref() == Some(","))
+        {
+            self.settings_open = !self.settings_open;
+            if self.settings_open {
+                self.palette_open = false;
+                self.palette_query.clear();
+            }
+            cx.notify();
+            return;
+        }
+
+        if self.settings_open {
+            if key == "escape" {
+                self.settings_open = false;
+                cx.notify();
+            }
             return;
         }
 
@@ -269,6 +313,7 @@ impl WorkspaceView {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.palette_open = true;
                                     this.palette_query.clear();
+                                    this.settings_open = false;
                                     cx.notify();
                                 }))
                                 .child("Ctrl+K"),
@@ -539,6 +584,7 @@ impl WorkspaceView {
         let state = self.telemetry.read(cx);
         let is_frozen = state.is_frozen;
         let is_dark = state.dark_mode;
+        let settings_open = self.settings_open;
         let page_title = match state.active_page {
             ActivePage::Processes => "应用与进程",
             ActivePage::Performance => "性能与时间轴",
@@ -654,6 +700,39 @@ impl WorkspaceView {
                                 this.telemetry.update(cx, |s, cx| s.toggle_theme(cx));
                             }))
                             .child(if is_dark { "☀" } else { "☾" }),
+                    )
+                    // Settings / Preferences button (Ctrl+,)
+                    .child(
+                        div()
+                            .id("header-settings-btn")
+                            .w(px(28.0))
+                            .h(px(28.0))
+                            .rounded(px(8.0))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .bg(if settings_open {
+                                theme.row_selected
+                            } else {
+                                gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
+                            })
+                            .text_size(px(13.0))
+                            .text_color(if settings_open {
+                                theme.accent
+                            } else {
+                                theme.text_secondary
+                            })
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.settings_open = !this.settings_open;
+                                if this.settings_open {
+                                    this.palette_open = false;
+                                    this.palette_query.clear();
+                                }
+                                cx.notify();
+                            }))
+                            .child("⚙"),
                     )
                     // Top-Right Linux Modern CSD Window Controls (Minimize ─, Maximize □, Close ✕)
                     .child(
@@ -824,6 +903,28 @@ impl Render for WorkspaceView {
                 move |cmd, _window, cx| {
                     let _ = entity_select.update(cx, |this, cx| {
                         this.execute_palette_command(cmd, cx);
+                    });
+                },
+            ));
+        }
+
+        if self.settings_open {
+            let current_settings = self.telemetry.read(cx).hub.settings();
+            let entity_close = cx.entity().downgrade();
+            let entity_action = cx.entity().downgrade();
+            root = root.child(render_settings_modal(
+                &current_settings,
+                self.tray_caps,
+                &theme,
+                move |_window, cx| {
+                    let _ = entity_close.update(cx, |this, cx| {
+                        this.settings_open = false;
+                        cx.notify();
+                    });
+                },
+                move |action, _window, cx| {
+                    let _ = entity_action.update(cx, |this, cx| {
+                        this.apply_settings_action(action, cx);
                     });
                 },
             ));

@@ -1,4 +1,5 @@
 mod command_palette;
+mod settings_modal;
 mod state;
 mod theme;
 mod tray;

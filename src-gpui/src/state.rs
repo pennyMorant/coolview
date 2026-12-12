@@ -136,10 +136,13 @@ impl TelemetryState {
     }
 
     /// Adaptive high-refresh rule:
-    /// True ONLY when Performance page is active, window is focused, not frozen,
-    /// and running on AC power (or desktop with no battery).
+    /// True ONLY when enabled in preferences, Performance page is active, window is focused,
+    /// not frozen, and running on AC power (or desktop with no battery).
     pub fn should_use_high_refresh(&self, window_active: bool) -> bool {
-        if self.active_page != ActivePage::Performance || !window_active || self.effective_frozen()
+        if !self.hub.settings().adaptive_high_refresh
+            || self.active_page != ActivePage::Performance
+            || !window_active
+            || self.effective_frozen()
         {
             return false;
         }
@@ -177,8 +180,56 @@ impl TelemetryState {
         cx.notify();
     }
 
+    pub fn set_dark_mode(&mut self, dark_mode: bool, cx: &mut Context<Self>) {
+        self.dark_mode = dark_mode;
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.dark_mode = dark_mode;
+        }) {
+            tracing::warn!("failed to persist dark_mode setting: {err}");
+        }
+        cx.notify();
+    }
+
     pub fn toggle_theme(&mut self, cx: &mut Context<Self>) {
-        self.dark_mode = !self.dark_mode;
+        self.set_dark_mode(!self.dark_mode, cx);
+    }
+
+    pub fn set_sample_interval_ms(&mut self, ms: u64, cx: &mut Context<Self>) {
+        let clamped = ms.clamp(250, 10_000);
+        self.sample_interval_ms = clamped;
+        self.hub.set_sample_interval_ms(clamped);
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.sample_interval_ms = clamped;
+        }) {
+            tracing::warn!("failed to persist sample_interval_ms setting: {err}");
+        }
+        cx.notify();
+    }
+
+    pub fn set_adaptive_high_refresh(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.adaptive_high_refresh = enabled;
+        }) {
+            tracing::warn!("failed to persist adaptive_high_refresh setting: {err}");
+        }
+        cx.notify();
+    }
+
+    pub fn set_close_to_tray(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.close_to_tray = enabled;
+        }) {
+            tracing::warn!("failed to persist close_to_tray setting: {err}");
+        }
+        cx.notify();
+    }
+
+    pub fn set_mcp_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.mcp_enabled = enabled;
+        }) {
+            tracing::warn!("failed to persist mcp_enabled setting: {err}");
+        }
         cx.notify();
     }
 

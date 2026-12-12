@@ -1,0 +1,118 @@
+name: Release Linux Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  release-linux-x86_64:
+    name: Build Linux Packages (x86_64)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Linux system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential \
+            pkg-config \
+            curl \
+            desktop-file-utils \
+            file \
+            rpm \
+            libfontconfig1-dev \
+            libfreetype6-dev \
+            libssl-dev \
+            libvulkan-dev \
+            libwayland-dev \
+            libxcb1-dev \
+            libxcb-render0-dev \
+            libxcb-shape0-dev \
+            libxcb-xfixes0-dev \
+            libxkbcommon-dev \
+            libxkbcommon-x11-dev
+
+      - name: Install Rust stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build Coolview release binary
+        run: cargo build --release -p coolview
+
+      - name: Install cargo-deb and cargo-generate-rpm
+        run: cargo install --locked cargo-deb cargo-generate-rpm
+
+      - name: Package Debian/Ubuntu (.deb)
+        run: cargo deb -p coolview --no-build
+
+      - name: Package Fedora/RHEL/openSUSE (.rpm)
+        run: cargo generate-rpm -p src-gpui
+
+      - name: Package Universal AppImage (.AppImage)
+        run: |
+          chmod +x packaging/build-appimage.sh
+          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./packaging/build-appimage.sh
+
+      - name: Assemble release artifacts and SHA256SUMS.txt
+        run: |
+          mkdir -p dist
+
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF#refs/tags/v}"
+          else
+            VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          fi
+
+          # Copy .deb, .rpm, and .AppImage into dist/
+          cp target/debian/*.deb dist/
+          cp target/generate-rpm/*.rpm dist/
+          cp Coolview-x86_64.AppImage "dist/Coolview-${VERSION}-x86_64.AppImage"
+
+          # Create portable .tar.gz bundle
+          STAGE_DIR="coolview-${VERSION}-x86_64-unknown-linux-gnu"
+          mkdir -p "${STAGE_DIR}"
+          install -Dm755 target/release/coolview "${STAGE_DIR}/coolview"
+          install -Dm644 packaging/coolview.desktop "${STAGE_DIR}/packaging/coolview.desktop"
+          install -Dm644 packaging/coolview.svg "${STAGE_DIR}/packaging/coolview.svg"
+          install -Dm644 LICENSE-MIT "${STAGE_DIR}/LICENSE-MIT"
+          install -Dm644 LICENSE-APACHE "${STAGE_DIR}/LICENSE-APACHE"
+          install -Dm644 README.md "${STAGE_DIR}/README.md"
+          install -Dm644 README.zh-CN.md "${STAGE_DIR}/README.zh-CN.md"
+          tar -czf "dist/${STAGE_DIR}.tar.gz" "${STAGE_DIR}"
+          rm -rf "${STAGE_DIR}"
+
+          # Generate SHA-256 checksums
+          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
+          cat dist/SHA256SUMS.txt
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coolview-linux-x86_64-packages
+          path: dist/*
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/*.deb
+            dist/*.rpm
+            dist/*.AppImage
+            dist/*.tar.gz
+            dist/SHA256SUMS.txt

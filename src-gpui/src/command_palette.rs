@@ -13,6 +13,7 @@ pub enum PaletteCommand {
     FilterContainers,
     JumpPortDiagnostics,
     ToggleTheme,
+    OpenSettings,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +82,13 @@ pub fn default_palette_items() -> Vec<PaletteActionItem> {
             subtitle: "在通透暗夜与明亮空间主题间即时切换",
             shortcut: "T",
             command: PaletteCommand::ToggleTheme,
+        },
+        PaletteActionItem {
+            id: "cmd-open-settings",
+            title: "打开偏好设置 (采样率 / 省电高刷 / MCP 配置)",
+            subtitle: "配置刷新周期、自适应 120Hz 高刷、外观主题、托盘保护与 AI MCP 接口",
+            shortcut: "Ctrl+,",
+            command: PaletteCommand::OpenSettings,
         },
     ]
 }

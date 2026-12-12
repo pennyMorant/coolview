@@ -1,0 +1,75 @@
+# Flatpak Manifest Template for Coolview
+#
+# Local build & install:
+#   flatpak-builder --user --install --force-clean build-flatpak \
+#     packaging/flatpak/io.github.pennymorant.Coolview.yml
+#
+# IMPORTANT NOTE ON /proc & HOST PROCESS VISIBILITY:
+#   Flatpak sandboxes execute applications inside a private PID namespace by default,
+#   meaning `/proc` inside a strict Flatpak container only exposes sandbox-local PIDs
+#   and cannot send POSIX signals (`SIGTERM`/`SIGKILL`/`renice`) to host processes or
+#   inspect `/proc/<host-pid>/fdinfo` and `/proc/<host-pid>/smaps_rollup`.
+#
+#   For full host process telemetry, cgroup v2 container attribution, Netlink socket
+#   inspection, and process management, prefer native system packages (`.deb`, `.rpm`,
+#   Arch `PKGBUILD`, or `AppImage`). When distributing via Flatpak, Coolview provides
+#   hardware/GPU/PSI telemetry and D-Bus systemd/UDisks2 integration within sandbox limits.
+
+app-id: io.github.pennymorant.Coolview
+runtime: org.freedesktop.Platform
+runtime-version: '24.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: coolview
+
+finish-args:
+  # Wayland-first with X11 fallback + Vulkan/DRI GPU acceleration for gpui-kit
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --share=ipc
+  - --device=dri
+
+  # Network state & single-instance IPC
+  - --share=network
+
+  # Read-only hardware telemetry sensors, cpufreq, DRM sysfs, and ZRAM stats
+  - --filesystem=/sys/class/hwmon:ro
+  - --filesystem=/sys/class/drm:ro
+  - --filesystem=/sys/class/power_supply:ro
+  - --filesystem=/sys/devices:ro
+  - --filesystem=/sys/block:ro
+
+  # Optional desktop tray host detection (StatusNotifierWatcher) & systemd user units
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --talk-name=org.freedesktop.systemd1
+
+  # System D-Bus read access for systemd units & UDisks2 SMART drive health
+  - --system-talk-name=org.freedesktop.systemd1
+  - --system-talk-name=org.freedesktop.UDisks2
+
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/coolview/cargo
+    RUST_BACKTRACE: '1'
+
+modules:
+  - name: coolview
+    buildsystem: simple
+    build-options:
+      build-args:
+        # Remove `--share=network` here and supply generated `cargo-sources.json`
+        # via flatpak-cargo-generator when submitting to Flathub offline builders.
+        - --share=network
+    build-commands:
+      - cargo build --release --locked -p coolview
+      - install -Dm755 target/release/coolview /app/bin/coolview
+      - install -Dm644 packaging/coolview.desktop /app/share/applications/io.github.pennymorant.Coolview.desktop
+      - desktop-file-edit --set-icon=io.github.pennymorant.Coolview /app/share/applications/io.github.pennymorant.Coolview.desktop
+      - install -Dm644 packaging/coolview.svg /app/share/icons/hicolor/scalable/apps/io.github.pennymorant.Coolview.svg
+      - install -Dm644 LICENSE-MIT /app/share/licenses/coolview/LICENSE-MIT
+      - install -Dm644 LICENSE-APACHE /app/share/licenses/coolview/LICENSE-APACHE
+    sources:
+      - type: dir
+        path: ../..

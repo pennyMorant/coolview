@@ -3,6 +3,9 @@ name = "coolview"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+description = "Modern GPU-accelerated Linux desktop system monitor and task manager"
+repository = "https://github.com/pennyMorant/coolview"
+readme = "../README.md"
 
 [dependencies]
 coolview-core.workspace = true
@@ -14,3 +17,35 @@ clap.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+
+[package.metadata.deb]
+maintainer = "Coolview Contributors <https://github.com/pennyMorant/coolview>"
+copyright = "2026, Coolview Contributors"
+license-file = ["../LICENSE-MIT", "0"]
+extended-description = """\
+Modern GPU-accelerated Linux desktop system monitor, cgroup-aware process \
+manager, inline Time-Machine telemetry scrubber, and read-only MCP diagnostics server."""
+section = "utils"
+priority = "optional"
+depends = "$auto, libvulkan1, libwayland-client0, libxkbcommon0, libfontconfig1"
+recommends = "systemd, udisks2"
+assets = [
+    ["target/release/coolview", "usr/bin/coolview", "755"],
+    ["../packaging/coolview.desktop", "usr/share/applications/coolview.desktop", "644"],
+    ["../packaging/coolview.svg", "usr/share/icons/hicolor/scalable/apps/coolview.svg", "644"],
+]
+
+[package.metadata.generate-rpm]
+license = "MIT OR Apache-2.0"
+summary = "Modern GPU-accelerated Linux desktop system monitor and task manager"
+assets = [
+    { source = "target/release/coolview", dest = "/usr/bin/coolview", mode = "755" },
+    { source = "../packaging/coolview.desktop", dest = "/usr/share/applications/coolview.desktop", mode = "644" },
+    { source = "../packaging/coolview.svg", dest = "/usr/share/icons/hicolor/scalable/apps/coolview.svg", mode = "644" },
+]
+
+[package.metadata.generate-rpm.requires]
+vulkan-loader = "*"
+libwayland-client = "*"
+libxkbcommon = "*"
+fontconfig = "*"

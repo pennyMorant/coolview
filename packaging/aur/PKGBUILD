@@ -1,0 +1,59 @@
+# Maintainer: Coolview Contributors <https://github.com/pennyMorant/coolview>
+pkgname=coolview
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Modern GPU-accelerated Linux desktop system monitor, task manager, and MCP diagnostics hub"
+arch=('x86_64' 'aarch64')
+url="https://github.com/pennyMorant/coolview"
+license=('MIT' 'Apache-2.0')
+depends=(
+  'fontconfig'
+  'gcc-libs'
+  'glibc'
+  'libxkbcommon'
+  'vulkan-icd-loader'
+  'wayland'
+)
+makedepends=(
+  'cargo'
+  'libxcb'
+  'pkgconf'
+  'vulkan-headers'
+)
+optdepends=(
+  'nvidia-utils: NVIDIA GPU utilization and per-process VRAM telemetry via dynamic NVML'
+  'systemd: System and user service inspection via D-Bus'
+  'udisks2: Disk SMART health and temperature telemetry via D-Bus'
+)
+options=('!lto')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p coolview
+}
+
+check() {
+  cd "${pkgname}-${pkgver}"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen -p coolview-core -p coolview-view-logic -p coolview-app
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 "target/release/coolview" "${pkgdir}/usr/bin/coolview"
+  install -Dm644 "packaging/coolview.desktop" "${pkgdir}/usr/share/applications/coolview.desktop"
+  install -Dm644 "packaging/coolview.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/coolview.svg"
+  install -Dm644 "LICENSE-MIT" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
+  install -Dm644 "LICENSE-APACHE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-APACHE"
+}
