@@ -1,96 +1,49 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" fill="none">
   <defs>
-    <!-- Deep obsidian squircle background -->
-    <linearGradient id="bg-grad" x1="24" y1="16" x2="232" y2="244" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#161D2E"/>
-      <stop offset="52%" stop-color="#0D1320"/>
-      <stop offset="100%" stop-color="#080B13"/>
+    <!-- Matte obsidian-slate vertical chassis -->
+    <linearGradient id="chassis-bg" x1="128" y1="14" x2="128" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#11151E"/>
+      <stop offset="100%" stop-color="#07090D"/>
     </linearGradient>
 
-    <!-- Subtle glass rim highlight -->
-    <linearGradient id="rim-grad" x1="32" y1="16" x2="224" y2="240" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5CE1E6" stop-opacity="0.45"/>
-      <stop offset="45%" stop-color="#3B82F6" stop-opacity="0.16"/>
-      <stop offset="100%" stop-color="#1E293B" stop-opacity="0.4"/>
+    <!-- Subtle top specular glass rim -->
+    <linearGradient id="chassis-rim" x1="128" y1="14" x2="128" y2="242" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.03"/>
     </linearGradient>
 
-    <!-- Ambient cyan-blue telemetry radial glow -->
-    <radialGradient id="ambient-glow" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(138 124) rotate(90) scale(96 108)">
-      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.24"/>
-      <stop offset="55%" stop-color="#2563EB" stop-opacity="0.09"/>
-      <stop offset="100%" stop-color="#090D16" stop-opacity="0"/>
-    </radialGradient>
-
-    <!-- Area fill beneath spline curve -->
-    <linearGradient id="wave-fill" x1="128" y1="74" x2="128" y2="196" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#22D3EE" stop-opacity="0.36"/>
-      <stop offset="60%" stop-color="#3B82F6" stop-opacity="0.12"/>
-      <stop offset="100%" stop-color="#0F172A" stop-opacity="0"/>
+    <!-- Sheer vertical fading holographic light curtain beneath the pulse wave -->
+    <linearGradient id="pulse-curtain" x1="148" y1="80" x2="148" y2="192" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.34"/>
+      <stop offset="75%" stop-color="#0284C7" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#0284C7" stop-opacity="0"/>
     </linearGradient>
 
-    <!-- Primary telemetry pulse stroke -->
-    <linearGradient id="wave-stroke" x1="38" y1="138" x2="218" y2="108" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55"/>
-      <stop offset="35%" stop-color="#22D3EE"/>
-      <stop offset="68%" stop-color="#67E8F9"/>
-      <stop offset="100%" stop-color="#60A5FA"/>
+    <!-- Single cold-spectrum ice-cyan to pure white stroke -->
+    <linearGradient id="unicursal-stroke" x1="56" y1="128" x2="204" y2="108" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#38BDF8"/>
+      <stop offset="48%" stop-color="#BAE6FD"/>
+      <stop offset="100%" stop-color="#FFFFFF"/>
     </linearGradient>
-
-    <!-- Soft bloom filter for pulse line & peak scrubber dot -->
-    <filter id="pulse-glow" x="20" y="52" width="216" height="148" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
-      <feGaussianBlur stdDeviation="5.5" result="blur"/>
-      <feMerge>
-        <feMergeNode in="blur"/>
-        <feMergeNode in="SourceGraphic"/>
-      </feMerge>
-    </filter>
-
-    <clipPath id="squircle-clip">
-      <rect x="16" y="16" width="224" height="224" rx="54"/>
-    </clipPath>
   </defs>
 
-  <!-- Outer rounded squircle container -->
-  <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#bg-grad)"/>
-  <rect x="16" y="16" width="224" height="224" rx="54" fill="url(#ambient-glow)"/>
+  <!-- Rounded squircle chassis -->
+  <rect x="14" y="14" width="228" height="228" rx="52" fill="url(#chassis-bg)" stroke="url(#chassis-rim)" stroke-width="2"/>
 
-  <g clip-path="url(#squircle-clip)">
-    <!-- Subtle telemetry coordinate grid -->
-    <g stroke="#94A3B8" stroke-opacity="0.08" stroke-width="1.25">
-      <line x1="16" y1="72" x2="240" y2="72"/>
-      <line x1="16" y1="112" x2="240" y2="112"/>
-      <line x1="16" y1="152" x2="240" y2="152"/>
-      <line x1="16" y1="192" x2="240" y2="192"/>
-      <line x1="68" y1="16" x2="68" y2="240"/>
-      <line x1="108" y1="16" x2="108" y2="240"/>
-      <line x1="148" y1="16" x2="148" y2="240"/>
-      <line x1="188" y1="16" x2="188" y2="240"/>
-    </g>
+  <!-- Translucent light curtain beneath the telemetry pulse crest -->
+  <path d="M 94.5 187.0
+           C 110.0 187.0, 117.5 80.0, 132.5 80.0
+           C 146.5 80.0, 152.5 147.0, 166.5 147.0
+           C 179.5 147.0, 188.0 108.0, 204.0 108.0
+           L 204.0 192.0 L 94.5 192.0 Z"
+        fill="url(#pulse-curtain)"/>
 
-    <!-- Time-Machine vertical hover scrubber guide at peak -->
-    <line x1="148" y1="54" x2="148" y2="206" stroke="#67E8F9" stroke-opacity="0.28" stroke-width="1.5" stroke-dasharray="4 4"/>
-
-    <!-- Smooth spline area fill -->
-    <path d="M 32 166 C 54 166, 64 134, 82 136 C 98 138, 106 156, 120 148 C 132 140, 138 78, 148 78 C 158 78, 166 128, 182 122 C 196 117, 206 98, 224 102 L 224 204 L 32 204 Z"
-          fill="url(#wave-fill)"/>
-
-    <!-- Secondary background harmonic curve -->
-    <path d="M 32 178 C 60 174, 78 154, 102 160 C 126 166, 142 120, 164 126 C 186 132, 202 144, 224 134"
-          stroke="#3B82F6" stroke-opacity="0.38" stroke-width="2.2" stroke-linecap="round"/>
-
-    <!-- Primary glowing GPU telemetry spline curve -->
-    <path d="M 32 166 C 54 166, 64 134, 82 136 C 98 138, 106 156, 120 148 C 132 140, 138 78, 148 78 C 158 78, 166 128, 182 122 C 196 117, 206 98, 224 102"
-          stroke="url(#wave-stroke)" stroke-width="5.5" stroke-linecap="round" stroke-linejoin="round" filter="url(#pulse-glow)"/>
-
-    <!-- Peak Time-Machine node highlight -->
-    <circle cx="148" cy="78" r="10" fill="#22D3EE" fill-opacity="0.22"/>
-    <circle cx="148" cy="78" r="5" fill="#ECFEFF" stroke="#22D3EE" stroke-width="2.5"/>
-
-    <!-- Minimal top-left status pill accent -->
-    <rect x="42" y="42" width="38" height="8" rx="4" fill="#22D3EE" fill-opacity="0.7"/>
-    <circle cx="206" cy="46" r="4" fill="#34D399" fill-opacity="0.85"/>
-  </g>
-
-  <!-- Crisp inner glass border -->
-  <rect x="16.75" y="16.75" width="222.5" height="222.5" rx="53.25" stroke="url(#rim-grad)" stroke-width="1.5"/>
+  <!-- Unicursal C^2 continuous circular 'C' arc (R=72) sweeping into telemetry pulse wave -->
+  <path d="M 181.5 79.8
+           A 72 72 0 1 0 71.3 172.3
+           C 79.5 182.8, 86.0 187.0, 94.5 187.0
+           C 110.0 187.0, 117.5 80.0, 132.5 80.0
+           C 146.5 80.0, 152.5 147.0, 166.5 147.0
+           C 179.5 147.0, 188.0 108.0, 204.0 108.0"
+        stroke="url(#unicursal-stroke)" stroke-width="13.5" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

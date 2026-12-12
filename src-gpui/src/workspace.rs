@@ -19,6 +19,7 @@ use crate::views::{
     diagnostics::DiagnosticsView, performance::PerformanceView, processes::ProcessesView,
     services::ServicesView,
 };
+use crate::widgets::brand_logo::brand_logo;
 use crate::widgets::micro_bar::dual_micro_bar;
 use crate::widgets::mini_sparkline::mini_sparkline;
 
@@ -274,20 +275,7 @@ impl WorkspaceView {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .w(px(24.0))
-                                        .h(px(24.0))
-                                        .rounded(px(7.0))
-                                        .bg(theme.accent)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(12.0))
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(gpui_kit::hsla(0.0, 0.0, 1.0, 1.0))
-                                        .child("C"),
-                                )
+                                .child(brand_logo(26.0))
                                 .child(
                                     div()
                                         .text_size(px(14.0))
