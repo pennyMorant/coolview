@@ -144,7 +144,7 @@ jobs:
         run: cargo deb -p coolview --no-build
 
       - name: Package Fedora/RHEL/openSUSE (.rpm)
-        run: cargo generate-rpm -p coolview
+        run: cargo generate-rpm -p src-gpui
 
       - name: Package Universal AppImage (.AppImage)
         run: |
@@ -156,8 +156,8 @@ jobs:
           mkdir -p dist
           VER="${{ steps.meta.outputs.version }}"
 
-          DEB_SRC="$(ls target/debian/*.deb | head -n 1)"
-          RPM_SRC="$(ls target/generate-rpm/*.rpm | head -n 1)"
+          DEB_SRC="$(find target -maxdepth 3 -name '*.deb' | head -n 1)"
+          RPM_SRC="$(find target src-gpui/target -maxdepth 3 -name '*.rpm' 2>/dev/null | head -n 1)"
 
           cp "${DEB_SRC}" "dist/coolview_${VER}_amd64.deb"
           cp "${RPM_SRC}" "dist/coolview-${VER}.x86_64.rpm"
@@ -194,27 +194,27 @@ jobs:
           gh release delete preview --cleanup-tag --yes || true
 
           NOTES_FILE="$(mktemp)"
-          cat > "${NOTES_FILE}" <<EOF
-          Automated **Preview** build from \`main\` (\`${{ steps.meta.outputs.short_sha }}\`).
-
-          ### Quick Try (AppImage)
-          \`\`\`bash
-          curl -LO https://github.com/${{ github.repository }}/releases/download/preview/Coolview-preview-x86_64.AppImage
-          chmod +x Coolview-preview-x86_64.AppImage
-          ./Coolview-preview-x86_64.AppImage
-          \`\`\`
-
-          ### Debian / Ubuntu (\`.deb\`)
-          \`\`\`bash
-          curl -LO https://github.com/${{ github.repository }}/releases/download/preview/coolview_preview_amd64.deb
-          sudo apt install ./coolview_preview_amd64.deb
-          \`\`\`
-
-          ### Fedora / RHEL / openSUSE (\`.rpm\`)
-          \`\`\`bash
-          sudo dnf install https://github.com/${{ github.repository }}/releases/download/preview/coolview-preview.x86_64.rpm
-          \`\`\`
-          EOF
+          {
+            echo "Automated **Preview** build from \`main\` (\`${{ steps.meta.outputs.short_sha }}\`)."
+            echo ""
+            echo "### Quick Try (AppImage)"
+            echo "\`\`\`bash"
+            echo "curl -LO https://github.com/${{ github.repository }}/releases/download/preview/Coolview-preview-x86_64.AppImage"
+            echo "chmod +x Coolview-preview-x86_64.AppImage"
+            echo "./Coolview-preview-x86_64.AppImage"
+            echo "\`\`\`"
+            echo ""
+            echo "### Debian / Ubuntu (\`.deb\`)"
+            echo "\`\`\`bash"
+            echo "curl -LO https://github.com/${{ github.repository }}/releases/download/preview/coolview_preview_amd64.deb"
+            echo "sudo apt install ./coolview_preview_amd64.deb"
+            echo "\`\`\`"
+            echo ""
+            echo "### Fedora / RHEL / openSUSE (\`.rpm\`)"
+            echo "\`\`\`bash"
+            echo "sudo dnf install https://github.com/${{ github.repository }}/releases/download/preview/coolview-preview.x86_64.rpm"
+            echo "\`\`\`"
+          } > "${NOTES_FILE}"
 
           gh release create preview dist/* \
             --target "${GITHUB_SHA}" \
