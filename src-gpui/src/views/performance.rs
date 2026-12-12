@@ -327,15 +327,9 @@ impl PerformanceView {
             .min_w(px(0.0))
             .rounded(px(14.0))
             .bg(if active {
-                theme.surface_high
+                theme.secondary_container
             } else {
                 theme.surface_container
-            })
-            .border_1()
-            .border_color(if active {
-                theme.accent
-            } else {
-                hsla(0.0, 0.0, 0.0, 0.0)
             })
             .px(px(12.0))
             .py(px(7.0))
@@ -365,15 +359,31 @@ impl PerformanceView {
                 .gap(px(6.0))
                 .child(
                     div()
-                        .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(if active {
-                            theme.text_primary
-                        } else {
-                            theme.text_secondary
-                        })
-                        .truncate()
-                        .child(card.title),
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.0))
+                        .min_w_0()
+                        .children(active.then(|| {
+                            div()
+                                .w(px(6.0))
+                                .h(px(6.0))
+                                .rounded_full()
+                                .flex_shrink_0()
+                                .bg(card.stroke)
+                        }))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if active {
+                                    theme.on_secondary_container
+                                } else {
+                                    theme.text_secondary
+                                })
+                                .truncate()
+                                .child(card.title),
+                        ),
                 )
                 .child(
                     div()
