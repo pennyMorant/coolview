@@ -799,13 +799,13 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
             e.desktop_path
                 .starts_with("/var/lib/snapd/desktop/applications")
         })
-        .filter_map(|e| {
+        .map(|e| {
             let snap_name = e
                 .desktop_stem
                 .split_once('_')
                 .map(|(prefix, _)| prefix)
                 .unwrap_or(&e.desktop_stem);
-            Some((snap_name.to_string(), e))
+            (snap_name.to_string(), e)
         })
         .collect();
 
