@@ -460,6 +460,7 @@ impl LinuxHardwareCatalog {
             "/usr/share/hwdata/pci.ids",
             "/usr/share/misc/pci.ids",
             "/usr/share/pci.ids",
+            "/var/lib/pciutils/pci.ids",
         ]);
         let usb_ids = read_first_existing(&[
             "/usr/share/hwdata/usb.ids",
@@ -514,6 +515,7 @@ impl LinuxHardwareCatalog {
                 "/usr/share/hwdata/pci.ids",
                 "/usr/share/misc/pci.ids",
                 "/usr/share/pci.ids",
+                "/var/lib/pciutils/pci.ids",
             ]);
             let usb_ids = read_first_existing(&[
                 "/usr/share/hwdata/usb.ids",
@@ -892,9 +894,17 @@ pub fn read_dmi_bios_version() -> Option<String> {
         .and_then(|s| clean_dmi_string(&s))
 }
 
-/// Probes unprivileged EDAC sysfs for memory generation and populated DIMM count.
+/// Reads memory generation, speed (MT/s), and populated DIMM count without root
+/// by parsing systemd's world-readable `/run/udev/data/+dmi:id` first, then falling
+/// back to EDAC sysfs (`/sys/devices/system/edac/mc`).
 #[cfg(unix)]
 pub fn read_edac_memory_spec() -> Option<String> {
+    if let Ok(content) = fs::read_to_string("/run/udev/data/+dmi:id")
+        && let Some(spec) = parse_udev_dmi_memory(&content)
+    {
+        return Some(spec);
+    }
+
     let mc_root = Path::new("/sys/devices/system/edac/mc");
     let entries = fs::read_dir(mc_root).ok()?;
     let mut detected_type: Option<&'static str> = None;
@@ -930,6 +940,64 @@ pub fn read_edac_memory_spec() -> Option<String> {
     }
 }
 
+/// Parses systemd's world-readable `/run/udev/data/+dmi:id` for real consumer & server
+/// RAM specs (e.g. `"DDR5 · 6000 MT/s (2 DIMMs)"`) without requiring root privileges.
+pub fn parse_udev_dmi_memory(content: &str) -> Option<String> {
+    let mut mem_type: Option<&'static str> = None;
+    let mut configured_mts: Option<u32> = None;
+    let mut rated_mts: Option<u32> = None;
+    let mut populated_dimms: usize = 0;
+
+    for line in content.lines() {
+        let Some(kv) = line.strip_prefix("E:") else {
+            continue;
+        };
+        let Some((key, val)) = kv.split_once('=') else {
+            continue;
+        };
+        if !key.starts_with("MEMORY_DEVICE_") {
+            continue;
+        }
+        if key.ends_with("_SIZE") {
+            if val.trim().parse::<u64>().is_ok_and(|bytes| bytes > 0) {
+                populated_dimms += 1;
+            }
+        } else if key.ends_with("_TYPE") {
+            if let Some(norm) = normalize_edac_mem_type(val) {
+                mem_type.get_or_insert(norm);
+            }
+        } else if key.ends_with("_CONFIGURED_SPEED_MTS") {
+            if let Ok(mts) = val.trim().parse::<u32>()
+                && mts > 0
+            {
+                configured_mts = Some(configured_mts.map_or(mts, |prev| prev.max(mts)));
+            }
+        } else if key.ends_with("_SPEED_MTS")
+            && let Ok(mts) = val.trim().parse::<u32>()
+            && mts > 0
+        {
+            rated_mts = Some(rated_mts.map_or(mts, |prev| prev.max(mts)));
+        }
+    }
+
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(t) = mem_type {
+        parts.push(t.to_string());
+    }
+    if let Some(mts) = configured_mts.or(rated_mts) {
+        parts.push(format!("{mts} MT/s"));
+    }
+    if parts.is_empty() {
+        return None;
+    }
+    let base = parts.join(" · ");
+    if populated_dimms > 0 {
+        Some(format!("{base} ({populated_dimms} DIMMs)"))
+    } else {
+        Some(base)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -955,6 +1023,28 @@ mod tests {
             Some("AMD Radeon RX 9070 XT")
         );
         assert_eq!(parse_amdgpu_ids(fixture, "0x9999", None), None);
+    }
+
+    #[test]
+    fn parses_udev_dmi_memory_for_consumer_ddr5() {
+        let udev = "\
+E:MEMORY_ARRAY_NUM_DEVICES=4
+E:MEMORY_DEVICE_0_SIZE=0
+E:MEMORY_DEVICE_1_SIZE=34359738368
+E:MEMORY_DEVICE_1_TYPE=DDR5
+E:MEMORY_DEVICE_1_SPEED_MTS=4800
+E:MEMORY_DEVICE_1_CONFIGURED_SPEED_MTS=6000
+E:MEMORY_DEVICE_2_SIZE=0
+E:MEMORY_DEVICE_3_SIZE=34359738368
+E:MEMORY_DEVICE_3_TYPE=DDR5
+E:MEMORY_DEVICE_3_SPEED_MTS=4800
+E:MEMORY_DEVICE_3_CONFIGURED_SPEED_MTS=6000
+";
+        assert_eq!(
+            parse_udev_dmi_memory(udev).as_deref(),
+            Some("DDR5 · 6000 MT/s (2 DIMMs)")
+        );
+        assert_eq!(parse_udev_dmi_memory("E:ID_MODEL=foo\n"), None);
     }
 
     #[test]

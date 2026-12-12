@@ -2090,6 +2090,80 @@ impl Render for PerformanceView {
 
         let animate_bars = can_animate && (high_refresh || bars_settling);
 
+        let mut hw_badges = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(theme.surface_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .text_size(px(10.0))
+                    .text_color(theme.text_secondary)
+                    .child(SharedString::from(format!(
+                        "CPU · {} ({}C/{}T)",
+                        static_info.cpu_model,
+                        static_info.physical_cores,
+                        static_info.logical_cores
+                    ))),
+            );
+        if let Some(ref board) = static_info.motherboard {
+            let board_label = if let Some(ref bios) = static_info.bios_version {
+                format!("主板 · {board} (BIOS {bios})")
+            } else {
+                format!("主板 · {board}")
+            };
+            hw_badges = hw_badges.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(theme.surface_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .text_size(px(10.0))
+                    .text_color(theme.text_secondary)
+                    .child(SharedString::from(board_label)),
+            );
+        }
+        if let Some(ref mem_spec) = static_info.memory_spec {
+            hw_badges = hw_badges.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(theme.surface_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .text_size(px(10.0))
+                    .text_color(theme.text_secondary)
+                    .child(SharedString::from(format!(
+                        "内存 · {} {mem_spec}",
+                        format_bytes(static_info.total_memory_bytes)
+                    ))),
+            );
+        }
+        if let Some(gpu) = snapshot.gpus.first() {
+            hw_badges = hw_badges.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(3.0))
+                    .rounded(px(6.0))
+                    .bg(theme.surface_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .text_size(px(10.0))
+                    .text_color(theme.text_secondary)
+                    .child(SharedString::from(format!("GPU · {}", gpu.name))),
+            );
+        }
+
         let mut root = div()
             .id("performance-view-scroll")
             .size_full()
@@ -2098,6 +2172,7 @@ impl Render for PerformanceView {
             .flex_col()
             .gap(px(12.0))
             .child(self.render_controls(&theme, cx))
+            .child(hw_badges)
             .child(hero_card);
 
         root = match self.metric {

@@ -281,6 +281,7 @@ impl WorkspaceView {
         let state = self.telemetry.read(cx);
         let active_page = state.active_page;
         let snapshot = state.latest.clone();
+        let static_info = state.hub.static_info().clone();
         let cpu_spark = state.recent_cpu_sparkline(30);
 
         let nav_items = [
@@ -474,10 +475,15 @@ impl WorkspaceView {
                                         .items_center()
                                         .child(
                                             div()
+                                                .flex_1()
+                                                .min_w_0()
                                                 .text_size(px(11.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_secondary)
-                                                .child("CPU"),
+                                                .truncate()
+                                                .child(SharedString::from(
+                                                    static_info.cpu_model.clone(),
+                                                )),
                                         )
                                         .child(
                                             div()
@@ -525,7 +531,13 @@ impl WorkspaceView {
                                                 .text_size(px(11.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_secondary)
-                                                .child("内存 + ZRAM"),
+                                                .child(SharedString::from(
+                                                    static_info
+                                                        .memory_spec
+                                                        .as_deref()
+                                                        .map(|spec| format!("内存 · {spec}"))
+                                                        .unwrap_or_else(|| "内存 + ZRAM".into()),
+                                                )),
                                         )
                                         .child(
                                             div()

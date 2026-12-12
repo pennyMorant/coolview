@@ -1038,7 +1038,10 @@ fn install_deb_package<F>(
 where
     F: FnMut(UpdateStatus),
 {
-    let manual_cmd = format!("sudo apt install {}", verified_deb_path.display());
+    let manual_cmd = format!(
+        "sudo apt install --reinstall {}",
+        verified_deb_path.display()
+    );
 
     if !command_exists_on_path("pkexec") {
         return UpdateStatus::ManualUpdateRequired {
@@ -1053,7 +1056,13 @@ where
 
     if command_exists_on_path("apt-get") {
         let apt_res = Command::new("pkexec")
-            .args(["apt-get", "install", "-y", "--allow-downgrades"])
+            .args([
+                "apt-get",
+                "install",
+                "-y",
+                "--reinstall",
+                "--allow-downgrades",
+            ])
             .arg(verified_deb_path)
             .output();
 
@@ -1119,7 +1128,10 @@ fn install_rpm_package<F>(
 where
     F: FnMut(UpdateStatus),
 {
-    let manual_cmd = format!("sudo dnf install {}", verified_rpm_path.display());
+    let manual_cmd = format!(
+        "sudo rpm -Uvh --replacepkgs --replacefiles {}",
+        verified_rpm_path.display()
+    );
 
     if !command_exists_on_path("pkexec") {
         return UpdateStatus::ManualUpdateRequired {
@@ -1132,14 +1144,14 @@ where
         candidate: candidate.clone(),
     });
 
-    let rpm_output = if command_exists_on_path("dnf") {
+    let rpm_output = if command_exists_on_path("rpm") {
         Command::new("pkexec")
-            .args(["dnf", "install", "-y"])
+            .args(["rpm", "-Uvh", "--replacepkgs", "--replacefiles"])
             .arg(verified_rpm_path)
             .output()
     } else {
         Command::new("pkexec")
-            .args(["rpm", "-Uvh", "--replacepkgs"])
+            .args(["dnf", "reinstall", "-y"])
             .arg(verified_rpm_path)
             .output()
     };
@@ -1174,11 +1186,16 @@ where
     }
 }
 
-/// Remove the single-instance IPC socket, spawn `target_exe` detached, and exit `0`.
+/// Remove the single-instance IPC socket, spawn `target_exe` detached with clean
+/// AppImage environment variables, and exit `0`.
 pub fn relaunch_process(target_exe: &Path) -> AppResult<()> {
     let _ = std::fs::remove_file(crate::single_instance::socket_path());
 
     Command::new(target_exe)
+        .env_remove("APPDIR")
+        .env_remove("APPIMAGE")
+        .env_remove("ARGV0")
+        .env_remove("OWD")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

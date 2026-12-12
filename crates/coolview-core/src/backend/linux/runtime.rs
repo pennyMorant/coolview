@@ -50,6 +50,11 @@ pub struct LinuxBackend {
     cached_static: Option<HostStaticInfo>,
     hw_catalog: LinuxHardwareCatalog,
     last_core_freqs: Vec<u32>,
+    last_sensors: Vec<SensorReading>,
+    last_battery: Option<BatteryInfo>,
+    last_gpus: Vec<GpuSnapshot>,
+    last_disks: Vec<DiskSnapshot>,
+    last_networks: Vec<NetworkSnapshot>,
     nvml: Option<NvmlProbe>,
     fdinfo_tracker: DrmFdinfoTracker,
 }
@@ -86,6 +91,11 @@ impl LinuxBackend {
             cached_static: Self::collect_static_info().ok(),
             hw_catalog: LinuxHardwareCatalog::discover(),
             last_core_freqs: Vec::new(),
+            last_sensors: Vec::new(),
+            last_battery: None,
+            last_gpus: Vec::new(),
+            last_disks: Vec::new(),
+            last_networks: Vec::new(),
             nvml: NvmlProbe::try_load(),
             fdinfo_tracker: DrmFdinfoTracker::new(),
         }
@@ -577,12 +587,12 @@ impl SystemBackend for LinuxBackend {
             .unwrap_or(0);
         let elapsed_ms = self.delta.advance_timestamp(now_ms);
 
-        let sensors = if mask.sensors {
-            sample_hwmon_sensors()
-        } else {
-            Vec::new()
-        };
-        let battery = if mask.sensors { sample_battery() } else { None };
+        if mask.sensors || self.last_sensors.is_empty() {
+            self.last_sensors = sample_hwmon_sensors();
+            self.last_battery = sample_battery();
+        }
+        let sensors = self.last_sensors.clone();
+        let battery = self.last_battery.clone();
 
         let (cpu, total_cpu_delta_ticks) =
             self.sample_cpu(&sensors, mask.sensors || mask.disks_and_net)?;
@@ -592,7 +602,7 @@ impl SystemBackend for LinuxBackend {
             .map(|s| parse_proc_uptime(&s))
             .unwrap_or(0);
 
-        let (gpus, nvml_proc_vram) = if mask.gpu {
+        let (gpus, nvml_proc_vram) = if mask.gpu || self.last_gpus.is_empty() {
             let mut gpus = self.sample_drm_gpus(&sensors);
             let mut proc_vram = HashMap::new();
             if let Some(nvml) = &self.nvml {
@@ -614,17 +624,21 @@ impl SystemBackend for LinuxBackend {
                     .then_with(|| b.vram_total_bytes.cmp(&a.vram_total_bytes))
                     .then_with(|| a.id.cmp(&b.id))
             });
+            self.last_gpus = gpus.clone();
             (gpus, proc_vram)
         } else {
-            (Vec::new(), HashMap::new())
+            (self.last_gpus.clone(), HashMap::new())
         };
-        let (disks, networks) = if mask.disks_and_net {
-            (
-                self.sample_disks(elapsed_ms),
-                self.sample_networks(elapsed_ms),
-            )
+        let (disks, networks) = if mask.disks_and_net
+            || (self.last_disks.is_empty() && self.last_networks.is_empty())
+        {
+            let disks = self.sample_disks(elapsed_ms);
+            let networks = self.sample_networks(elapsed_ms);
+            self.last_disks = disks.clone();
+            self.last_networks = networks.clone();
+            (disks, networks)
         } else {
-            (Vec::new(), Vec::new())
+            (self.last_disks.clone(), self.last_networks.clone())
         };
         let mut processes = if mask.processes {
             self.sample_processes(total_cpu_delta_ticks, elapsed_ms)
