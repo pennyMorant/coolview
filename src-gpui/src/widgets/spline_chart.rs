@@ -1,7 +1,11 @@
+use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::{Hsla, IntoElement, PathBuilder, Point, Styled, canvas, px};
+use gpui_kit::{Hsla, IntoElement, PathBuilder, Point, Styled, canvas, hsla, px};
 
+use crate::widgets::anim::{
+    clip_polyline_x, paint_filled_circle, paint_stroked_circle, sample_polyline_y_at_x,
+};
 use crate::widgets::mini_sparkline::catmull_rom_subdivide;
 
 /// Shared horizontal chart bounds `(origin_x_px, width_px)` used to map pointer X coordinates
@@ -43,8 +47,9 @@ pub struct SplineChartConfig {
     pub bounds_handle: ChartBoundsHandle,
 }
 
-/// GPU-accelerated glowing spline area chart with hairline guides, adaptive high-refresh
-/// sub-frame horizontal scrolling, and interactive hover crosshair for Time-Machine scrubbing.
+/// GPU-accelerated glowing spline area chart with hairline guides, seamless `N + 1`
+/// high-refresh sub-frame oscilloscope streaming, live leading-edge beacon, and
+/// interactive Time-Machine hover crosshair.
 pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
     let bounds_handle = cfg.bounds_handle.clone();
     let height_px = cfg.height_px;
@@ -59,10 +64,6 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             bounds
         },
         move |bounds, _prepaint, window, _cx| {
-            if cfg.high_refresh {
-                window.request_animation_frame();
-            }
-
             let left: f32 = bounds.origin.x.into();
             let top: f32 = bounds.origin.y.into();
             let width: f32 = bounds.size.width.into();
@@ -71,8 +72,8 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 return;
             }
 
-            let pad_top = 8.0_f32;
-            let pad_bottom = 6.0_f32;
+            let pad_top = 10.0_f32;
+            let pad_bottom = 8.0_f32;
             let usable_h = (height - pad_top - pad_bottom).max(1.0);
 
             // 1. Hairline horizontal guides (25%, 50%, 75%)
@@ -91,28 +92,43 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 return;
             }
 
-            let max_val = cfg.max_value.max(1.0);
+            let max_val = cfg.max_value.max(1e-3);
             let n = cfg.values.len();
-            let step_x = width / (n - 1) as f32;
-            let phase_shift = if cfg.high_refresh && cfg.hover_ratio.is_none() {
-                cfg.subframe_phase.clamp(0.0, 0.99) * step_x
+            let streaming_n_plus_1 = cfg.high_refresh && cfg.hover_ratio.is_none() && n >= 3;
+
+            let raw_pts: Vec<(f32, f32)> = if streaming_n_plus_1 {
+                // Seamless N + 1 sliding window:
+                // Map (n - 2) intervals across width so sample n - 1 enters smoothly from
+                // left + width + step_x -> left + width as phase advances 0.0 -> 1.0,
+                // while sample 0 glides off left -> left - step_x without edge bunching.
+                let step_x = width / (n - 2) as f32;
+                let phase = cfg.subframe_phase.clamp(0.0, 1.0);
+                cfg.values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let x = left + (i as f32 - phase) * step_x;
+                        let norm = (*v / max_val).clamp(0.0, 1.0);
+                        let y = top + pad_top + (1.0 - norm) * usable_h;
+                        (x, y)
+                    })
+                    .collect()
             } else {
-                0.0
+                let step_x = width / (n - 1) as f32;
+                cfg.values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| {
+                        let x = left + i as f32 * step_x;
+                        let norm = (*v / max_val).clamp(0.0, 1.0);
+                        let y = top + pad_top + (1.0 - norm) * usable_h;
+                        (x, y)
+                    })
+                    .collect()
             };
 
-            let raw_pts: Vec<(f32, f32)> = cfg
-                .values
-                .iter()
-                .enumerate()
-                .map(|(i, v)| {
-                    let x = (left + i as f32 * step_x - phase_shift).clamp(left, left + width);
-                    let norm = (*v / max_val).clamp(0.0, 1.0);
-                    let y = top + pad_top + (1.0 - norm) * usable_h;
-                    (x, y)
-                })
-                .collect();
-
-            let smooth_pts = catmull_rom_subdivide(&raw_pts, 6);
+            let subdivided = catmull_rom_subdivide(&raw_pts, 6);
+            let smooth_pts = clip_polyline_x(&subdivided, left, left + width);
             if smooth_pts.len() < 2 {
                 return;
             }
@@ -153,7 +169,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 window.paint_path(path, cfg.stroke_color);
             }
 
-            // 5. Time-Machine vertical hover crosshair + active point highlight
+            // 5. Live Leading-Edge Beacon OR Time-Machine Hover Crosshair Pill Dot
             if let Some(ratio) = cfg.hover_ratio {
                 let r = ratio.clamp(0.0, 1.0);
                 let cx_pos = left + r * width;
@@ -165,19 +181,47 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     window.paint_path(path, cfg.crosshair_color);
                 }
 
-                // Highlight dot on the curve at the nearest sample index
-                let idx = ((r * (n - 1) as f32).round() as usize).min(n - 1);
-                let (dot_x, dot_y) = raw_pts[idx];
-                let r_outer = 4.5_f32;
-                let mut dot = PathBuilder::fill();
-                dot.move_to(Point::new(px(dot_x - r_outer), px(dot_y)));
-                dot.line_to(Point::new(px(dot_x), px(dot_y - r_outer)));
-                dot.line_to(Point::new(px(dot_x + r_outer), px(dot_y)));
-                dot.line_to(Point::new(px(dot_x), px(dot_y + r_outer)));
-                dot.close();
-                if let Ok(path) = dot.build() {
-                    window.paint_path(path, cfg.stroke_color);
-                }
+                let dot_y = sample_polyline_y_at_x(&smooth_pts, cx_pos).unwrap_or_else(|| {
+                    let idx = ((r * (n - 1) as f32).round() as usize).min(n - 1);
+                    raw_pts[idx].1
+                });
+
+                let halo_color = hsla(
+                    cfg.stroke_color.h,
+                    cfg.stroke_color.s,
+                    cfg.stroke_color.l,
+                    0.22,
+                );
+                let ring_fill = hsla(0.0, 0.0, 1.0, 0.94);
+
+                paint_filled_circle(window, cx_pos, dot_y, 6.8, 12, halo_color);
+                paint_filled_circle(window, cx_pos, dot_y, 4.6, 12, ring_fill);
+                paint_stroked_circle(window, cx_pos, dot_y, 4.6, 1.8, 12, cfg.stroke_color);
+                paint_filled_circle(window, cx_pos, dot_y, 2.4, 12, cfg.stroke_color);
+            } else {
+                let (rx, ry) = last;
+                let halo_radius = if cfg.high_refresh {
+                    let pulse = (cfg.subframe_phase.clamp(0.0, 1.0) * TAU).sin() * 0.5 + 0.5;
+                    5.0 + pulse * 3.5
+                } else {
+                    5.5
+                };
+                let halo_color = hsla(
+                    cfg.stroke_color.h,
+                    cfg.stroke_color.s,
+                    cfg.stroke_color.l,
+                    0.22,
+                );
+                let center_highlight = hsla(
+                    cfg.stroke_color.h,
+                    (cfg.stroke_color.s * 0.32).clamp(0.0, 1.0),
+                    0.97,
+                    0.95,
+                );
+
+                paint_filled_circle(window, rx, ry, halo_radius, 12, halo_color);
+                paint_filled_circle(window, rx, ry, 3.2, 12, cfg.stroke_color);
+                paint_filled_circle(window, rx, ry, 1.5, 10, center_highlight);
             }
         },
     )

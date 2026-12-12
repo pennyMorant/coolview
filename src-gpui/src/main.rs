@@ -4,6 +4,7 @@ mod settings_modal;
 mod state;
 mod theme;
 mod tray;
+mod update_popover;
 mod views;
 mod widgets;
 mod workspace;

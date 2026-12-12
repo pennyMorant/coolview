@@ -1,7 +1,9 @@
-use gpui_kit::{Hsla, IntoElement, PathBuilder, Point, Styled, canvas, px};
+use gpui_kit::{Hsla, IntoElement, PathBuilder, Point, Styled, canvas, hsla, px};
 
-/// Compact GPU-accelerated smooth curve used in sidebar Hardware Pulse Cards
-/// and the Floating Inspector's 30s per-process trend.
+use crate::widgets::anim::{clip_polyline_x, paint_filled_circle};
+
+/// Compact GPU-accelerated smooth curve with a crisp live leading-edge endpoint dot,
+/// used in sidebar Hardware Pulse Cards and the Floating Inspector's 30s per-process trend.
 pub fn mini_sparkline(
     values: Vec<f32>,
     max_value: f32,
@@ -13,7 +15,7 @@ pub fn mini_sparkline(
     canvas(
         move |bounds, _window, _cx| bounds,
         move |bounds, _prepaint, window, _cx| {
-            if values.len() < 2 || bounds.size.width <= px(2.0) || bounds.size.height <= px(2.0) {
+            if values.len() < 2 || bounds.size.width <= px(6.0) || bounds.size.height <= px(6.0) {
                 return;
             }
 
@@ -21,7 +23,9 @@ pub fn mini_sparkline(
             let top: f32 = bounds.origin.y.into();
             let width: f32 = bounds.size.width.into();
             let height: f32 = bounds.size.height.into();
-            let pad_y = 2.0_f32;
+            let pad_y = 3.0_f32;
+            let pad_right = 3.0_f32;
+            let usable_w = (width - pad_right).max(1.0);
             let usable_h = (height - pad_y * 2.0).max(1.0);
 
             let n = values.len();
@@ -30,14 +34,15 @@ pub fn mini_sparkline(
                 .enumerate()
                 .map(|(i, v)| {
                     let t = i as f32 / (n - 1) as f32;
-                    let x = left + t * width;
+                    let x = left + t * usable_w;
                     let norm = (*v / max_val).clamp(0.0, 1.0);
                     let y = top + pad_y + (1.0 - norm) * usable_h;
                     (x, y)
                 })
                 .collect();
 
-            let smooth_pts = catmull_rom_subdivide(&raw_pts, 4);
+            let subdivided = catmull_rom_subdivide(&raw_pts, 4);
+            let smooth_pts = clip_polyline_x(&subdivided, left, left + usable_w);
             if smooth_pts.len() < 2 {
                 return;
             }
@@ -66,6 +71,11 @@ pub fn mini_sparkline(
             if let Ok(path) = stroke_builder.build() {
                 window.paint_path(path, stroke_color);
             }
+
+            // Crisp 2.4px live right-edge endpoint dot + subtle soft halo
+            let halo_color = hsla(stroke_color.h, stroke_color.s, stroke_color.l, 0.20);
+            paint_filled_circle(window, last.0, last.1, 4.0, 10, halo_color);
+            paint_filled_circle(window, last.0, last.1, 2.4, 12, stroke_color);
         },
     )
     .w_full()

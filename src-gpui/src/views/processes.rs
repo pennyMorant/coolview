@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::time::{Duration, Instant};
 
 use coolview_core::model::{ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessSignal};
 use coolview_view_logic::{
@@ -7,15 +8,19 @@ use coolview_view_logic::{
     format_bps, format_bytes, format_pct,
 };
 use gpui_kit::{
-    Context, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    Animation, AnimationExt, Context, FontWeight, Hsla, InteractiveElement, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::state::TelemetryEntity;
 use crate::theme::ThemePalette;
+use crate::widgets::anim::{cubic_ease_out, exp_smooth};
 use crate::widgets::micro_bar::{micro_bar, tri_segment_bar};
 use crate::widgets::mini_sparkline::mini_sparkline;
+
+const PROC_BAR_SETTLE_SECS: f32 = 0.240;
+const PROC_BAR_TAU_SECS: f32 = 0.075;
 
 #[derive(Debug, Clone)]
 struct ProcessContextMenu {
@@ -32,6 +37,10 @@ pub struct ProcessesView {
     pub query: ProcessQuery,
     freeze_state: OrderFreezeState,
     context_menu: Option<ProcessContextMenu>,
+    damped_cpu_bars: HashMap<ProcessIdentity, f32>,
+    last_snapshot_ts: u64,
+    snapshot_changed_at: Option<Instant>,
+    last_anim_frame: Instant,
 }
 
 impl ProcessesView {
@@ -41,6 +50,10 @@ impl ProcessesView {
             query: ProcessQuery::default(),
             freeze_state: OrderFreezeState::default(),
             context_menu: None,
+            damped_cpu_bars: HashMap::new(),
+            last_snapshot_ts: 0,
+            snapshot_changed_at: None,
+            last_anim_frame: Instant::now(),
         }
     }
 
@@ -337,6 +350,7 @@ impl ProcessesView {
         &self,
         idx: usize,
         row: &ProcessRowViewModel,
+        damped_cpu_bar_ratio: f32,
         is_selected: bool,
         nice: i32,
         cgroup: Option<String>,
@@ -487,7 +501,7 @@ impl ProcessesView {
                             .child(format_pct(row.cpu_pct)),
                     )
                     .child(micro_bar(
-                        row.cpu_bar_ratio,
+                        damped_cpu_bar_ratio,
                         cpu_color,
                         theme.pill_track_bg,
                         68.0,
@@ -575,8 +589,11 @@ impl ProcessesView {
             .cgroup_path
             .clone()
             .unwrap_or_else(|| "/user.slice/user-1000.slice/session.scope".into());
+        let anim_key = ((id.pid as u64) << 32) ^ id.start_time_ticks;
 
         div()
+            .id(("floating-inspector-card", anim_key))
+            .relative()
             .w(px(320.0))
             .h_full()
             .rounded(px(14.0))
@@ -869,6 +886,15 @@ impl ProcessesView {
                             .child("优雅终止进程 (SIGTERM)"),
                     ),
             )
+            .with_animation(
+                ("floating-inspector-entrance", anim_key),
+                Animation::new(Duration::from_millis(140)).with_easing(cubic_ease_out),
+                |card, delta| {
+                    let slide_up_px = (1.0 - delta) * 8.0;
+                    card.opacity((0.18 + 0.82 * delta).clamp(0.0, 1.0))
+                        .top(px(slide_up_px))
+                },
+            )
     }
 
     fn render_context_menu(
@@ -1098,6 +1124,13 @@ impl ProcessesView {
 
 impl Render for ProcessesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let now = Instant::now();
+        let dt = now
+            .duration_since(self.last_anim_frame)
+            .as_secs_f32()
+            .clamp(0.001, 0.033);
+        self.last_anim_frame = now;
+
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
         let snapshot = state.latest.clone();
@@ -1107,6 +1140,21 @@ impl Render for ProcessesView {
         let selected_sparkline = selected_id
             .map(|id| state.process_sparkline(id))
             .unwrap_or_default();
+
+        let can_animate = window.is_window_active() && !is_frozen;
+        if snapshot.timestamp_ms != self.last_snapshot_ts {
+            if self.last_snapshot_ts != 0 && can_animate {
+                self.snapshot_changed_at = Some(now);
+            }
+            self.last_snapshot_ts = snapshot.timestamp_ms;
+        }
+        let bars_settling = can_animate
+            && self
+                .snapshot_changed_at
+                .is_some_and(|t| now.duration_since(t).as_secs_f32() < PROC_BAR_SETTLE_SECS);
+        if !bars_settling {
+            self.snapshot_changed_at = None;
+        }
 
         self.freeze_state.set_frozen(is_frozen);
         let rows = build_process_rows(
@@ -1125,12 +1173,35 @@ impl Render for ProcessesView {
             .map(|p| (p.id, (p.nice, p.cgroup_path.clone())))
             .collect();
 
-        let mut row_elements = Vec::with_capacity(rows.len().min(120));
+        let visible_cap = rows.len().min(120);
+        let mut next_damped_bars = HashMap::with_capacity(visible_cap);
+        let mut row_elements = Vec::with_capacity(visible_cap);
         for (idx, row) in rows.iter().take(120).enumerate() {
+            let target_ratio = row.cpu_bar_ratio.clamp(0.0, 1.0);
+            let damped_cpu_ratio = if bars_settling {
+                match self.damped_cpu_bars.get(&row.primary_id).copied() {
+                    Some(cur) => exp_smooth(cur, target_ratio, dt, PROC_BAR_TAU_SECS),
+                    None => target_ratio,
+                }
+            } else {
+                target_ratio
+            };
+            next_damped_bars.insert(row.primary_id, damped_cpu_ratio);
+
             let is_sel = selected_id == Some(row.primary_id);
             let (nice, cgroup) = proc_meta.get(&row.primary_id).cloned().unwrap_or((0, None));
-            row_elements.push(self.render_process_row(idx, row, is_sel, nice, cgroup, &theme, cx));
+            row_elements.push(self.render_process_row(
+                idx,
+                row,
+                damped_cpu_ratio,
+                is_sel,
+                nice,
+                cgroup,
+                &theme,
+                cx,
+            ));
         }
+        self.damped_cpu_bars = next_damped_bars;
 
         let mut content_row = div()
             .flex_1()
@@ -1187,6 +1258,10 @@ impl Render for ProcessesView {
 
         if let Some(menu) = self.context_menu.clone() {
             root = root.child(self.render_context_menu(&menu, window, &theme, cx));
+        }
+
+        if can_animate && bars_settling {
+            window.request_animation_frame();
         }
 
         root

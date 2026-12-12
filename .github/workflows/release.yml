@@ -127,6 +127,9 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Verify formatting, Clippy, desktop entry, and unit tests
+        env:
+          COOLVIEW_BUILD_CHANNEL: ${{ steps.meta.outputs.channel }}
+          COOLVIEW_BUILD_SHA: ${{ steps.meta.outputs.short_sha }}
         run: |
           desktop-file-validate packaging/coolview.desktop
           cargo fmt --all -- --check
@@ -134,6 +137,9 @@ jobs:
           cargo test --workspace
 
       - name: Build Coolview release binary
+        env:
+          COOLVIEW_BUILD_CHANNEL: ${{ steps.meta.outputs.channel }}
+          COOLVIEW_BUILD_SHA: ${{ steps.meta.outputs.short_sha }}
         run: cargo build --release -p coolview
 
       - name: Install cargo-deb and cargo-generate-rpm

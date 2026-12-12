@@ -46,6 +46,29 @@ pub fn dual_micro_bar(
         .child(div().h_full().w(relative(s)).bg(secondary_color))
 }
 
+/// Responsive full-width rounded progress bar for hardware telemetry cards.
+pub fn full_width_bar(
+    ratio: f32,
+    fill_color: Hsla,
+    track_color: Hsla,
+    height_px: f32,
+) -> impl IntoElement {
+    let clamped = ratio.clamp(0.0, 1.0);
+    div()
+        .w_full()
+        .h(px(height_px))
+        .rounded_full()
+        .bg(track_color)
+        .overflow_hidden()
+        .child(
+            div()
+                .h_full()
+                .w(relative(clamped))
+                .rounded_full()
+                .bg(fill_color),
+        )
+}
+
 /// Three-segment memory breakdown bar (Private / Shared / ZRAM or Swap) for the Floating Inspector.
 pub fn tri_segment_bar(
     first_ratio: f32,

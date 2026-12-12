@@ -1,10 +1,13 @@
+use std::time::Duration;
+
 use coolview_app::ActivePage;
 use gpui_kit::{
-    FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
+    Animation, AnimationExt, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 
 use crate::theme::ThemePalette;
+use crate::widgets::anim::cubic_ease_out;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
@@ -13,6 +16,7 @@ pub enum PaletteCommand {
     FilterContainers,
     JumpPortDiagnostics,
     ToggleTheme,
+    CheckForUpdates,
     OpenSettings,
 }
 
@@ -84,6 +88,13 @@ pub fn default_palette_items() -> Vec<PaletteActionItem> {
             command: PaletteCommand::ToggleTheme,
         },
         PaletteActionItem {
+            id: "cmd-check-updates",
+            title: "检查软件更新 (Stable / Preview 双通道)",
+            subtitle: "查询 GitHub Releases 最新版本并支持 SHA-256 校验一键热更",
+            shortcut: "U",
+            command: PaletteCommand::CheckForUpdates,
+        },
+        PaletteActionItem {
             id: "cmd-open-settings",
             title: "打开偏好设置 (采样率 / 省电高刷 / MCP 配置)",
             subtitle: "配置刷新周期、自适应 120Hz 高刷、外观主题、托盘保护与 AI MCP 接口",
@@ -133,6 +144,7 @@ where
         .child(
             div()
                 .id("command-palette-card")
+                .relative()
                 .w(px(540.0))
                 .rounded(px(16.0))
                 .bg(theme.floating_card_bg)
@@ -233,6 +245,14 @@ where
                                         .child(item.shortcut),
                                 )
                         })),
+                )
+                .with_animation(
+                    "command-palette-entrance",
+                    Animation::new(Duration::from_millis(140)).with_easing(cubic_ease_out),
+                    |card, delta| {
+                        card.opacity((0.18 + 0.82 * delta).clamp(0.0, 1.0))
+                            .top(px((1.0 - delta) * -6.0))
+                    },
                 ),
         )
 }

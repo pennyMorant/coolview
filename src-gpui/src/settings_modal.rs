@@ -1,11 +1,14 @@
-use coolview_app::AppSettings;
+use std::time::Duration;
+
+use coolview_app::{AppSettings, BuildInfo, InstallKind, UpdateChannel, UpdateStatus};
 use gpui_kit::{
-    App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement,
-    Styled, Window, div, hsla, px,
+    Animation, AnimationExt, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, px,
 };
 
 use crate::theme::ThemePalette;
 use crate::tray::TrayCapabilities;
+use crate::widgets::anim::cubic_ease_out;
 
 /// User preference mutations emitted by the Settings Modal controls.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +18,11 @@ pub enum SettingsAction {
     DarkMode(bool),
     CloseToTray(bool),
     McpEnabled(bool),
+    AutoCheckUpdates(bool),
+    UpdateChannel(UpdateChannel),
+    CheckUpdatesNow,
+    InstallUpdateNow,
+    RelaunchNow,
 }
 
 fn render_toggle_switch<FToggle>(
@@ -67,8 +75,12 @@ where
 }
 
 /// Renders the glass-surface Preferences / Settings Modal overlay (`Ctrl+,`).
+#[allow(clippy::too_many_arguments)]
 pub fn render_settings_modal<FClose, FAction>(
     settings: &AppSettings,
+    build_info: BuildInfo,
+    install_kind: &InstallKind,
+    update_status: &UpdateStatus,
     tray_caps: TrayCapabilities,
     theme: &ThemePalette,
     on_close: FClose,
@@ -84,6 +96,8 @@ where
     let dark_mode = settings.dark_mode;
     let close_to_tray = settings.close_to_tray;
     let mcp_enabled = settings.mcp_enabled;
+    let auto_check_updates = settings.auto_check_updates;
+    let update_channel = settings.update_channel;
 
     let close_backdrop = on_close.clone();
     let close_btn = on_close;
@@ -93,6 +107,10 @@ where
         [(500, "500ms"), (1000, "1s"), (2000, "2s"), (5000, "5s")];
 
     let appearance_options: [(bool, &'static str); 2] = [(true, "☾ 深色"), (false, "☀ 浅色")];
+    let channel_options: [(UpdateChannel, &'static str); 2] = [
+        (UpdateChannel::Stable, "Stable 正式版"),
+        (UpdateChannel::Preview, "Preview 预览版"),
+    ];
 
     let (tray_note_text, tray_note_fg, tray_note_bg) = if tray_caps.status_notifier_available {
         (
@@ -111,6 +129,83 @@ where
     let action_high_refresh = on_action.clone();
     let action_close_tray = on_action.clone();
     let action_mcp = on_action.clone();
+    let action_auto_update = on_action.clone();
+    let action_update_cta = on_action.clone();
+
+    let (update_summary, update_fg, update_cta_label, update_cta_action) = match update_status {
+        UpdateStatus::Idle => (
+            "尚未执行手动检查（后台自动检查已待命）".to_string(),
+            theme.text_muted,
+            Some("立即检查"),
+            Some(SettingsAction::CheckUpdatesNow),
+        ),
+        UpdateStatus::Checking => (
+            "⟳ 正在连接 GitHub Releases 检查最新构建…".to_string(),
+            theme.accent,
+            None,
+            None,
+        ),
+        UpdateStatus::UpToDate { checked_version } => (
+            format!("✓ 已是最新版本 ({checked_version})"),
+            theme.status_healthy,
+            Some("重新检查"),
+            Some(SettingsAction::CheckUpdatesNow),
+        ),
+        UpdateStatus::Available(c) => (
+            format!("↑ 发现可用更新 {} ({})", c.version_label, c.asset_name),
+            theme.accent,
+            Some("一键下载更新"),
+            Some(SettingsAction::InstallUpdateNow),
+        ),
+        UpdateStatus::Downloading {
+            candidate,
+            progress_hint,
+        } => (
+            format!("⟳ 正在下载 {} · {progress_hint}", candidate.version_label),
+            theme.accent,
+            None,
+            None,
+        ),
+        UpdateStatus::Verifying { candidate } => (
+            format!(
+                "⟳ 正在校验 {} 的 SHA-256 哈希签名…",
+                candidate.version_label
+            ),
+            theme.accent,
+            None,
+            None,
+        ),
+        UpdateStatus::InstallingPackage { candidate } => (
+            format!("⟳ 正在调用系统包管理器安装 {}…", candidate.version_label),
+            theme.accent,
+            None,
+            None,
+        ),
+        UpdateStatus::ReadyToRestart { candidate, .. } => (
+            format!("✓ {} 已验证就绪，重启即可生效", candidate.version_label),
+            theme.status_healthy,
+            Some("立即重启"),
+            Some(SettingsAction::RelaunchNow),
+        ),
+        UpdateStatus::ManualUpdateRequired { instruction, .. } => (
+            format!("请执行: {instruction}"),
+            theme.status_warning,
+            Some("重新检查"),
+            Some(SettingsAction::CheckUpdatesNow),
+        ),
+        UpdateStatus::Failed { message } => (
+            format!("⚠ 检查/更新失败: {message}"),
+            theme.status_warning,
+            Some("重试检查"),
+            Some(SettingsAction::CheckUpdatesNow),
+        ),
+    };
+
+    let header_subtitle = format!(
+        "Coolview {} · {} · 变更自动持久化至 XDG 配置",
+        build_info.display_badge(),
+        install_kind.label()
+    );
 
     div()
         .id("settings-modal-backdrop")
@@ -125,7 +220,10 @@ where
         .child(
             div()
                 .id("settings-modal-card")
-                .w(px(580.0))
+                .relative()
+                .w(px(600.0))
+                .max_h(px(680.0))
+                .overflow_y_scroll()
                 .rounded(px(18.0))
                 .bg(theme.floating_card_bg)
                 .border_1()
@@ -182,7 +280,7 @@ where
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
-                                                .child("Coolview v0.1.0 · 变更实时生效并自动持久化至 XDG 配置"),
+                                                .child(SharedString::from(header_subtitle)),
                                         ),
                                 ),
                         )
@@ -634,6 +732,182 @@ where
                                         .child(r#"{ "command": "coolview", "args": ["--mcp"] }"#),
                                 ),
                         ),
+                )
+                // 6. Software Auto-Update & Release Channel
+                .child(
+                    div()
+                        .p(px(12.0))
+                        .rounded(px(12.0))
+                        .bg(theme.surface_bg)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_col()
+                        .gap(px(9.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(12.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child("自动更新与发布通道"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_muted)
+                                                .child("支持 Stable 正式版与 Preview 滚动预览版切换，全流程强制 SHA-256 校验"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(2.0))
+                                        .p(px(3.0))
+                                        .rounded(px(9.0))
+                                        .bg(theme.pill_track_bg)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .children(channel_options.into_iter().enumerate().map(
+                                            |(idx, (ch_opt, label))| {
+                                                let active = update_channel == ch_opt;
+                                                let action_cb = on_action.clone();
+                                                div()
+                                                    .id(("settings-channel-pill", idx))
+                                                    .px(px(10.0))
+                                                    .py(px(4.0))
+                                                    .rounded(px(6.0))
+                                                    .cursor_pointer()
+                                                    .text_size(px(11.0))
+                                                    .font_weight(if active {
+                                                        FontWeight::SEMIBOLD
+                                                    } else {
+                                                        FontWeight::NORMAL
+                                                    })
+                                                    .bg(if active {
+                                                        theme.pill_active_bg
+                                                    } else {
+                                                        hsla(0.0, 0.0, 0.0, 0.0)
+                                                    })
+                                                    .border_1()
+                                                    .border_color(if active {
+                                                        theme.row_selected_border
+                                                    } else {
+                                                        hsla(0.0, 0.0, 0.0, 0.0)
+                                                    })
+                                                    .text_color(if active {
+                                                        theme.accent
+                                                    } else {
+                                                        theme.text_secondary
+                                                    })
+                                                    .hover(move |s| {
+                                                        if active {
+                                                            s
+                                                        } else {
+                                                            s.bg(hover_bg)
+                                                        }
+                                                    })
+                                                    .on_click(move |_ev, window, cx| {
+                                                        action_cb(
+                                                            SettingsAction::UpdateChannel(ch_opt),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .child(label)
+                                            },
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .text_color(theme.text_secondary)
+                                        .child("启动后及后台每 6 小时静默检查新版本"),
+                                )
+                                .child(render_toggle_switch(
+                                    "settings-toggle-auto-update",
+                                    auto_check_updates,
+                                    theme,
+                                    move |window, cx| {
+                                        action_auto_update(
+                                            SettingsAction::AutoCheckUpdates(!auto_check_updates),
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
+                        )
+                        .child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(7.0))
+                                .rounded(px(8.0))
+                                .bg(theme.input_bg)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .text_size(px(11.0))
+                                        .text_color(update_fg)
+                                        .truncate()
+                                        .child(SharedString::from(update_summary)),
+                                )
+                                .children(update_cta_label.zip(update_cta_action).map(
+                                    |(cta_text, cta_act)| {
+                                        div()
+                                            .id("settings-update-cta-btn")
+                                            .px(px(10.0))
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .cursor_pointer()
+                                            .bg(theme.accent_soft)
+                                            .border_1()
+                                            .border_color(theme.row_selected_border)
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.accent)
+                                            .on_click(move |_ev, window, cx| {
+                                                action_update_cta(cta_act, window, cx);
+                                            })
+                                            .child(cta_text)
+                                    },
+                                )),
+                        ),
+                )
+                .with_animation(
+                    "settings-modal-entrance",
+                    Animation::new(Duration::from_millis(140)).with_easing(cubic_ease_out),
+                    |card, delta| {
+                        card.opacity((0.18 + 0.82 * delta).clamp(0.0, 1.0))
+                            .top(px((1.0 - delta) * 6.0))
+                    },
                 ),
         )
 }

@@ -1,3 +1,4 @@
+pub mod anim;
 pub mod brand_logo;
 pub mod micro_bar;
 pub mod mini_sparkline;

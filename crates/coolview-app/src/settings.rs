@@ -1,10 +1,63 @@
 //! Persistent application settings stored in the user's XDG config directory.
 
+use std::fmt;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{AppError, AppResult};
+
+/// Release track followed by the built-in auto-updater.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateChannel {
+    Stable,
+    Preview,
+}
+
+impl UpdateChannel {
+    /// Returns the default update channel matching the compile-time `COOLVIEW_BUILD_CHANNEL`.
+    pub const fn default_for_build() -> Self {
+        if const_eq_bytes(env!("COOLVIEW_BUILD_CHANNEL").as_bytes(), b"stable") {
+            Self::Stable
+        } else {
+            Self::Preview
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Stable => "stable",
+            Self::Preview => "preview",
+        }
+    }
+}
+
+const fn const_eq_bytes(lhs: &[u8], rhs: &[u8]) -> bool {
+    if lhs.len() != rhs.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < lhs.len() {
+        if lhs[i] != rhs[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+impl Default for UpdateChannel {
+    fn default() -> Self {
+        Self::default_for_build()
+    }
+}
+
+impl fmt::Display for UpdateChannel {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,6 +68,8 @@ pub struct AppSettings {
     pub close_to_tray: bool,
     pub history_capacity: usize,
     pub mcp_enabled: bool,
+    pub auto_check_updates: bool,
+    pub update_channel: UpdateChannel,
 }
 
 impl Default for AppSettings {
@@ -26,6 +81,8 @@ impl Default for AppSettings {
             close_to_tray: false,
             history_capacity: 3600,
             mcp_enabled: true,
+            auto_check_updates: true,
+            update_channel: UpdateChannel::default_for_build(),
         }
     }
 }
@@ -106,20 +163,51 @@ mod tests {
             std::env::temp_dir().join(format!("coolview-settings-test-{}", std::process::id()));
         let file = dir.join("settings.toml");
 
-        let original = AppSettings {
-            sample_interval_ms: 500,
-            dark_mode: false,
-            adaptive_high_refresh: true,
-            close_to_tray: true,
-            history_capacity: 7200,
-            mcp_enabled: false,
-        };
+        for channel in [UpdateChannel::Stable, UpdateChannel::Preview] {
+            let original = AppSettings {
+                sample_interval_ms: 500,
+                dark_mode: false,
+                adaptive_high_refresh: true,
+                close_to_tray: true,
+                history_capacity: 7200,
+                mcp_enabled: false,
+                auto_check_updates: false,
+                update_channel: channel,
+            };
 
-        original.save_to(&file).expect("save should succeed");
-        let loaded = AppSettings::load_from(&file);
-        assert_eq!(loaded, original);
+            original.save_to(&file).expect("save should succeed");
+            let raw = std::fs::read_to_string(&file).expect("settings file should exist");
+            assert!(raw.contains(&format!("update_channel = \"{}\"", channel.as_str())));
+
+            let loaded = AppSettings::load_from(&file);
+            assert_eq!(loaded, original);
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn backward_compatible_with_legacy_toml_without_updater_fields() {
+        let legacy_toml = r#"
+sample_interval_ms = 2000
+dark_mode = true
+adaptive_high_refresh = false
+close_to_tray = true
+history_capacity = 1800
+mcp_enabled = true
+"#;
+
+        let parsed: AppSettings =
+            toml::from_str(legacy_toml).expect("legacy settings.toml must deserialize cleanly");
+
+        assert_eq!(parsed.sample_interval_ms, 2000);
+        assert!(parsed.dark_mode);
+        assert!(!parsed.adaptive_high_refresh);
+        assert!(parsed.close_to_tray);
+        assert_eq!(parsed.history_capacity, 1800);
+        assert!(parsed.mcp_enabled);
+        assert!(parsed.auto_check_updates);
+        assert_eq!(parsed.update_channel, UpdateChannel::default_for_build());
     }
 
     #[test]

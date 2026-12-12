@@ -1,6 +1,6 @@
 //! Application orchestration layer for Coolview:
 //! multi-tier sampling scheduler, unified `AppHub`, XDG settings,
-//! Unix socket single-instance IPC, and read-only MCP stdio server.
+//! Unix socket single-instance IPC, read-only MCP stdio server, and Linux auto-updater.
 
 use coolview_core::error::CoreError;
 use thiserror::Error;
@@ -11,6 +11,7 @@ pub mod mcp;
 pub mod scheduler;
 pub mod settings;
 pub mod single_instance;
+pub mod updater;
 
 pub type AppResult<T> = Result<T, AppError>;
 
@@ -33,5 +34,10 @@ pub use history_storage::{DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence};
 pub use hub::{AppHub, ServiceAction};
 pub use mcp::{handle_mcp_request, run_mcp_stdio_server};
 pub use scheduler::ActivePage;
-pub use settings::AppSettings;
+pub use settings::{AppSettings, UpdateChannel};
 pub use single_instance::{socket_path, spawn_toggle_listener, try_send_toggle};
+pub use updater::{
+    BuildInfo, GITHUB_REPO_SLUG, InstallKind, ReleaseTransport, SystemHttpTransport,
+    TransportError, UpdateCandidate, UpdateStatus, check_for_updates, download_and_install_update,
+    relaunch_process, updates_cache_dir,
+};

@@ -3,7 +3,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use coolview_app::{ActivePage, AppHub, ServiceAction};
+use coolview_app::{ActivePage, AppHub, ServiceAction, UpdateChannel, UpdateStatus};
 use coolview_core::model::{
     FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
     ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
@@ -34,6 +34,7 @@ pub struct TelemetryState {
     pub startup_cache: Vec<StartupEntry>,
     pub sockets_cache: Vec<NetworkSocketEntry>,
     pub file_locks_cache: Vec<FileLockMatch>,
+    pub update_status: UpdateStatus,
     pub status_message: Option<String>,
 }
 
@@ -42,6 +43,7 @@ impl TelemetryState {
         let latest = hub.latest_snapshot();
         let settings = hub.settings();
         let initial_history = hub.all_history_points();
+        let initial_update_status = hub.update_status();
 
         let mut per_process_history = HashMap::new();
         for proc_entry in &latest.processes {
@@ -65,16 +67,33 @@ impl TelemetryState {
             startup_cache: Vec::new(),
             sockets_cache: Vec::new(),
             file_locks_cache: Vec::new(),
+            update_status: initial_update_status,
             status_message: None,
         };
 
         // Spawn async snapshot watcher subscribed to the lock-free watch channel.
         let mut rx = hub.subscribe_snapshots();
+        let mut update_rx = hub.subscribe_updates();
         cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
             while rx.changed().await.is_ok() {
                 let snapshot = rx.borrow_and_update().clone();
                 let updated = this.update(cx, |state, cx| {
                     state.apply_snapshot(snapshot);
+                    cx.notify();
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        // Spawn async watcher subscribed to auto-updater status transitions.
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            while update_rx.changed().await.is_ok() {
+                let next_status = update_rx.borrow_and_update().clone();
+                let updated = this.update(cx, |state, cx| {
+                    state.update_status = next_status;
                     cx.notify();
                 });
                 if updated.is_err() {
@@ -232,6 +251,42 @@ impl TelemetryState {
             tracing::warn!("failed to persist mcp_enabled setting: {err}");
         }
         cx.notify();
+    }
+
+    pub fn set_auto_check_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.auto_check_updates = enabled;
+        }) {
+            tracing::warn!("failed to persist auto_check_updates setting: {err}");
+        }
+        cx.notify();
+    }
+
+    pub fn set_update_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.update_channel = channel;
+        }) {
+            tracing::warn!("failed to persist update_channel setting: {err}");
+        }
+        self.hub.trigger_update_check();
+        cx.notify();
+    }
+
+    pub fn trigger_update_check(&mut self, cx: &mut Context<Self>) {
+        self.hub.trigger_update_check();
+        cx.notify();
+    }
+
+    pub fn trigger_update_install(&mut self, cx: &mut Context<Self>) {
+        self.hub.trigger_update_install();
+        cx.notify();
+    }
+
+    pub fn relaunch_into_update(&mut self, cx: &mut Context<Self>) {
+        if let Err(err) = self.hub.relaunch_into_update() {
+            self.status_message = Some(format!("重启更新失败: {err}"));
+            cx.notify();
+        }
     }
 
     pub fn select_process(&mut self, id: Option<ProcessIdentity>, cx: &mut Context<Self>) {

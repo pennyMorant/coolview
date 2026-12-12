@@ -30,7 +30,7 @@ manager, inline Time-Machine telemetry scrubber, and read-only MCP diagnostics s
 section = "utils"
 priority = "optional"
 depends = "$auto, libvulkan1, libwayland-client0, libxkbcommon0, libfontconfig1"
-recommends = "systemd, udisks2"
+recommends = "systemd, udisks2, curl, pkexec"
 assets = [
     ["target/release/coolview", "usr/bin/coolview", "755"],
     ["../packaging/coolview.desktop", "usr/share/applications/coolview.desktop", "644"],
