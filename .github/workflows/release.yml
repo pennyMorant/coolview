@@ -126,8 +126,9 @@ jobs:
       - name: Cache Cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Verify formatting, Clippy, and unit tests
+      - name: Verify formatting, Clippy, desktop entry, and unit tests
         run: |
+          desktop-file-validate packaging/coolview.desktop
           cargo fmt --all -- --check
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
@@ -169,6 +170,7 @@ jobs:
           install -Dm755 target/release/coolview "${STAGE_DIR}/coolview"
           install -Dm644 packaging/coolview.desktop "${STAGE_DIR}/packaging/coolview.desktop"
           install -Dm644 packaging/coolview.svg "${STAGE_DIR}/packaging/coolview.svg"
+          install -Dm644 packaging/icons/coolview-256.png "${STAGE_DIR}/packaging/icons/coolview-256.png"
           install -Dm644 LICENSE-MIT "${STAGE_DIR}/LICENSE-MIT"
           install -Dm644 LICENSE-APACHE "${STAGE_DIR}/LICENSE-APACHE"
           install -Dm644 README.md "${STAGE_DIR}/README.md"

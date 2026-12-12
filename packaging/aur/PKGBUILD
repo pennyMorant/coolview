@@ -54,6 +54,11 @@ package() {
   install -Dm755 "target/release/coolview" "${pkgdir}/usr/bin/coolview"
   install -Dm644 "packaging/coolview.desktop" "${pkgdir}/usr/share/applications/coolview.desktop"
   install -Dm644 "packaging/coolview.svg" "${pkgdir}/usr/share/icons/hicolor/scalable/apps/coolview.svg"
+  install -Dm644 "packaging/icons/coolview-64.png" "${pkgdir}/usr/share/icons/hicolor/64x64/apps/coolview.png"
+  install -Dm644 "packaging/icons/coolview-128.png" "${pkgdir}/usr/share/icons/hicolor/128x128/apps/coolview.png"
+  install -Dm644 "packaging/icons/coolview-256.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/coolview.png"
+  install -Dm644 "packaging/icons/coolview-512.png" "${pkgdir}/usr/share/icons/hicolor/512x512/apps/coolview.png"
+  install -Dm644 "packaging/icons/coolview-256.png" "${pkgdir}/usr/share/pixmaps/coolview.png"
   install -Dm644 "LICENSE-MIT" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-MIT"
   install -Dm644 "LICENSE-APACHE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE-APACHE"
 }

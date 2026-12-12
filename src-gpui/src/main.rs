@@ -1,4 +1,5 @@
 mod command_palette;
+mod desktop_integration;
 mod settings_modal;
 mod state;
 mod theme;
@@ -84,11 +85,16 @@ fn main() -> Result<()> {
     // Probe D-Bus StatusNotifierWatcher once at startup to prevent GNOME ghost processes.
     let tray_caps = TrayCapabilities::probe();
 
+    // Ensure Wayland/X11 desktop & Dock icon assets exist (including portable AppImage launches).
+    desktop_integration::ensure_linux_desktop_assets();
+
     // Launch GPUI desktop window with Linux modern Client-Side Decorations (no macOS traffic lights).
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            let app_id = desktop_integration::resolve_app_id();
+            cx.set_app_identity(&app_id, desktop_integration::APP_NAME);
             crate::theme::sync_gpui_theme(hub.settings().dark_mode, cx);
 
             let bounds = Bounds::centered(None, Size::new(px(1240.0), px(780.0)), cx);
@@ -97,11 +103,14 @@ fn main() -> Result<()> {
                 titlebar: None,
                 window_background: WindowBackgroundAppearance::Transparent,
                 window_decorations: Some(WindowDecorations::Client),
+                app_id: Some(app_id),
+                icon: desktop_integration::load_window_icon(),
                 ..Default::default()
             };
 
             let hub_for_window = hub.clone();
-            gpui_kit::open_window(options, cx, move |_window, cx| {
+            gpui_kit::open_window(options, cx, move |window, cx| {
+                window.set_window_title(desktop_integration::APP_NAME);
                 cx.new(|cx| WorkspaceView::new(hub_for_window, tray_caps, cx))
             })
             .detach_and_log_err(cx);

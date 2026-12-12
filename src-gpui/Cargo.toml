@@ -14,6 +14,8 @@ coolview-app.workspace = true
 gpui-kit.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+dirs.workspace = true
+image.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
@@ -33,6 +35,11 @@ assets = [
     ["target/release/coolview", "usr/bin/coolview", "755"],
     ["../packaging/coolview.desktop", "usr/share/applications/coolview.desktop", "644"],
     ["../packaging/coolview.svg", "usr/share/icons/hicolor/scalable/apps/coolview.svg", "644"],
+    ["../packaging/icons/coolview-64.png", "usr/share/icons/hicolor/64x64/apps/coolview.png", "644"],
+    ["../packaging/icons/coolview-128.png", "usr/share/icons/hicolor/128x128/apps/coolview.png", "644"],
+    ["../packaging/icons/coolview-256.png", "usr/share/icons/hicolor/256x256/apps/coolview.png", "644"],
+    ["../packaging/icons/coolview-512.png", "usr/share/icons/hicolor/512x512/apps/coolview.png", "644"],
+    ["../packaging/icons/coolview-256.png", "usr/share/pixmaps/coolview.png", "644"],
 ]
 
 [package.metadata.generate-rpm]
@@ -42,6 +49,11 @@ assets = [
     { source = "target/release/coolview", dest = "/usr/bin/coolview", mode = "755" },
     { source = "packaging/coolview.desktop", dest = "/usr/share/applications/coolview.desktop", mode = "644" },
     { source = "packaging/coolview.svg", dest = "/usr/share/icons/hicolor/scalable/apps/coolview.svg", mode = "644" },
+    { source = "packaging/icons/coolview-64.png", dest = "/usr/share/icons/hicolor/64x64/apps/coolview.png", mode = "644" },
+    { source = "packaging/icons/coolview-128.png", dest = "/usr/share/icons/hicolor/128x128/apps/coolview.png", mode = "644" },
+    { source = "packaging/icons/coolview-256.png", dest = "/usr/share/icons/hicolor/256x256/apps/coolview.png", mode = "644" },
+    { source = "packaging/icons/coolview-512.png", dest = "/usr/share/icons/hicolor/512x512/apps/coolview.png", mode = "644" },
+    { source = "packaging/icons/coolview-256.png", dest = "/usr/share/pixmaps/coolview.png", mode = "644" },
 ]
 
 [package.metadata.generate-rpm.requires]
