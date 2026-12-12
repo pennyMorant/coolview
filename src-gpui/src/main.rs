@@ -101,6 +101,7 @@ fn main() -> Result<()> {
             let bounds = Bounds::centered(None, Size::new(px(1240.0), px(780.0)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
+                window_min_size: Some(Size::new(px(760.0), px(540.0))),
                 titlebar: None,
                 window_background: WindowBackgroundAppearance::Transparent,
                 window_decorations: Some(WindowDecorations::Client),

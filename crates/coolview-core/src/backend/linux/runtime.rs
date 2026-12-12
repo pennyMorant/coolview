@@ -15,8 +15,9 @@ use crate::{
             gpu_nvml::NvmlProbe,
             hw_ids::{
                 LinuxHardwareCatalog, collapse_whitespace, read_cpu_l3_cache_bytes,
-                read_disk_hwmon_temp, read_dmi_bios_version, read_dmi_motherboard,
-                read_edac_memory_spec, read_gpu_hwmon_power, read_gpu_hwmon_temp,
+                read_disk_hwmon_temp, read_dmi_bios_date, read_dmi_bios_version,
+                read_dmi_motherboard, read_edac_memory_spec, read_gpu_hwmon_power,
+                read_gpu_hwmon_temp,
             },
             parsers::{
                 parse_cgroup_v2_origin, parse_desktop_entry, parse_proc_diskstats,
@@ -147,6 +148,7 @@ impl LinuxBackend {
             cpu_l3_cache_bytes: read_cpu_l3_cache_bytes(),
             motherboard: read_dmi_motherboard(),
             bios_version: read_dmi_bios_version(),
+            bios_date: read_dmi_bios_date(),
             memory_spec: read_edac_memory_spec(),
         })
     }

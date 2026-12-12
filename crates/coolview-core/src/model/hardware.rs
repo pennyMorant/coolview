@@ -17,6 +17,8 @@ pub struct HostStaticInfo {
     #[serde(default)]
     pub bios_version: Option<String>,
     #[serde(default)]
+    pub bios_date: Option<String>,
+    #[serde(default)]
     pub memory_spec: Option<String>,
 }
 

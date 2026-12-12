@@ -894,6 +894,13 @@ pub fn read_dmi_bios_version() -> Option<String> {
         .and_then(|s| clean_dmi_string(&s))
 }
 
+/// Reads BIOS release date from `/sys/devices/virtual/dmi/id/bios_date`.
+#[cfg(unix)]
+pub fn read_dmi_bios_date() -> Option<String> {
+    read_trimmed_path(Path::new("/sys/devices/virtual/dmi/id/bios_date"))
+        .and_then(|s| clean_dmi_string(&s))
+}
+
 /// Reads memory generation, speed (MT/s), and populated DIMM count without root
 /// by parsing systemd's world-readable `/run/udev/data/+dmi:id` first, then falling
 /// back to EDAC sysfs (`/sys/devices/system/edac/mc`).

@@ -385,14 +385,6 @@ impl TelemetryState {
         cx.notify();
     }
 
-    pub fn recent_cpu_sparkline(&self, limit: usize) -> Vec<f32> {
-        let start = self.history_cache.len().saturating_sub(limit);
-        self.history_cache[start..]
-            .iter()
-            .map(|p| p.cpu_total_pct)
-            .collect()
-    }
-
     pub fn process_sparkline(&self, id: ProcessIdentity) -> Vec<f32> {
         self.per_process_history
             .get(&id)

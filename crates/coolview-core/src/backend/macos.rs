@@ -66,6 +66,7 @@ impl MacosBackend {
             cpu_l3_cache_bytes: None,
             motherboard: None,
             bios_version: None,
+            bios_date: None,
             memory_spec: None,
         }
     }

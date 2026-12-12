@@ -5,7 +5,9 @@ pub mod process_list;
 pub mod time_machine;
 
 pub use format::{
-    avatar_initials, format_bps, format_bytes, format_freq_mhz, format_pct, format_uptime,
+    avatar_initials, compact_cpu_model, compact_disk_model, compact_freq_ghz, compact_gpu_model,
+    compact_memory_label, compact_nic_model, format_bps, format_bytes, format_freq_mhz, format_pct,
+    format_uptime,
 };
 pub use process_list::{
     HeatLevel, OrderFreezeState, ProcessQuery, ProcessRowViewModel, ProcessScopeFilter,

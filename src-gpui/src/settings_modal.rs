@@ -8,7 +8,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, px,
 };
 
-use crate::theme::ThemePalette;
+use crate::theme::{SHAPE_MD, SHAPE_SM, SHAPE_XL, SHAPE_XS, ThemePalette};
 use crate::tray::TrayCapabilities;
 use crate::widgets::anim::cubic_ease_out;
 
@@ -84,6 +84,8 @@ pub fn render_settings_modal<FClose, FAction>(
     install_kind: &InstallKind,
     update_status: &UpdateStatus,
     tray_caps: TrayCapabilities,
+    viewport_w: f32,
+    viewport_h: f32,
     theme: &ThemePalette,
     on_close: FClose,
     on_action: FAction,
@@ -214,11 +216,14 @@ where
         install_kind.label()
     );
 
+    let modal_w = (viewport_w - 48.0).clamp(420.0, 600.0);
+    let modal_max_h = (viewport_h - 56.0).max(320.0);
+
     div()
         .id("settings-modal-backdrop")
         .absolute()
         .inset_0()
-        .bg(hsla(224.0 / 360.0, 0.25, 0.04, 0.62))
+        .bg(hsla(0.0, 0.0, 0.0, 0.52))
         .flex()
         .items_center()
         .justify_center()
@@ -228,57 +233,62 @@ where
             div()
                 .id("settings-modal-card")
                 .relative()
-                .w(px(600.0))
-                .max_h(px(680.0))
-                .overflow_y_scroll()
-                .rounded(px(18.0))
-                .bg(theme.floating_card_bg)
+                .w(px(modal_w))
+                .max_h(px(modal_max_h))
+                .rounded(px(SHAPE_XL))
+                .bg(theme.surface_high)
                 .border_1()
-                .border_color(theme.border_strong)
-                .p(px(18.0))
+                .border_color(theme.border_subtle)
+                .shadow_lg()
+                .p(px(20.0))
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(12.0))
                 .on_click(|_ev, _window, cx| {
                     cx.stop_propagation();
                 })
-                // Modal Header
+                // Fixed Modal Header (stays pinned while body scrolls)
                 .child(
                     div()
+                        .flex_shrink_0()
                         .pb(px(4.0))
                         .flex()
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap(px(8.0))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(10.0))
                                 .child(
                                     div()
-                                        .w(px(30.0))
-                                        .h(px(30.0))
-                                        .rounded(px(9.0))
-                                        .bg(theme.accent_soft)
-                                        .border_1()
-                                        .border_color(theme.row_selected_border)
+                                        .flex_shrink_0()
+                                        .w(px(34.0))
+                                        .h(px(34.0))
+                                        .rounded_full()
+                                        .bg(theme.primary_container)
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(14.0))
-                                        .text_color(theme.accent)
+                                        .text_size(px(15.0))
+                                        .text_color(theme.on_primary_container)
                                         .child("⚙"),
                                 )
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .flex_col()
                                         .gap(px(1.0))
                                         .child(
                                             div()
-                                                .text_size(px(15.0))
+                                                .text_size(px(16.0))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(theme.text_primary)
                                                 .child("偏好设置"),
@@ -287,12 +297,14 @@ where
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
+                                                .truncate()
                                                 .child(SharedString::from(header_subtitle)),
                                         ),
                                 ),
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -301,18 +313,18 @@ where
                                     div()
                                         .px(px(6.0))
                                         .py(px(2.0))
-                                        .rounded(px(5.0))
-                                        .bg(theme.pill_track_bg)
+                                        .rounded(px(SHAPE_XS))
+                                        .bg(theme.surface_container)
                                         .text_size(px(10.0))
                                         .text_color(theme.text_muted)
-                                        .child("ESC 关闭"),
+                                        .child("ESC"),
                                 )
                                 .child(
                                     div()
                                         .id("settings-modal-close")
-                                        .w(px(26.0))
-                                        .h(px(26.0))
-                                        .rounded(px(7.0))
+                                        .w(px(30.0))
+                                        .h(px(30.0))
+                                        .rounded_full()
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -325,312 +337,32 @@ where
                                 ),
                         ),
                 )
-                // 1. Sampling Interval
+                // Scrollable Body
                 .child(
                     div()
-                        .p(px(12.0))
-                        .rounded(px(12.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child("采样刷新周期"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child("控制内核遥测与进程快照采集周期；高频适合瞬态抓包，低频更省电"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(2.0))
-                                .p(px(3.0))
-                                .rounded(px(9.0))
-                                .bg(theme.pill_track_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .children(interval_options.into_iter().enumerate().map(
-                                    |(idx, (ms, label))| {
-                                        let active = current_interval == ms;
-                                        let action_cb = on_action.clone();
-                                        div()
-                                            .id(("settings-interval-pill", idx))
-                                            .px(px(10.0))
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .cursor_pointer()
-                                            .text_size(px(11.0))
-                                            .font_weight(if active {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .bg(if active {
-                                                theme.pill_active_bg
-                                            } else {
-                                                hsla(0.0, 0.0, 0.0, 0.0)
-                                            })
-                                            .border_1()
-                                            .border_color(if active {
-                                                theme.row_selected_border
-                                            } else {
-                                                hsla(0.0, 0.0, 0.0, 0.0)
-                                            })
-                                            .text_color(if active {
-                                                theme.accent
-                                            } else {
-                                                theme.text_secondary
-                                            })
-                                            .hover(move |s| {
-                                                if active {
-                                                    s
-                                                } else {
-                                                    s.bg(hover_bg)
-                                                }
-                                            })
-                                            .on_click(move |_ev, window, cx| {
-                                                action_cb(
-                                                    SettingsAction::SampleIntervalMs(ms),
-                                                    window,
-                                                    cx,
-                                                );
-                                            })
-                                            .child(label)
-                                    },
-                                )),
-                        ),
-                )
-                // 2. Chart Refresh Mode (Eco 1Hz / Balanced 30Hz / Smooth 60Hz)
-                .child(
-                    div()
-                        .p(px(12.0))
-                        .rounded(px(12.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child("实时曲线刷新模式"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child("默认 1Hz 零独显唤醒；按需开启 30Hz / 60Hz 示波器平滑卷动，电池或失焦自动回落 1Hz"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(2.0))
-                                .p(px(3.0))
-                                .rounded(px(9.0))
-                                .bg(theme.pill_track_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .children(refresh_mode_options.into_iter().enumerate().map(
-                                    |(idx, (mode_opt, label))| {
-                                        let active = chart_refresh_mode == mode_opt;
-                                        let action_cb = on_action.clone();
-                                        div()
-                                            .id(("settings-refresh-mode-pill", idx))
-                                            .px(px(9.0))
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .cursor_pointer()
-                                            .text_size(px(11.0))
-                                            .font_weight(if active {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .bg(if active {
-                                                theme.pill_active_bg
-                                            } else {
-                                                hsla(0.0, 0.0, 0.0, 0.0)
-                                            })
-                                            .border_1()
-                                            .border_color(if active {
-                                                theme.row_selected_border
-                                            } else {
-                                                hsla(0.0, 0.0, 0.0, 0.0)
-                                            })
-                                            .text_color(if active {
-                                                theme.accent
-                                            } else {
-                                                theme.text_secondary
-                                            })
-                                            .hover(move |s| {
-                                                if active {
-                                                    s
-                                                } else {
-                                                    s.bg(hover_bg)
-                                                }
-                                            })
-                                            .on_click(move |_ev, window, cx| {
-                                                action_cb(
-                                                    SettingsAction::ChartRefreshMode(mode_opt),
-                                                    window,
-                                                    cx,
-                                                );
-                                            })
-                                            .child(label)
-                                    },
-                                )),
-                        ),
-                )
-                // 3. Appearance (Dark / Light)
-                .child(
-                    div()
-                        .p(px(12.0))
-                        .rounded(px(12.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .flex_1()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(
-                                    div()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child("深色 / 浅色外观"),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .text_color(theme.text_muted)
-                                        .child("在空间毛玻璃暗夜主题与高对比明亮主题间即时切换"),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(2.0))
-                                .p(px(3.0))
-                                .rounded(px(9.0))
-                                .bg(theme.pill_track_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .children(appearance_options.into_iter().enumerate().map(
-                                    |(idx, (is_dark_opt, label))| {
-                                        let active = dark_mode == is_dark_opt;
-                                        let action_cb = on_action.clone();
-                                        div()
-                                            .id(("settings-theme-pill", idx))
-                                            .px(px(10.0))
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .cursor_pointer()
-                                            .text_size(px(11.0))
-                                            .font_weight(if active {
-                                                FontWeight::SEMIBOLD
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .bg(if active {
-                                                theme.pill_active_bg
-                                            } else {
-                                                hsla(0.0, 0.0, 0.0, 0.0)
-                                            })
-                                            .border_1()
-                                            .border_color(if active {
-                                                theme.row_selected_border
-                                            } else {
-                                                hsla(0.0, 0.0, 0.0, 0.0)
-                                            })
-                                            .text_color(if active {
-                                                theme.accent
-                                            } else {
-                                                theme.text_secondary
-                                            })
-                                            .hover(move |s| {
-                                                if active {
-                                                    s
-                                                } else {
-                                                    s.bg(hover_bg)
-                                                }
-                                            })
-                                            .on_click(move |_ev, window, cx| {
-                                                action_cb(
-                                                    SettingsAction::DarkMode(is_dark_opt),
-                                                    window,
-                                                    cx,
-                                                );
-                                            })
-                                            .child(label)
-                                    },
-                                )),
-                        ),
-                )
-                // 4. Close to Tray + StatusNotifierWatcher Protection Note
-                .child(
-                    div()
-                        .p(px(12.0))
-                        .rounded(px(12.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
+                        .id("settings-modal-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .gap(px(8.0))
+                        .gap(px(10.0))
+                        // 1. Sampling Interval
                         .child(
                             div()
+                                .p(px(12.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.surface_container)
                                 .flex()
                                 .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(12.0))
+                                .gap(px(10.0))
                                 .child(
                                     div()
                                         .flex_1()
+                                        .min_w(px(180.0))
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.0))
@@ -639,192 +371,13 @@ where
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
-                                                .child("关闭按钮最小化到托盘"),
+                                                .child("采样刷新周期"),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
-                                                .child("点击右上角关闭按钮时隐藏至系统托盘并保持后台历史曲线采样"),
-                                        ),
-                                )
-                                .child(render_toggle_switch(
-                                    "settings-toggle-close-to-tray",
-                                    close_to_tray,
-                                    theme,
-                                    move |window, cx| {
-                                        action_close_tray(
-                                            SettingsAction::CloseToTray(!close_to_tray),
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(6.0))
-                                .rounded(px(8.0))
-                                .bg(tray_note_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .text_size(px(11.0))
-                                .text_color(tray_note_fg)
-                                .child(tray_note_text),
-                        ),
-                )
-                // 5. AI Diagnostics Interface (Read-Only MCP Server)
-                .child(
-                    div()
-                        .p(px(12.0))
-                        .rounded(px(12.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .flex_row()
-                                                .items_center()
-                                                .gap(px(6.0))
-                                                .child(
-                                                    div()
-                                                        .text_size(px(13.0))
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(theme.text_primary)
-                                                        .child("AI 诊断接口 (Read-Only MCP Server)"),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .px(px(6.0))
-                                                        .py(px(1.0))
-                                                        .rounded(px(5.0))
-                                                        .bg(theme.accent_soft)
-                                                        .text_size(px(10.0))
-                                                        .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(theme.accent)
-                                                        .child("只读隔离"),
-                                                ),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .text_color(theme.text_muted)
-                                                .child("供 Claude / Cursor 等 AI 助手通过 stdio 只读查询系统遥测、进程与端口占用"),
-                                        ),
-                                )
-                                .child(render_toggle_switch(
-                                    "settings-toggle-mcp",
-                                    mcp_enabled,
-                                    theme,
-                                    move |window, cx| {
-                                        action_mcp(
-                                            SettingsAction::McpEnabled(!mcp_enabled),
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .p(px(10.0))
-                                .rounded(px(9.0))
-                                .bg(theme.input_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .justify_between()
-                                        .text_size(px(10.0))
-                                        .text_color(theme.text_muted)
-                                        .child("Claude / Cursor MCP 配置片段 (mcpServers.coolview)")
-                                        .child(
-                                            div()
-                                                .text_color(if mcp_enabled {
-                                                    theme.status_healthy
-                                                } else {
-                                                    theme.text_muted
-                                                })
-                                                .child(if mcp_enabled {
-                                                    "● stdio 接口已就绪"
-                                                } else {
-                                                    "○ 接口已关闭"
-                                                }),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .font_family("monospace")
-                                        .text_size(px(11.0))
-                                        .text_color(if mcp_enabled {
-                                            theme.text_primary
-                                        } else {
-                                            theme.text_muted
-                                        })
-                                        .child(r#"{ "command": "coolview", "args": ["--mcp"] }"#),
-                                ),
-                        ),
-                )
-                // 6. Software Auto-Update & Release Channel
-                .child(
-                    div()
-                        .p(px(12.0))
-                        .rounded(px(12.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .flex()
-                        .flex_col()
-                        .gap(px(9.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(12.0))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .flex()
-                                        .flex_col()
-                                        .gap(px(2.0))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child("自动更新与发布通道"),
-                                        )
-                                        .child(
-                                            div()
-                                                .text_size(px(11.0))
-                                                .text_color(theme.text_muted)
-                                                .child("支持 Stable 正式版与 Preview 滚动预览版切换，全流程强制 SHA-256 校验"),
+                                                .child("控制内核遥测与进程快照采集周期；高频适合瞬态抓包，低频更省电"),
                                         ),
                                 )
                                 .child(
@@ -834,19 +387,24 @@ where
                                         .items_center()
                                         .gap(px(2.0))
                                         .p(px(3.0))
-                                        .rounded(px(9.0))
-                                        .bg(theme.pill_track_bg)
+                                        .rounded_full()
+                                        .bg(theme.surface_low)
                                         .border_1()
-                                        .border_color(theme.border_subtle)
-                                        .children(channel_options.into_iter().enumerate().map(
-                                            |(idx, (ch_opt, label))| {
-                                                let active = update_channel == ch_opt;
+                                        .border_color(theme.outline_variant)
+                                        .children(interval_options.into_iter().enumerate().map(
+                                            |(idx, (ms, label))| {
+                                                let active = current_interval == ms;
                                                 let action_cb = on_action.clone();
+                                                let pill_text = if active {
+                                                    format!("✓ {label}")
+                                                } else {
+                                                    label.to_string()
+                                                };
                                                 div()
-                                                    .id(("settings-channel-pill", idx))
+                                                    .id(("settings-interval-pill", idx))
                                                     .px(px(10.0))
                                                     .py(px(4.0))
-                                                    .rounded(px(6.0))
+                                                    .rounded_full()
                                                     .cursor_pointer()
                                                     .text_size(px(11.0))
                                                     .font_weight(if active {
@@ -855,18 +413,12 @@ where
                                                         FontWeight::NORMAL
                                                     })
                                                     .bg(if active {
-                                                        theme.pill_active_bg
-                                                    } else {
-                                                        hsla(0.0, 0.0, 0.0, 0.0)
-                                                    })
-                                                    .border_1()
-                                                    .border_color(if active {
-                                                        theme.row_selected_border
+                                                        theme.secondary_container
                                                     } else {
                                                         hsla(0.0, 0.0, 0.0, 0.0)
                                                     })
                                                     .text_color(if active {
-                                                        theme.accent
+                                                        theme.on_secondary_container
                                                     } else {
                                                         theme.text_secondary
                                                     })
@@ -879,82 +431,539 @@ where
                                                     })
                                                     .on_click(move |_ev, window, cx| {
                                                         action_cb(
-                                                            SettingsAction::UpdateChannel(ch_opt),
+                                                            SettingsAction::SampleIntervalMs(ms),
                                                             window,
                                                             cx,
                                                         );
                                                     })
-                                                    .child(label)
+                                                    .child(SharedString::from(pill_text))
                                             },
                                         )),
                                 ),
                         )
+                        // 2. Chart Refresh Mode (Eco 1Hz / Balanced 30Hz / Smooth 60Hz)
                         .child(
                             div()
+                                .p(px(12.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.surface_container)
                                 .flex()
                                 .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .child(
-                                    div()
-                                        .text_size(px(12.0))
-                                        .text_color(theme.text_secondary)
-                                        .child("启动后及后台每 6 小时静默检查新版本"),
-                                )
-                                .child(render_toggle_switch(
-                                    "settings-toggle-auto-update",
-                                    auto_check_updates,
-                                    theme,
-                                    move |window, cx| {
-                                        action_auto_update(
-                                            SettingsAction::AutoCheckUpdates(!auto_check_updates),
-                                            window,
-                                            cx,
-                                        );
-                                    },
-                                )),
-                        )
-                        .child(
-                            div()
-                                .px(px(10.0))
-                                .py(px(7.0))
-                                .rounded(px(8.0))
-                                .bg(theme.input_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .flex_row()
+                                .flex_wrap()
                                 .items_center()
                                 .justify_between()
                                 .gap(px(10.0))
                                 .child(
                                     div()
                                         .flex_1()
-                                        .text_size(px(11.0))
-                                        .text_color(update_fg)
-                                        .truncate()
-                                        .child(SharedString::from(update_summary)),
+                                        .min_w(px(180.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child("实时曲线刷新模式"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_muted)
+                                                .child("默认 1Hz 零独显唤醒；按需开启 30Hz / 60Hz 示波器平滑卷动，电池或失焦自动回落 1Hz"),
+                                        ),
                                 )
-                                .children(update_cta_label.zip(update_cta_action).map(
-                                    |(cta_text, cta_act)| {
-                                        div()
-                                            .id("settings-update-cta-btn")
-                                            .px(px(10.0))
-                                            .py(px(4.0))
-                                            .rounded(px(6.0))
-                                            .cursor_pointer()
-                                            .bg(theme.accent_soft)
-                                            .border_1()
-                                            .border_color(theme.row_selected_border)
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.accent)
-                                            .on_click(move |_ev, window, cx| {
-                                                action_update_cta(cta_act, window, cx);
-                                            })
-                                            .child(cta_text)
-                                    },
-                                )),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(2.0))
+                                        .p(px(3.0))
+                                        .rounded_full()
+                                        .bg(theme.surface_low)
+                                        .border_1()
+                                        .border_color(theme.outline_variant)
+                                        .children(refresh_mode_options.into_iter().enumerate().map(
+                                            |(idx, (mode_opt, label))| {
+                                                let active = chart_refresh_mode == mode_opt;
+                                                let action_cb = on_action.clone();
+                                                let pill_text = if active {
+                                                    format!("✓ {label}")
+                                                } else {
+                                                    label.to_string()
+                                                };
+                                                div()
+                                                    .id(("settings-refresh-mode-pill", idx))
+                                                    .px(px(9.0))
+                                                    .py(px(4.0))
+                                                    .rounded_full()
+                                                    .cursor_pointer()
+                                                    .text_size(px(11.0))
+                                                    .font_weight(if active {
+                                                        FontWeight::SEMIBOLD
+                                                    } else {
+                                                        FontWeight::NORMAL
+                                                    })
+                                                    .bg(if active {
+                                                        theme.secondary_container
+                                                    } else {
+                                                        hsla(0.0, 0.0, 0.0, 0.0)
+                                                    })
+                                                    .text_color(if active {
+                                                        theme.on_secondary_container
+                                                    } else {
+                                                        theme.text_secondary
+                                                    })
+                                                    .hover(move |s| {
+                                                        if active {
+                                                            s
+                                                        } else {
+                                                            s.bg(hover_bg)
+                                                        }
+                                                    })
+                                                    .on_click(move |_ev, window, cx| {
+                                                        action_cb(
+                                                            SettingsAction::ChartRefreshMode(mode_opt),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .child(SharedString::from(pill_text))
+                                            },
+                                        )),
+                                ),
+                        )
+                        // 3. Appearance (Dark / Light)
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.surface_container)
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child("深色 / 浅色外观"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_muted)
+                                                .child("在 MD3 暗夜色阶与高对比明亮色阶间即时切换"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(2.0))
+                                        .p(px(3.0))
+                                        .rounded_full()
+                                        .bg(theme.surface_low)
+                                        .border_1()
+                                        .border_color(theme.outline_variant)
+                                        .children(appearance_options.into_iter().enumerate().map(
+                                            |(idx, (is_dark_opt, label))| {
+                                                let active = dark_mode == is_dark_opt;
+                                                let action_cb = on_action.clone();
+                                                let pill_text = if active {
+                                                    format!("✓ {label}")
+                                                } else {
+                                                    label.to_string()
+                                                };
+                                                div()
+                                                    .id(("settings-theme-pill", idx))
+                                                    .px(px(10.0))
+                                                    .py(px(4.0))
+                                                    .rounded_full()
+                                                    .cursor_pointer()
+                                                    .text_size(px(11.0))
+                                                    .font_weight(if active {
+                                                        FontWeight::SEMIBOLD
+                                                    } else {
+                                                        FontWeight::NORMAL
+                                                    })
+                                                    .bg(if active {
+                                                        theme.secondary_container
+                                                    } else {
+                                                        hsla(0.0, 0.0, 0.0, 0.0)
+                                                    })
+                                                    .text_color(if active {
+                                                        theme.on_secondary_container
+                                                    } else {
+                                                        theme.text_secondary
+                                                    })
+                                                    .hover(move |s| {
+                                                        if active {
+                                                            s
+                                                        } else {
+                                                            s.bg(hover_bg)
+                                                        }
+                                                    })
+                                                    .on_click(move |_ev, window, cx| {
+                                                        action_cb(
+                                                            SettingsAction::DarkMode(is_dark_opt),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .child(SharedString::from(pill_text))
+                                            },
+                                        )),
+                                ),
+                        )
+                        // 4. Close to Tray + StatusNotifierWatcher Protection Note
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.surface_container)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(12.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.0))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(13.0))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .child("关闭按钮最小化到托盘"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(theme.text_muted)
+                                                        .child("点击右上角关闭按钮时隐藏至系统托盘并保持后台历史曲线采样"),
+                                                ),
+                                        )
+                                        .child(render_toggle_switch(
+                                            "settings-toggle-close-to-tray",
+                                            close_to_tray,
+                                            theme,
+                                            move |window, cx| {
+                                                action_close_tray(
+                                                    SettingsAction::CloseToTray(!close_to_tray),
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(10.0))
+                                        .py(px(6.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(tray_note_bg)
+                                        .text_size(px(11.0))
+                                        .text_color(tray_note_fg)
+                                        .child(tray_note_text),
+                                ),
+                        )
+                        // 5. AI Diagnostics Interface (Read-Only MCP Server)
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.surface_container)
+                                .flex()
+                                .flex_col()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(12.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.0))
+                                                .child(
+                                                    div()
+                                                        .flex()
+                                                        .flex_row()
+                                                        .items_center()
+                                                        .gap(px(6.0))
+                                                        .child(
+                                                            div()
+                                                                .text_size(px(13.0))
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(theme.text_primary)
+                                                                .child("AI 诊断接口 (Read-Only MCP Server)"),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .px(px(7.0))
+                                                                .py(px(1.0))
+                                                                .rounded(px(SHAPE_SM))
+                                                                .bg(theme.primary_container)
+                                                                .text_size(px(10.0))
+                                                                .font_weight(FontWeight::SEMIBOLD)
+                                                                .text_color(theme.on_primary_container)
+                                                                .child("只读隔离"),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(theme.text_muted)
+                                                        .child("供 Claude / Cursor 等 AI 助手通过 stdio 只读查询系统遥测、进程与端口占用"),
+                                                ),
+                                        )
+                                        .child(render_toggle_switch(
+                                            "settings-toggle-mcp",
+                                            mcp_enabled,
+                                            theme,
+                                            move |window, cx| {
+                                                action_mcp(
+                                                    SettingsAction::McpEnabled(!mcp_enabled),
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .p(px(10.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(theme.surface_lowest)
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(4.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .justify_between()
+                                                .text_size(px(10.0))
+                                                .text_color(theme.text_muted)
+                                                .child("Claude / Cursor MCP 配置片段 (mcpServers.coolview)")
+                                                .child(
+                                                    div()
+                                                        .text_color(if mcp_enabled {
+                                                            theme.status_healthy
+                                                        } else {
+                                                            theme.text_muted
+                                                        })
+                                                        .child(if mcp_enabled {
+                                                            "● stdio 接口已就绪"
+                                                        } else {
+                                                            "○ 接口已关闭"
+                                                        }),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family("monospace")
+                                                .text_size(px(11.0))
+                                                .text_color(if mcp_enabled {
+                                                    theme.text_primary
+                                                } else {
+                                                    theme.text_muted
+                                                })
+                                                .child(r#"{ "command": "coolview", "args": ["--mcp"] }"#),
+                                        ),
+                                ),
+                        )
+                        // 6. Software Auto-Update & Release Channel
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.surface_container)
+                                .flex()
+                                .flex_col()
+                                .gap(px(9.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(10.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(180.0))
+                                                .flex()
+                                                .flex_col()
+                                                .gap(px(2.0))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(13.0))
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .child("自动更新与发布通道"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_size(px(11.0))
+                                                        .text_color(theme.text_muted)
+                                                        .child("支持 Stable 正式版与 Preview 滚动预览版切换，全流程强制 SHA-256 校验"),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(2.0))
+                                                .p(px(3.0))
+                                                .rounded_full()
+                                                .bg(theme.surface_low)
+                                                .border_1()
+                                                .border_color(theme.outline_variant)
+                                                .children(channel_options.into_iter().enumerate().map(
+                                                    |(idx, (ch_opt, label))| {
+                                                        let active = update_channel == ch_opt;
+                                                        let action_cb = on_action.clone();
+                                                        let pill_text = if active {
+                                                            format!("✓ {label}")
+                                                        } else {
+                                                            label.to_string()
+                                                        };
+                                                        div()
+                                                            .id(("settings-channel-pill", idx))
+                                                            .px(px(10.0))
+                                                            .py(px(4.0))
+                                                            .rounded_full()
+                                                            .cursor_pointer()
+                                                            .text_size(px(11.0))
+                                                            .font_weight(if active {
+                                                                FontWeight::SEMIBOLD
+                                                            } else {
+                                                                FontWeight::NORMAL
+                                                            })
+                                                            .bg(if active {
+                                                                theme.secondary_container
+                                                            } else {
+                                                                hsla(0.0, 0.0, 0.0, 0.0)
+                                                            })
+                                                            .text_color(if active {
+                                                                theme.on_secondary_container
+                                                            } else {
+                                                                theme.text_secondary
+                                                            })
+                                                            .hover(move |s| {
+                                                                if active {
+                                                                    s
+                                                                } else {
+                                                                    s.bg(hover_bg)
+                                                                }
+                                                            })
+                                                            .on_click(move |_ev, window, cx| {
+                                                                action_cb(
+                                                                    SettingsAction::UpdateChannel(ch_opt),
+                                                                    window,
+                                                                    cx,
+                                                                );
+                                                            })
+                                                            .child(SharedString::from(pill_text))
+                                                    },
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_size(px(12.0))
+                                                .text_color(theme.text_secondary)
+                                                .child("启动后及后台每 6 小时静默检查新版本"),
+                                        )
+                                        .child(render_toggle_switch(
+                                            "settings-toggle-auto-update",
+                                            auto_check_updates,
+                                            theme,
+                                            move |window, cx| {
+                                                action_auto_update(
+                                                    SettingsAction::AutoCheckUpdates(!auto_check_updates),
+                                                    window,
+                                                    cx,
+                                                );
+                                            },
+                                        )),
+                                )
+                                .child(
+                                    div()
+                                        .px(px(10.0))
+                                        .py(px(7.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(theme.surface_lowest)
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(10.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .text_size(px(11.0))
+                                                .text_color(update_fg)
+                                                .truncate()
+                                                .child(SharedString::from(update_summary)),
+                                        )
+                                        .children(update_cta_label.zip(update_cta_action).map(
+                                            |(cta_text, cta_act)| {
+                                                div()
+                                                    .id("settings-update-cta-btn")
+                                                    .flex_shrink_0()
+                                                    .px(px(12.0))
+                                                    .py(px(5.0))
+                                                    .rounded_full()
+                                                    .cursor_pointer()
+                                                    .bg(theme.primary_container)
+                                                    .text_size(px(11.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(theme.on_primary_container)
+                                                    .on_click(move |_ev, window, cx| {
+                                                        action_update_cta(cta_act, window, cx);
+                                                    })
+                                                    .child(cta_text)
+                                            },
+                                        )),
+                                ),
                         ),
                 )
                 .with_animation(

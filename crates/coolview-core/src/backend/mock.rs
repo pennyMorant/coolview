@@ -134,7 +134,8 @@ impl SystemBackend for MockBackend {
             cpu_l3_cache_bytes: Some(16 * MIB),
             motherboard: Some("Lenovo ThinkPad Z16 Gen 2".to_string()),
             bios_version: Some("N3GET64W (1.64)".to_string()),
-            memory_spec: Some("LPDDR5X".to_string()),
+            bios_date: Some("02/14/2025".to_string()),
+            memory_spec: Some("LPDDR5X 6400 MT/s (2 DIMMs)".to_string()),
         })
     }
 

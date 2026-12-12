@@ -6,7 +6,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, div, px,
 };
 
-use crate::theme::ThemePalette;
+use crate::theme::{SHAPE_MD, SHAPE_XL, SHAPE_XS, ThemePalette};
 use crate::widgets::anim::cubic_ease_out;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -60,6 +60,13 @@ pub fn default_palette_items() -> Vec<PaletteActionItem> {
             command: PaletteCommand::Navigate(ActivePage::Diagnostics),
         },
         PaletteActionItem {
+            id: "cmd-nav-system-info",
+            title: "切换到系统概览",
+            subtitle: "查看整机软硬件全景档案（CPU / 主板 / 内存 / GPU / 存储 / 网卡）",
+            shortcut: "5",
+            command: PaletteCommand::Navigate(ActivePage::SystemInfo),
+        },
+        PaletteActionItem {
             id: "cmd-toggle-freeze",
             title: "切换 LIVE / FROZEN 排序冻结",
             subtitle: "锁定进程行顺序防止高频刷新误点击",
@@ -104,9 +111,11 @@ pub fn default_palette_items() -> Vec<PaletteActionItem> {
     ]
 }
 
-/// Renders the Ctrl+K Command Palette floating glass overlay.
+/// Renders the Ctrl+K Command Palette MD3 dialog overlay with dynamic viewport clamping.
 pub fn render_command_palette<FClose, FSelect>(
     query: &str,
+    viewport_w: f32,
+    viewport_h: f32,
     theme: &ThemePalette,
     on_close: FClose,
     on_select: FSelect,
@@ -131,92 +140,111 @@ where
         query.to_string()
     };
 
+    let modal_w = (viewport_w - 48.0).clamp(380.0, 560.0);
+    let modal_max_h = (viewport_h - 96.0).max(280.0);
+    let top_pad = (viewport_h * 0.12).clamp(28.0, 88.0);
+
     div()
         .id("command-palette-backdrop")
         .absolute()
         .inset_0()
-        .bg(gpui_kit::hsla(224.0 / 360.0, 0.25, 0.04, 0.58))
+        .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.52))
         .flex()
         .items_start()
         .justify_center()
-        .pt(px(88.0))
+        .pt(px(top_pad))
         .on_click(move |_ev, window, cx| on_close(window, cx))
         .child(
             div()
                 .id("command-palette-card")
                 .relative()
-                .w(px(540.0))
-                .rounded(px(16.0))
-                .bg(theme.floating_card_bg)
+                .w(px(modal_w))
+                .max_h(px(modal_max_h))
+                .rounded(px(SHAPE_XL))
+                .bg(theme.surface_high)
                 .border_1()
-                .border_color(theme.border_strong)
-                .p(px(14.0))
+                .border_color(theme.border_subtle)
+                .shadow_lg()
+                .p(px(16.0))
                 .flex()
                 .flex_col()
                 .gap(px(10.0))
                 .on_click(|_ev, _window, cx| {
                     cx.stop_propagation();
                 })
-                // Header / Search preview bar
+                // Header / Search preview bar (MD3 Full pill)
                 .child(
                     div()
-                        .px(px(12.0))
+                        .flex_shrink_0()
+                        .px(px(14.0))
                         .py(px(10.0))
-                        .rounded(px(10.0))
-                        .bg(theme.input_bg)
+                        .rounded_full()
+                        .bg(theme.surface_container)
                         .border_1()
                         .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap(px(8.0))
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .text_size(px(13.0))
                                 .text_color(if query.is_empty() {
                                     theme.text_muted
                                 } else {
                                     theme.text_primary
                                 })
+                                .truncate()
                                 .child(SharedString::from(prompt_text)),
                         )
                         .child(
                             div()
+                                .flex_shrink_0()
                                 .px(px(6.0))
                                 .py(px(2.0))
-                                .rounded(px(5.0))
-                                .bg(theme.pill_track_bg)
+                                .rounded(px(SHAPE_XS))
+                                .bg(theme.surface_low)
                                 .text_size(px(10.0))
                                 .text_color(theme.text_muted)
-                                .child("ESC 关闭"),
+                                .child("ESC"),
                         ),
                 )
-                // Command list
+                // Scrollable Command list
                 .child(
                     div()
+                        .id("command-palette-list")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
                         .children(items.into_iter().map(|item| {
                             let cmd = item.command.clone();
                             let on_select = on_select.clone();
-                            let hover_bg = theme.row_hover;
+                            let hover_bg = theme.surface_highest;
                             div()
                                 .id(item.id)
                                 .px(px(12.0))
                                 .py(px(9.0))
-                                .rounded(px(9.0))
+                                .rounded(px(SHAPE_MD))
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover_bg))
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
+                                .gap(px(8.0))
                                 .on_click(move |_ev, window, cx| {
                                     on_select(cmd.clone(), window, cx);
                                 })
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .flex()
                                         .flex_col()
                                         .gap(px(2.0))
@@ -225,21 +253,24 @@ where
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
+                                                .truncate()
                                                 .child(item.title),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
+                                                .truncate()
                                                 .child(item.subtitle),
                                         ),
                                 )
                                 .child(
                                     div()
+                                        .flex_shrink_0()
                                         .px(px(7.0))
                                         .py(px(2.0))
-                                        .rounded(px(5.0))
-                                        .bg(theme.pill_track_bg)
+                                        .rounded(px(SHAPE_XS))
+                                        .bg(theme.surface_container)
                                         .text_size(px(10.0))
                                         .text_color(theme.text_secondary)
                                         .child(item.shortcut),

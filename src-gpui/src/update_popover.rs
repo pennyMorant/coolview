@@ -7,7 +7,7 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, px,
 };
 
-use crate::theme::ThemePalette;
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette};
 use crate::widgets::anim::cubic_ease_out;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,12 +18,15 @@ pub enum UpdatePopoverAction {
     OpenSettings,
 }
 
-/// Renders the non-intrusive glass Update Popover anchored beneath the top-right header toolbar.
+/// Renders the non-intrusive MD3 Update Popover anchored beneath the top-right header toolbar.
+#[allow(clippy::too_many_arguments)]
 pub fn render_update_popover<FClose, FAction>(
     build_info: BuildInfo,
     install_kind: &InstallKind,
     channel: UpdateChannel,
     status: &UpdateStatus,
+    viewport_w: f32,
+    viewport_h: f32,
     theme: &ThemePalette,
     on_close: FClose,
     on_action: FAction,
@@ -72,10 +75,8 @@ where
                 .child(
                     div()
                         .p(px(10.0))
-                        .rounded(px(10.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.row_selected_border)
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_container)
                         .flex()
                         .flex_col()
                         .gap(px(5.0))
@@ -85,18 +86,23 @@ where
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
+                                .gap(px(6.0))
                                 .child(
                                     div()
+                                        .flex_1()
+                                        .min_w_0()
                                         .text_size(px(13.0))
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.accent)
+                                        .truncate()
                                         .child(format!("发现新版本 {}", candidate.version_label)),
                                 )
                                 .child(
                                     div()
-                                        .px(px(6.0))
+                                        .flex_shrink_0()
+                                        .px(px(7.0))
                                         .py(px(2.0))
-                                        .rounded(px(5.0))
+                                        .rounded(px(SHAPE_SM))
                                         .bg(theme.status_healthy_bg)
                                         .text_size(px(10.0))
                                         .font_weight(FontWeight::SEMIBOLD)
@@ -124,20 +130,20 @@ where
                         .id("btn-update-install-now")
                         .w_full()
                         .py(px(8.0))
-                        .px(px(12.0))
-                        .rounded(px(9.0))
+                        .px(px(14.0))
+                        .rounded_full()
                         .cursor_pointer()
                         .bg(if can_auto {
                             theme.accent
                         } else {
-                            theme.accent_soft
+                            theme.primary_container
                         })
                         .text_size(px(12.0))
                         .font_weight(FontWeight::BOLD)
                         .text_color(if can_auto {
                             hsla(222.0 / 360.0, 0.45, 0.06, 1.0)
                         } else {
-                            theme.accent
+                            theme.on_primary_container
                         })
                         .flex()
                         .items_center()
@@ -178,10 +184,8 @@ where
                 .child(
                     div()
                         .p(px(10.0))
-                        .rounded(px(10.0))
+                        .rounded(px(SHAPE_MD))
                         .bg(theme.status_healthy_bg)
-                        .border_1()
-                        .border_color(theme.status_healthy)
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
@@ -204,7 +208,7 @@ where
                         .id("btn-update-relaunch")
                         .w_full()
                         .py(px(8.0))
-                        .rounded(px(9.0))
+                        .rounded_full()
                         .cursor_pointer()
                         .bg(theme.status_healthy)
                         .text_size(px(12.0))
@@ -224,10 +228,8 @@ where
             instruction,
         } => div()
             .p(px(10.0))
-            .rounded(px(10.0))
-            .bg(theme.surface_bg)
-            .border_1()
-            .border_color(theme.border_subtle)
+            .rounded(px(SHAPE_MD))
+            .bg(theme.surface_container)
             .flex()
             .flex_col()
             .gap(px(6.0))
@@ -244,10 +246,8 @@ where
             .child(
                 div()
                     .p(px(8.0))
-                    .rounded(px(7.0))
-                    .bg(theme.input_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_lowest)
                     .font_family("monospace")
                     .text_size(px(11.0))
                     .text_color(theme.accent)
@@ -268,10 +268,8 @@ where
                 .child(
                     div()
                         .p(px(10.0))
-                        .rounded(px(10.0))
-                        .bg(theme.surface_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_container)
                         .text_size(px(12.0))
                         .text_color(theme.status_healthy)
                         .child(format!("✓ 当前已是最新版本 ({checked_version})")),
@@ -281,14 +279,13 @@ where
                         .id("btn-update-recheck")
                         .w_full()
                         .py(px(7.0))
-                        .rounded(px(8.0))
+                        .rounded_full()
                         .cursor_pointer()
-                        .bg(theme.pill_track_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
+                        .bg(theme.secondary_container)
                         .hover(move |s| s.bg(hover_bg))
                         .text_size(px(12.0))
-                        .text_color(theme.text_primary)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.on_secondary_container)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -305,14 +302,12 @@ where
                     .id("btn-update-idle-check")
                     .w_full()
                     .py(px(8.0))
-                    .rounded(px(8.0))
+                    .rounded_full()
                     .cursor_pointer()
-                    .bg(theme.accent_soft)
-                    .border_1()
-                    .border_color(theme.row_selected_border)
+                    .bg(theme.primary_container)
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.accent)
+                    .text_color(theme.on_primary_container)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -331,10 +326,8 @@ where
                 .child(
                     div()
                         .p(px(10.0))
-                        .rounded(px(10.0))
+                        .rounded(px(SHAPE_MD))
                         .bg(theme.status_warning_bg)
-                        .border_1()
-                        .border_color(theme.status_warning)
                         .text_size(px(11.0))
                         .text_color(theme.status_warning)
                         .child(format!("⚠ 更新失败: {message}")),
@@ -344,14 +337,13 @@ where
                         .id("btn-update-retry")
                         .w_full()
                         .py(px(7.0))
-                        .rounded(px(8.0))
+                        .rounded_full()
                         .cursor_pointer()
-                        .bg(theme.pill_track_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
+                        .bg(theme.secondary_container)
                         .hover(move |s| s.bg(hover_bg))
                         .text_size(px(12.0))
-                        .text_color(theme.text_primary)
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.on_secondary_container)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -364,6 +356,8 @@ where
     };
 
     let action_settings = on_action;
+    let popover_w = (viewport_w - 32.0).clamp(300.0, 380.0);
+    let popover_max_h = (viewport_h - 80.0).max(240.0);
 
     div()
         .id("update-popover-backdrop")
@@ -376,11 +370,13 @@ where
                 .absolute()
                 .top(px(56.0))
                 .right(px(16.0))
-                .w(px(370.0))
-                .rounded(px(15.0))
-                .bg(theme.floating_card_bg)
+                .w(px(popover_w))
+                .max_h(px(popover_max_h))
+                .rounded(px(SHAPE_LG))
+                .bg(theme.surface_high)
                 .border_1()
-                .border_color(theme.border_strong)
+                .border_color(theme.border_subtle)
+                .shadow_lg()
                 .p(px(14.0))
                 .flex()
                 .flex_col()
@@ -391,6 +387,7 @@ where
                 // Header
                 .child(
                     div()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
@@ -415,13 +412,13 @@ where
                                         )
                                         .child(
                                             div()
-                                                .px(px(6.0))
+                                                .px(px(7.0))
                                                 .py(px(1.0))
-                                                .rounded(px(5.0))
-                                                .bg(theme.accent_soft)
+                                                .rounded(px(SHAPE_SM))
+                                                .bg(theme.primary_container)
                                                 .text_size(px(10.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.accent)
+                                                .text_color(theme.on_primary_container)
                                                 .child(channel_badge),
                                         ),
                                 )
@@ -439,9 +436,9 @@ where
                         .child(
                             div()
                                 .id("update-popover-close")
-                                .w(px(24.0))
-                                .h(px(24.0))
-                                .rounded(px(6.0))
+                                .w(px(26.0))
+                                .h(px(26.0))
+                                .rounded_full()
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -453,10 +450,18 @@ where
                                 .child("✕"),
                         ),
                 )
-                .child(body)
+                .child(
+                    div()
+                        .id("update-popover-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .child(body),
+                )
                 // Footer link to Settings
                 .child(
                     div()
+                        .flex_shrink_0()
                         .pt(px(2.0))
                         .flex()
                         .flex_row()
@@ -494,13 +499,11 @@ fn render_progress_card(
     theme: &ThemePalette,
 ) -> gpui_kit::Div {
     let accent = theme.accent;
-    let track = theme.pill_track_bg;
+    let track = theme.surface_highest;
     div()
         .p(px(10.0))
-        .rounded(px(10.0))
-        .bg(theme.surface_bg)
-        .border_1()
-        .border_color(theme.border_subtle)
+        .rounded(px(SHAPE_MD))
+        .bg(theme.surface_container)
         .flex()
         .flex_col()
         .gap(px(7.0))
@@ -520,22 +523,10 @@ fn render_progress_card(
                 .overflow_hidden()
                 .child(
                     div()
-                        .id("update-progress-pulse-bar")
                         .h_full()
                         .w(gpui_kit::relative(base_ratio.clamp(0.15, 0.96)))
                         .rounded_full()
-                        .bg(accent)
-                        .with_animation(
-                            "update-progress-pulse",
-                            Animation::new(Duration::from_millis(1200))
-                                .repeat_synced()
-                                .with_max_fps(24.0),
-                            |bar, phase| {
-                                let wave =
-                                    0.55 + 0.45 * (phase * std::f32::consts::TAU).sin().abs();
-                                bar.opacity(wave)
-                            },
-                        ),
+                        .bg(accent),
                 ),
         )
         .child(
