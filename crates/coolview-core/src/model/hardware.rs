@@ -1,0 +1,131 @@
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HostStaticInfo {
+    pub hostname: String,
+    pub os_name: String,
+    pub kernel_version: String,
+    pub cpu_model: String,
+    pub physical_cores: usize,
+    pub logical_cores: usize,
+    pub total_memory_bytes: u64,
+    pub display_session: String,
+}
+
+/// Linux Pressure Stall Information (/proc/pressure/{cpu,memory,io}).
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct PsiMetrics {
+    pub cpu_some_avg10: f32,
+    pub mem_some_avg10: f32,
+    pub mem_full_avg10: f32,
+    pub io_some_avg10: f32,
+    pub io_full_avg10: f32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CpuCoreMetric {
+    pub index: usize,
+    pub usage_pct: f32,
+    pub freq_mhz: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CpuSnapshot {
+    pub total_pct: f32,
+    pub user_pct: f32,
+    pub system_pct: f32,
+    pub iowait_pct: f32,
+    pub avg_freq_mhz: u32,
+    pub temp_celsius: Option<f32>,
+    pub power_watts: Option<f32>,
+    pub load_avg: [f32; 3],
+    pub cores: Vec<CpuCoreMetric>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ZramInfo {
+    pub orig_data_bytes: u64,
+    pub compr_data_bytes: u64,
+    pub mem_used_total_bytes: u64,
+}
+
+impl ZramInfo {
+    pub fn compression_ratio(&self) -> f32 {
+        if self.compr_data_bytes == 0 {
+            1.0
+        } else {
+            self.orig_data_bytes as f32 / self.compr_data_bytes as f32
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MemorySnapshot {
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub cached_bytes: u64,
+    pub buffers_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub swap_used_bytes: u64,
+    pub zram: Option<ZramInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GpuSnapshot {
+    pub id: String,
+    pub name: String,
+    pub vendor: String,
+    pub driver: String,
+    pub busy_pct: f32,
+    pub vram_used_bytes: u64,
+    pub vram_total_bytes: u64,
+    pub temp_celsius: Option<f32>,
+    pub power_watts: Option<f32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiskSnapshot {
+    pub name: String,
+    pub model: String,
+    pub read_bps: u64,
+    pub write_bps: u64,
+    pub busy_pct: f32,
+    pub temp_celsius: Option<f32>,
+    pub smart_health_pct: Option<u8>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NetworkSnapshot {
+    pub interface: String,
+    pub rx_bps: u64,
+    pub tx_bps: u64,
+    pub is_up: bool,
+    pub link_speed_mbps: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SensorReading {
+    pub chip: String,
+    pub label: String,
+    pub kind: SensorKind,
+    pub value: f32,
+    pub unit: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorKind {
+    Temperature,
+    FanRpm,
+    PowerWatts,
+    Voltage,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BatteryInfo {
+    pub capacity_pct: f32,
+    pub charging: bool,
+    pub on_ac_power: bool,
+    pub power_watts: Option<f32>,
+    pub time_remaining_mins: Option<u32>,
+}

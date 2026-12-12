@@ -1,0 +1,1216 @@
+use std::collections::{HashMap, HashSet};
+use std::fs::{self, File};
+use std::io::Read;
+use std::os::unix::fs::MetadataExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::{
+    backend::{
+        delta::DeltaCalculator,
+        linux::{
+            parsers::{
+                parse_cgroup_v2_origin, parse_desktop_entry, parse_proc_diskstats,
+                parse_proc_loadavg, parse_proc_locks, parse_proc_meminfo, parse_proc_net_dev,
+                parse_proc_net_sockets, parse_proc_pid_io, parse_proc_pid_maps_paths,
+                parse_proc_pid_stat, parse_proc_pid_statm, parse_proc_stat, parse_proc_uptime,
+                parse_psi_file, parse_smaps_rollup, parse_zram_mm_stat,
+            },
+            static_cache::{ProcessStaticCache, ProcessStaticMeta},
+        },
+        traits::{ProcessController, SampleMask, ServiceController, SystemBackend},
+    },
+    error::{CoreError, CoreResult},
+    model::{
+        BatteryInfo, CpuCoreMetric, CpuSnapshot, DiskSnapshot, FileLockMatch, GpuSnapshot,
+        HostStaticInfo, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry, ProcessEntry,
+        ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal, PsiMetrics, SensorKind,
+        SensorReading, ServiceScope, SocketProtocol, StartupEntry, SystemSnapshot, SystemdUnit,
+        ZramInfo,
+    },
+};
+
+/// Native Linux telemetry backend reading `/proc`, `/sys`, and cgroup v2 directly.
+#[derive(Debug)]
+pub struct LinuxBackend {
+    static_cache: ProcessStaticCache,
+    delta: DeltaCalculator,
+    uid_cache: HashMap<u32, String>,
+    page_size: u64,
+    scratch: String,
+    cached_static: Option<HostStaticInfo>,
+}
+
+/// Safe Linux process controller that verifies `(pid, start_time_ticks)` before every signal
+/// or priority mutation to prevent PID-reuse mis-kills.
+#[derive(Debug, Default)]
+pub struct LinuxProcessController;
+
+/// Linux systemd service controller backed by `systemctl`.
+#[derive(Debug, Default)]
+pub struct LinuxServiceController;
+
+impl Default for LinuxBackend {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl LinuxBackend {
+    pub fn new() -> Self {
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        let page_size = if page_size > 0 {
+            page_size as u64
+        } else {
+            4096
+        };
+        Self {
+            static_cache: ProcessStaticCache::new(),
+            delta: DeltaCalculator::new(),
+            uid_cache: load_uid_table(),
+            page_size,
+            scratch: String::with_capacity(4096),
+            cached_static: None,
+        }
+    }
+
+    fn read_into_scratch(&mut self, path: &Path) -> std::io::Result<&str> {
+        self.scratch.clear();
+        let mut file = File::open(path)?;
+        file.read_to_string(&mut self.scratch)?;
+        Ok(&self.scratch)
+    }
+
+    fn collect_static_info() -> CoreResult<HostStaticInfo> {
+        let hostname = read_trimmed("/etc/hostname")
+            .or_else(|| read_trimmed("/proc/sys/kernel/hostname"))
+            .unwrap_or_else(|| "linux".into());
+
+        let os_name = read_os_pretty_name().unwrap_or_else(|| "Linux".into());
+        let kernel_version = read_trimmed("/proc/sys/kernel/osrelease").unwrap_or_else(|| {
+            read_trimmed("/proc/version")
+                .and_then(|v| v.split_whitespace().nth(2).map(ToString::to_string))
+                .unwrap_or_else(|| "unknown".into())
+        });
+
+        let (cpu_model, physical_cores, logical_cores) = read_cpu_topology();
+        let meminfo = fs::read_to_string("/proc/meminfo").map_err(|source| CoreError::Io {
+            context: "/proc/meminfo".into(),
+            source,
+        })?;
+        let total_memory_bytes = parse_proc_meminfo(&meminfo)?.total_bytes;
+
+        let session_type = std::env::var("XDG_SESSION_TYPE").unwrap_or_else(|_| "unknown".into());
+        let desktop = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
+        let display_session = if desktop.is_empty() {
+            session_type
+        } else {
+            format!("{session_type} ({desktop})")
+        };
+
+        Ok(HostStaticInfo {
+            hostname,
+            os_name,
+            kernel_version,
+            cpu_model,
+            physical_cores,
+            logical_cores,
+            total_memory_bytes,
+            display_session,
+        })
+    }
+
+    fn sample_cpu(&mut self, sensors: &[SensorReading]) -> CoreResult<(CpuSnapshot, u64)> {
+        let stat_text = fs::read_to_string("/proc/stat").map_err(|source| CoreError::Io {
+            context: "/proc/stat".into(),
+            source,
+        })?;
+        let (total_ticks, core_ticks) = parse_proc_stat(&stat_text)?;
+        let (agg_pcts, core_pcts, total_delta_ticks) =
+            self.delta.update_cpu(total_ticks, core_ticks);
+
+        let load_avg = fs::read_to_string("/proc/loadavg")
+            .map(|s| parse_proc_loadavg(&s))
+            .unwrap_or([0.0; 3]);
+
+        let cores: Vec<CpuCoreMetric> = core_pcts
+            .into_iter()
+            .enumerate()
+            .map(|(idx, usage_pct)| {
+                let freq_mhz = read_cpu_freq_mhz(idx).unwrap_or(0);
+                CpuCoreMetric {
+                    index: idx,
+                    usage_pct,
+                    freq_mhz,
+                }
+            })
+            .collect();
+
+        let avg_freq_mhz = if cores.is_empty() {
+            0
+        } else {
+            let sum: u64 = cores.iter().map(|c| c.freq_mhz as u64).sum();
+            (sum / cores.len() as u64) as u32
+        };
+
+        let temp_celsius = sensors
+            .iter()
+            .find(|s| {
+                s.kind == SensorKind::Temperature
+                    && (s.chip.contains("coretemp")
+                        || s.chip.contains("k10temp")
+                        || s.chip.contains("zenpower")
+                        || s.label.contains("Package")
+                        || s.label.contains("Tctl"))
+            })
+            .map(|s| s.value);
+
+        let power_watts = sensors
+            .iter()
+            .find(|s| {
+                s.kind == SensorKind::PowerWatts
+                    && (s.label.contains("PPT")
+                        || s.label.contains("package")
+                        || s.chip.contains("rapl"))
+            })
+            .map(|s| s.value);
+
+        Ok((
+            CpuSnapshot {
+                total_pct: agg_pcts.total_pct,
+                user_pct: agg_pcts.user_pct,
+                system_pct: agg_pcts.system_pct,
+                iowait_pct: agg_pcts.iowait_pct,
+                avg_freq_mhz,
+                temp_celsius,
+                power_watts,
+                load_avg,
+                cores,
+            },
+            total_delta_ticks,
+        ))
+    }
+
+    fn sample_memory() -> CoreResult<MemorySnapshot> {
+        let meminfo = fs::read_to_string("/proc/meminfo").map_err(|source| CoreError::Io {
+            context: "/proc/meminfo".into(),
+            source,
+        })?;
+        let mut mem = parse_proc_meminfo(&meminfo)?;
+        mem.zram = read_zram_aggregate();
+        Ok(mem)
+    }
+
+    fn sample_psi() -> PsiMetrics {
+        let (cpu_some_avg10, _) = fs::read_to_string("/proc/pressure/cpu")
+            .map(|s| parse_psi_file(&s))
+            .unwrap_or((0.0, 0.0));
+        let (mem_some_avg10, mem_full_avg10) = fs::read_to_string("/proc/pressure/memory")
+            .map(|s| parse_psi_file(&s))
+            .unwrap_or((0.0, 0.0));
+        let (io_some_avg10, io_full_avg10) = fs::read_to_string("/proc/pressure/io")
+            .map(|s| parse_psi_file(&s))
+            .unwrap_or((0.0, 0.0));
+
+        PsiMetrics {
+            cpu_some_avg10,
+            mem_some_avg10,
+            mem_full_avg10,
+            io_some_avg10,
+            io_full_avg10,
+        }
+    }
+
+    fn sample_processes(
+        &mut self,
+        total_cpu_delta_ticks: u64,
+        elapsed_ms: u64,
+    ) -> Vec<ProcessEntry> {
+        let Ok(proc_dir) = fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+
+        let mut alive = HashSet::new();
+        let mut entries = Vec::with_capacity(256);
+
+        for dir_entry in proc_dir.flatten() {
+            let file_name = dir_entry.file_name();
+            let Some(name_str) = file_name.to_str() else {
+                continue;
+            };
+            if !name_str.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(pid) = name_str.parse::<u32>() else {
+                continue;
+            };
+
+            let proc_path = dir_entry.path();
+            let stat_path = proc_path.join("stat");
+            let Ok(stat_text) = self.read_into_scratch(&stat_path) else {
+                continue;
+            };
+            let Ok(stat) = parse_proc_pid_stat(stat_text) else {
+                continue;
+            };
+
+            let id = ProcessIdentity {
+                pid,
+                start_time_ticks: stat.start_time_ticks,
+            };
+            alive.insert(id);
+
+            let statm_path = proc_path.join("statm");
+            let (mem_rss_bytes, mem_private_bytes) = self
+                .read_into_scratch(&statm_path)
+                .ok()
+                .and_then(|txt| parse_proc_pid_statm(txt, self.page_size).ok())
+                .unwrap_or((0, 0));
+
+            let cpu_pct = self.delta.update_process_cpu(
+                id,
+                stat.utime.saturating_add(stat.stime),
+                total_cpu_delta_ticks,
+            );
+
+            let io_path = proc_path.join("io");
+            let io_snap = self.read_into_scratch(&io_path).ok().map(parse_proc_pid_io);
+            let (disk_read_bps, disk_write_bps) = io_snap
+                .map(|io| self.delta.update_process_io(id, io, elapsed_ms))
+                .unwrap_or((0, 0));
+
+            let meta = if let Some(cached) = self.static_cache.get(&id) {
+                Arc::clone(cached)
+            } else {
+                let built = Arc::new(self.load_process_static_meta(&proc_path, &stat.comm));
+                self.static_cache.insert(id, Arc::clone(&built));
+                built
+            };
+
+            entries.push(ProcessEntry {
+                id,
+                ppid: stat.ppid,
+                uid: meta.uid,
+                user: meta.user.clone(),
+                name: stat.comm,
+                display_name: meta.display_name.clone(),
+                exe: meta.exe.clone(),
+                cmdline: meta.cmdline.clone(),
+                cgroup_path: meta.cgroup_path.clone(),
+                origin: meta.origin.clone(),
+                state: stat.state,
+                cpu_pct,
+                mem_private_bytes,
+                mem_rss_bytes,
+                disk_read_bps,
+                disk_write_bps,
+                gpu_pct: 0.0,
+                gpu_mem_bytes: 0,
+                threads: stat.num_threads,
+                nice: stat.nice,
+            });
+        }
+
+        self.static_cache.retain_alive(&alive);
+        self.delta.retain_processes(&alive);
+        entries
+    }
+
+    fn load_process_static_meta(&self, proc_path: &Path, comm: &str) -> ProcessStaticMeta {
+        let uid = fs::metadata(proc_path).map(|m| m.uid()).unwrap_or(0);
+        let user = self
+            .uid_cache
+            .get(&uid)
+            .cloned()
+            .unwrap_or_else(|| uid.to_string());
+
+        let exe = fs::read_link(proc_path.join("exe"))
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned());
+
+        let cmdline = fs::read(proc_path.join("cmdline"))
+            .ok()
+            .map(|bytes| {
+                bytes
+                    .split(|&b| b == 0)
+                    .filter(|s| !s.is_empty())
+                    .map(|s| String::from_utf8_lossy(s).into_owned())
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .unwrap_or_default();
+
+        let (cgroup_path, origin) = fs::read_to_string(proc_path.join("cgroup"))
+            .map(|s| parse_cgroup_v2_origin(&s))
+            .unwrap_or((None, ProcessOrigin::CliProcess));
+
+        let display_name = derive_display_name(comm, &origin);
+
+        ProcessStaticMeta {
+            uid,
+            user,
+            display_name,
+            exe,
+            cmdline,
+            cgroup_path,
+            origin,
+        }
+    }
+
+    fn sample_disks(&mut self, elapsed_ms: u64) -> Vec<DiskSnapshot> {
+        let Ok(content) = fs::read_to_string("/proc/diskstats") else {
+            return Vec::new();
+        };
+        parse_proc_diskstats(&content)
+            .into_iter()
+            .map(|(name, counters)| {
+                let (read_bps, write_bps, busy_pct) =
+                    self.delta.update_disk(&name, counters, elapsed_ms);
+                let model = read_trimmed(&format!("/sys/block/{name}/device/model"))
+                    .unwrap_or_else(|| name.clone());
+                DiskSnapshot {
+                    name,
+                    model,
+                    read_bps,
+                    write_bps,
+                    busy_pct,
+                    temp_celsius: None,
+                    smart_health_pct: None,
+                }
+            })
+            .collect()
+    }
+
+    fn sample_networks(&mut self, elapsed_ms: u64) -> Vec<NetworkSnapshot> {
+        let Ok(content) = fs::read_to_string("/proc/net/dev") else {
+            return Vec::new();
+        };
+        parse_proc_net_dev(&content)
+            .into_iter()
+            .map(|(interface, counters)| {
+                let (rx_bps, tx_bps) = self.delta.update_net(&interface, counters, elapsed_ms);
+                let operstate = read_trimmed(&format!("/sys/class/net/{interface}/operstate"))
+                    .unwrap_or_default();
+                let is_up = operstate == "up" || (interface == "lo" && operstate == "unknown");
+                let link_speed_mbps = read_trimmed(&format!("/sys/class/net/{interface}/speed"))
+                    .and_then(|s| s.parse::<i32>().ok())
+                    .filter(|&v| v > 0)
+                    .map(|v| v as u32);
+                NetworkSnapshot {
+                    interface,
+                    rx_bps,
+                    tx_bps,
+                    is_up,
+                    link_speed_mbps,
+                }
+            })
+            .collect()
+    }
+}
+
+impl SystemBackend for LinuxBackend {
+    fn static_info(&self) -> CoreResult<HostStaticInfo> {
+        if let Some(info) = &self.cached_static {
+            return Ok(info.clone());
+        }
+        Self::collect_static_info()
+    }
+
+    fn sample(&mut self, mask: SampleMask) -> CoreResult<SystemSnapshot> {
+        let now_ms = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        let elapsed_ms = self.delta.advance_timestamp(now_ms);
+
+        let sensors = if mask.sensors {
+            sample_hwmon_sensors()
+        } else {
+            Vec::new()
+        };
+        let battery = if mask.sensors { sample_battery() } else { None };
+
+        let (cpu, total_cpu_delta_ticks) = self.sample_cpu(&sensors)?;
+        let memory = Self::sample_memory()?;
+        let psi = Self::sample_psi();
+        let uptime_secs = fs::read_to_string("/proc/uptime")
+            .map(|s| parse_proc_uptime(&s))
+            .unwrap_or(0);
+
+        let gpus = if mask.gpu {
+            sample_drm_gpus(&sensors)
+        } else {
+            Vec::new()
+        };
+        let (disks, networks) = if mask.disks_and_net {
+            (
+                self.sample_disks(elapsed_ms),
+                self.sample_networks(elapsed_ms),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        let processes = if mask.processes {
+            self.sample_processes(total_cpu_delta_ticks, elapsed_ms)
+        } else {
+            Vec::new()
+        };
+
+        Ok(SystemSnapshot {
+            timestamp_ms: now_ms,
+            uptime_secs,
+            cpu,
+            memory,
+            psi,
+            gpus,
+            disks,
+            networks,
+            sensors,
+            battery,
+            processes,
+        })
+    }
+
+    fn inspect_process_detail(&self, id: ProcessIdentity) -> CoreResult<ProcessMemoryDetail> {
+        verify_linux_process_identity(id)?;
+
+        let proc_dir = PathBuf::from(format!("/proc/{}", id.pid));
+        let rollup_text = fs::read_to_string(proc_dir.join("smaps_rollup")).map_err(|source| {
+            if source.kind() == std::io::ErrorKind::PermissionDenied {
+                CoreError::PermissionDenied(format!("cannot read /proc/{}/smaps_rollup", id.pid))
+            } else {
+                CoreError::Io {
+                    context: format!("/proc/{}/smaps_rollup", id.pid),
+                    source,
+                }
+            }
+        })?;
+        let rollup = parse_smaps_rollup(&rollup_text)?;
+
+        let mut open_fds = 0_usize;
+        let mut open_files_preview = Vec::new();
+        if let Ok(fd_dir) = fs::read_dir(proc_dir.join("fd")) {
+            for entry in fd_dir.flatten() {
+                open_fds += 1;
+                if open_files_preview.len() < 16
+                    && let Ok(target) = fs::read_link(entry.path())
+                {
+                    open_files_preview.push(target.to_string_lossy().into_owned());
+                }
+            }
+        }
+
+        Ok(ProcessMemoryDetail {
+            id,
+            rss_bytes: rollup.rss_bytes,
+            pss_bytes: rollup.pss_bytes,
+            private_bytes: rollup.private_bytes,
+            shared_bytes: rollup.shared_bytes,
+            swap_bytes: rollup.swap_bytes,
+            open_fds,
+            open_files_preview,
+        })
+    }
+
+    fn list_sockets(&self) -> CoreResult<Vec<NetworkSocketEntry>> {
+        let inode_map = build_socket_inode_map();
+        let mut result = Vec::new();
+
+        let sources = [
+            ("/proc/net/tcp", SocketProtocol::Tcp),
+            ("/proc/net/tcp6", SocketProtocol::Tcp6),
+            ("/proc/net/udp", SocketProtocol::Udp),
+            ("/proc/net/udp6", SocketProtocol::Udp6),
+        ];
+
+        for (path, proto) in sources {
+            let Ok(content) = fs::read_to_string(path) else {
+                continue;
+            };
+            for raw in parse_proc_net_sockets(&content, proto) {
+                let (pid, process_name) = inode_map
+                    .get(&raw.inode)
+                    .map(|(p, n)| (Some(*p), Some(n.clone())))
+                    .unwrap_or((None, None));
+                result.push(NetworkSocketEntry {
+                    protocol: raw.protocol,
+                    local_addr: raw.local_addr,
+                    local_port: raw.local_port,
+                    remote_addr: raw.remote_addr,
+                    remote_port: raw.remote_port,
+                    state: raw.state,
+                    pid,
+                    process_name,
+                });
+            }
+        }
+
+        Ok(result)
+    }
+
+    fn list_services(&self) -> CoreResult<Vec<SystemdUnit>> {
+        let mut units = Vec::new();
+        units.extend(query_systemctl_units(ServiceScope::System));
+        units.extend(query_systemctl_units(ServiceScope::User));
+        Ok(units)
+    }
+
+    fn list_startup_entries(&self) -> CoreResult<Vec<StartupEntry>> {
+        let mut entries = Vec::new();
+        collect_autostart_dir(Path::new("/etc/xdg/autostart"), true, &mut entries);
+
+        let user_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|base| base.join("autostart"));
+        if let Some(dir) = user_dir {
+            collect_autostart_dir(&dir, false, &mut entries);
+        }
+
+        Ok(entries)
+    }
+
+    fn find_file_locks(&self, target: &Path) -> CoreResult<Vec<FileLockMatch>> {
+        let canonical = fs::canonicalize(target).unwrap_or_else(|_| target.to_path_buf());
+        let target_str = canonical.to_string_lossy().into_owned();
+        let target_inode = fs::metadata(&canonical).ok().map(|m| m.ino());
+
+        let kernel_locks = fs::read_to_string("/proc/locks")
+            .map(|s| parse_proc_locks(&s))
+            .unwrap_or_default();
+
+        let mut matches = Vec::new();
+        let Ok(proc_dir) = fs::read_dir("/proc") else {
+            return Ok(matches);
+        };
+
+        for entry in proc_dir.flatten() {
+            let fname = entry.file_name();
+            let Some(pid_str) = fname.to_str() else {
+                continue;
+            };
+            if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+                continue;
+            }
+            let Ok(pid) = pid_str.parse::<u32>() else {
+                continue;
+            };
+            let proc_path = entry.path();
+            let Ok(stat_text) = fs::read_to_string(proc_path.join("stat")) else {
+                continue;
+            };
+            let Ok(stat) = parse_proc_pid_stat(&stat_text) else {
+                continue;
+            };
+            let id = ProcessIdentity {
+                pid,
+                start_time_ticks: stat.start_time_ticks,
+            };
+
+            let lock_mode_for_pid = target_inode.and_then(|ino| {
+                kernel_locks
+                    .iter()
+                    .find(|l| l.pid == pid && l.inode == ino)
+                    .map(|l| l.mode.clone())
+            });
+
+            if let Ok(fd_dir) = fs::read_dir(proc_path.join("fd")) {
+                for fd_entry in fd_dir.flatten() {
+                    if let Ok(link) = fs::read_link(fd_entry.path()) {
+                        let link_str = link.to_string_lossy();
+                        if link_str == target_str || link_str.starts_with(&target_str) {
+                            let fd_num = fd_entry.file_name().to_string_lossy().into_owned();
+                            matches.push(FileLockMatch {
+                                id,
+                                process_name: stat.comm.clone(),
+                                fd_or_map: format!("fd:{fd_num}"),
+                                matched_path: link_str.into_owned(),
+                                lock_mode: lock_mode_for_pid
+                                    .clone()
+                                    .unwrap_or_else(|| "OPEN".into()),
+                            });
+                        }
+                    }
+                }
+            }
+
+            if let Ok(maps_text) = fs::read_to_string(proc_path.join("maps")) {
+                for mapped in parse_proc_pid_maps_paths(&maps_text) {
+                    if mapped == target_str || mapped.starts_with(&target_str) {
+                        matches.push(FileLockMatch {
+                            id,
+                            process_name: stat.comm.clone(),
+                            fd_or_map: "mmap".into(),
+                            matched_path: mapped,
+                            lock_mode: lock_mode_for_pid.clone().unwrap_or_else(|| "MMAP".into()),
+                        });
+                    }
+                }
+            }
+        }
+
+        Ok(matches)
+    }
+}
+
+impl ProcessController for LinuxProcessController {
+    fn send_signal(&self, id: ProcessIdentity, signal: ProcessSignal) -> CoreResult<()> {
+        verify_linux_process_identity(id)?;
+        let sig = match signal {
+            ProcessSignal::Term => libc::SIGTERM,
+            ProcessSignal::Kill => libc::SIGKILL,
+            ProcessSignal::Stop => libc::SIGSTOP,
+            ProcessSignal::Cont => libc::SIGCONT,
+            ProcessSignal::Hup => libc::SIGHUP,
+        };
+        let rc = unsafe { libc::kill(id.pid as libc::pid_t, sig) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            let err = std::io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(libc::ESRCH) => Err(CoreError::ProcessNotFound(id.pid)),
+                Some(libc::EPERM) => Err(CoreError::PermissionDenied(format!(
+                    "insufficient privileges to signal PID {}",
+                    id.pid
+                ))),
+                _ => Err(CoreError::Io {
+                    context: format!("kill({}, {sig})", id.pid),
+                    source: err,
+                }),
+            }
+        }
+    }
+
+    fn set_nice(&self, id: ProcessIdentity, nice: i32) -> CoreResult<()> {
+        verify_linux_process_identity(id)?;
+        let clamped = nice.clamp(-20, 19);
+        let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, id.pid, clamped) };
+        if rc == 0 {
+            Ok(())
+        } else {
+            let err = std::io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(libc::ESRCH) => Err(CoreError::ProcessNotFound(id.pid)),
+                Some(libc::EPERM) | Some(libc::EACCES) => Err(CoreError::PermissionDenied(
+                    format!("insufficient privileges to renice PID {}", id.pid),
+                )),
+                _ => Err(CoreError::Io {
+                    context: format!("setpriority({}, {clamped})", id.pid),
+                    source: err,
+                }),
+            }
+        }
+    }
+
+    fn set_cpu_affinity(&self, id: ProcessIdentity, cores: &[usize]) -> CoreResult<()> {
+        if cores.is_empty() {
+            return Err(CoreError::Backend(
+                "CPU affinity core list must not be empty".into(),
+            ));
+        }
+        verify_linux_process_identity(id)?;
+        let rc = unsafe {
+            let mut set: libc::cpu_set_t = std::mem::zeroed();
+            libc::CPU_ZERO(&mut set);
+            for &core in cores {
+                libc::CPU_SET(core, &mut set);
+            }
+            libc::sched_setaffinity(
+                id.pid as libc::pid_t,
+                std::mem::size_of::<libc::cpu_set_t>(),
+                &set,
+            )
+        };
+        if rc == 0 {
+            Ok(())
+        } else {
+            let err = std::io::Error::last_os_error();
+            match err.raw_os_error() {
+                Some(libc::ESRCH) => Err(CoreError::ProcessNotFound(id.pid)),
+                Some(libc::EPERM) => Err(CoreError::PermissionDenied(format!(
+                    "insufficient privileges to set CPU affinity for PID {}",
+                    id.pid
+                ))),
+                _ => Err(CoreError::Io {
+                    context: format!("sched_setaffinity({})", id.pid),
+                    source: err,
+                }),
+            }
+        }
+    }
+}
+
+impl ServiceController for LinuxServiceController {
+    fn start(&self, unit: &str, scope: ServiceScope) -> CoreResult<()> {
+        run_systemctl_action("start", unit, scope)
+    }
+
+    fn stop(&self, unit: &str, scope: ServiceScope) -> CoreResult<()> {
+        run_systemctl_action("stop", unit, scope)
+    }
+
+    fn restart(&self, unit: &str, scope: ServiceScope) -> CoreResult<()> {
+        run_systemctl_action("restart", unit, scope)
+    }
+}
+
+/// Verifies that `id.pid` still exists and has the exact `start_time_ticks` before mutating it.
+fn verify_linux_process_identity(id: ProcessIdentity) -> CoreResult<()> {
+    let stat_text = fs::read_to_string(format!("/proc/{}/stat", id.pid))
+        .map_err(|_| CoreError::ProcessNotFound(id.pid))?;
+    let stat = parse_proc_pid_stat(&stat_text).map_err(|_| CoreError::ProcessNotFound(id.pid))?;
+    if stat.start_time_ticks != id.start_time_ticks {
+        return Err(CoreError::ProcessNotFound(id.pid));
+    }
+    Ok(())
+}
+
+fn read_trimmed(path: &str) -> Option<String> {
+    fs::read_to_string(path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn read_os_pretty_name() -> Option<String> {
+    let content = fs::read_to_string("/etc/os-release").ok()?;
+    for line in content.lines() {
+        if let Some(val) = line.strip_prefix("PRETTY_NAME=") {
+            return Some(val.trim().trim_matches('"').to_string());
+        }
+    }
+    None
+}
+
+fn read_cpu_topology() -> (String, usize, usize) {
+    let mut model = String::new();
+    let mut logical = 0_usize;
+    let mut physical_ids: HashSet<(String, String)> = HashSet::new();
+
+    if let Ok(content) = fs::read_to_string("/proc/cpuinfo") {
+        let mut cur_phys = String::new();
+        let mut cur_core = String::new();
+        for line in content.lines() {
+            if line.trim().is_empty() {
+                if !cur_phys.is_empty() || !cur_core.is_empty() {
+                    physical_ids.insert((cur_phys.clone(), cur_core.clone()));
+                }
+                cur_phys.clear();
+                cur_core.clear();
+                continue;
+            }
+            if let Some((k, v)) = line.split_once(':') {
+                let key = k.trim();
+                let val = v.trim();
+                match key {
+                    "processor" => logical += 1,
+                    "model name" if model.is_empty() => model = val.to_string(),
+                    "physical id" => cur_phys = val.to_string(),
+                    "core id" => cur_core = val.to_string(),
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if logical == 0 {
+        logical = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+    }
+    let physical = if physical_ids.is_empty() {
+        logical
+    } else {
+        physical_ids.len()
+    };
+    if model.is_empty() {
+        model = "Unknown Linux CPU".into();
+    }
+    (model, physical, logical)
+}
+
+fn read_cpu_freq_mhz(core_idx: usize) -> Option<u32> {
+    let khz = read_trimmed(&format!(
+        "/sys/devices/system/cpu/cpu{core_idx}/cpufreq/scaling_cur_freq"
+    ))?
+    .parse::<u64>()
+    .ok()?;
+    Some((khz / 1000) as u32)
+}
+
+fn read_zram_aggregate() -> Option<ZramInfo> {
+    let Ok(entries) = fs::read_dir("/sys/block") else {
+        return None;
+    };
+    let mut total = ZramInfo::default();
+    let mut found = false;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if !name_str.starts_with("zram") {
+            continue;
+        }
+        if let Ok(content) = fs::read_to_string(entry.path().join("mm_stat"))
+            && let Some(info) = parse_zram_mm_stat(&content)
+            && info.orig_data_bytes > 0
+        {
+            found = true;
+            total.orig_data_bytes = total.orig_data_bytes.saturating_add(info.orig_data_bytes);
+            total.compr_data_bytes = total.compr_data_bytes.saturating_add(info.compr_data_bytes);
+            total.mem_used_total_bytes = total
+                .mem_used_total_bytes
+                .saturating_add(info.mem_used_total_bytes);
+        }
+    }
+    found.then_some(total)
+}
+
+fn load_uid_table() -> HashMap<u32, String> {
+    let mut map = HashMap::new();
+    if let Ok(content) = fs::read_to_string("/etc/passwd") {
+        for line in content.lines() {
+            let mut cols = line.split(':');
+            let Some(user) = cols.next() else { continue };
+            let _pw = cols.next();
+            let Some(uid) = cols.next().and_then(|s| s.parse::<u32>().ok()) else {
+                continue;
+            };
+            map.insert(uid, user.to_string());
+        }
+    }
+    map
+}
+
+fn derive_display_name(comm: &str, origin: &ProcessOrigin) -> String {
+    match origin {
+        ProcessOrigin::Flatpak { app_id } | ProcessOrigin::DesktopApp { app_id } => {
+            if comm == "bwrap" || comm == "xdg-dbus-proxy" {
+                app_id
+                    .rsplit('.')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(comm)
+                    .to_string()
+            } else {
+                comm.to_string()
+            }
+        }
+        _ => comm.to_string(),
+    }
+}
+
+fn sample_hwmon_sensors() -> Vec<SensorReading> {
+    let Ok(dir) = fs::read_dir("/sys/class/hwmon") else {
+        return Vec::new();
+    };
+    let mut readings = Vec::new();
+    for entry in dir.flatten() {
+        let path = entry.path();
+        let chip = read_trimmed(&path.join("name").to_string_lossy())
+            .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+
+        let Ok(files) = fs::read_dir(&path) else {
+            continue;
+        };
+        for file in files.flatten() {
+            let fname = file.file_name();
+            let Some(fname_str) = fname.to_str() else {
+                continue;
+            };
+            let (prefix, kind, scale, unit) = if let Some(p) = fname_str.strip_suffix("_input") {
+                if p.starts_with("temp") {
+                    (p, SensorKind::Temperature, 1000.0_f32, "°C")
+                } else if p.starts_with("fan") {
+                    (p, SensorKind::FanRpm, 1.0_f32, "RPM")
+                } else if p.starts_with("power") {
+                    (p, SensorKind::PowerWatts, 1_000_000.0_f32, "W")
+                } else if p.starts_with("in") {
+                    (p, SensorKind::Voltage, 1000.0_f32, "V")
+                } else {
+                    continue;
+                }
+            } else if let Some(p) = fname_str.strip_suffix("_average") {
+                if p.starts_with("power") {
+                    (p, SensorKind::PowerWatts, 1_000_000.0_f32, "W")
+                } else {
+                    continue;
+                }
+            } else {
+                continue;
+            };
+
+            let Some(raw_val) = fs::read_to_string(file.path())
+                .ok()
+                .and_then(|s| s.trim().parse::<f32>().ok())
+            else {
+                continue;
+            };
+
+            let label = read_trimmed(&path.join(format!("{prefix}_label")).to_string_lossy())
+                .unwrap_or_else(|| prefix.to_string());
+
+            readings.push(SensorReading {
+                chip: chip.clone(),
+                label,
+                kind,
+                value: raw_val / scale,
+                unit: unit.to_string(),
+            });
+        }
+    }
+    readings
+}
+
+fn sample_battery() -> Option<BatteryInfo> {
+    let entries = fs::read_dir("/sys/class/power_supply").ok()?;
+    let mut bat_path: Option<PathBuf> = None;
+    let mut ac_online = false;
+
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(name_str) = name.to_str() else {
+            continue;
+        };
+        if name_str.starts_with("BAT") && bat_path.is_none() {
+            bat_path = Some(entry.path());
+        } else if (name_str.starts_with("AC") || name_str.starts_with("ADP"))
+            && read_trimmed(&entry.path().join("online").to_string_lossy()).as_deref() == Some("1")
+        {
+            ac_online = true;
+        }
+    }
+
+    let bat = bat_path?;
+    let capacity_pct = read_trimmed(&bat.join("capacity").to_string_lossy())?
+        .parse::<f32>()
+        .ok()?;
+    let status = read_trimmed(&bat.join("status").to_string_lossy()).unwrap_or_default();
+    let charging = status.eq_ignore_ascii_case("charging");
+    let on_ac_power = ac_online || charging || status.eq_ignore_ascii_case("full");
+    let power_uw =
+        read_trimmed(&bat.join("power_now").to_string_lossy()).and_then(|s| s.parse::<u64>().ok());
+    let power_watts = power_uw.map(|uw| uw as f32 / 1_000_000.0);
+
+    let energy_now =
+        read_trimmed(&bat.join("energy_now").to_string_lossy()).and_then(|s| s.parse::<u64>().ok());
+    let energy_full = read_trimmed(&bat.join("energy_full").to_string_lossy())
+        .and_then(|s| s.parse::<u64>().ok());
+    let time_remaining_mins = match (power_uw, energy_now, energy_full) {
+        (Some(p), Some(now), Some(full)) if p > 0 => {
+            let rem_uwh = if charging {
+                full.saturating_sub(now)
+            } else {
+                now
+            };
+            Some(((rem_uwh as f64 / p as f64) * 60.0) as u32)
+        }
+        _ => None,
+    };
+
+    Some(BatteryInfo {
+        capacity_pct,
+        charging,
+        on_ac_power,
+        power_watts,
+        time_remaining_mins,
+    })
+}
+
+fn sample_drm_gpus(sensors: &[SensorReading]) -> Vec<GpuSnapshot> {
+    let Ok(dir) = fs::read_dir("/sys/class/drm") else {
+        return Vec::new();
+    };
+    let mut gpus = Vec::new();
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        let Some(id) = name.to_str() else {
+            continue;
+        };
+        if !id.starts_with("card") || id.contains('-') {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let busy_pct = read_trimmed(&dev.join("gpu_busy_percent").to_string_lossy())
+            .and_then(|s| s.parse::<f32>().ok())
+            .unwrap_or(0.0);
+        let vram_used_bytes = read_trimmed(&dev.join("mem_info_vram_used").to_string_lossy())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+        let vram_total_bytes = read_trimmed(&dev.join("mem_info_vram_total").to_string_lossy())
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(0);
+
+        let vendor_hex = read_trimmed(&dev.join("vendor").to_string_lossy()).unwrap_or_default();
+        let vendor = match vendor_hex.as_str() {
+            "0x1002" => "AMD",
+            "0x8086" => "Intel",
+            "0x10de" => "NVIDIA",
+            _ => "GPU",
+        }
+        .to_string();
+
+        let driver = fs::read_to_string(dev.join("uevent"))
+            .ok()
+            .and_then(|s| {
+                s.lines()
+                    .find_map(|l| l.strip_prefix("DRIVER="))
+                    .map(ToString::to_string)
+            })
+            .unwrap_or_else(|| "drm".into());
+
+        let temp_celsius = sensors
+            .iter()
+            .find(|s| s.kind == SensorKind::Temperature && s.chip.contains(&driver))
+            .map(|s| s.value);
+        let power_watts = sensors
+            .iter()
+            .find(|s| s.kind == SensorKind::PowerWatts && s.chip.contains(&driver))
+            .map(|s| s.value);
+
+        gpus.push(GpuSnapshot {
+            id: id.to_string(),
+            name: format!("{vendor} Graphics ({id})"),
+            vendor,
+            driver,
+            busy_pct,
+            vram_used_bytes,
+            vram_total_bytes,
+            temp_celsius,
+            power_watts,
+        });
+    }
+    gpus
+}
+
+fn build_socket_inode_map() -> HashMap<u64, (u32, String)> {
+    let mut map = HashMap::new();
+    let Ok(proc_dir) = fs::read_dir("/proc") else {
+        return map;
+    };
+    for entry in proc_dir.flatten() {
+        let fname = entry.file_name();
+        let Some(pid_str) = fname.to_str() else {
+            continue;
+        };
+        if !pid_str.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(pid) = pid_str.parse::<u32>() else {
+            continue;
+        };
+        let proc_path = entry.path();
+        let Ok(fd_dir) = fs::read_dir(proc_path.join("fd")) else {
+            continue;
+        };
+        let mut comm: Option<String> = None;
+        for fd in fd_dir.flatten() {
+            if let Ok(link) = fs::read_link(fd.path())
+                && let Some(link_str) = link.to_str()
+                && let Some(inner) = link_str
+                    .strip_prefix("socket:[")
+                    .and_then(|s| s.strip_suffix(']'))
+                && let Ok(inode) = inner.parse::<u64>()
+            {
+                let name = comm.get_or_insert_with(|| {
+                    read_trimmed(&proc_path.join("comm").to_string_lossy())
+                        .unwrap_or_else(|| pid.to_string())
+                });
+                map.insert(inode, (pid, name.clone()));
+            }
+        }
+    }
+    map
+}
+
+fn collect_autostart_dir(dir: &Path, is_system_wide: bool, out: &mut Vec<StartupEntry>) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+            continue;
+        }
+        if let Ok(content) = fs::read_to_string(&path)
+            && let Some(item) =
+                parse_desktop_entry(&content, &path.to_string_lossy(), is_system_wide)
+        {
+            out.push(item);
+        }
+    }
+}
+
+fn query_systemctl_units(scope: ServiceScope) -> Vec<SystemdUnit> {
+    let mut cmd = Command::new("systemctl");
+    if scope == ServiceScope::User {
+        cmd.arg("--user");
+    }
+    cmd.args([
+        "list-units",
+        "--type=service",
+        "--all",
+        "--no-pager",
+        "--no-legend",
+        "--plain",
+    ]);
+
+    let Ok(out) = cmd.output() else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+
+    let text = String::from_utf8_lossy(&out.stdout);
+    text.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_whitespace();
+            let name = parts.next()?.to_string();
+            let load_state = parts.next()?.to_string();
+            let active_state = parts.next()?.to_string();
+            let sub_state = parts.next()?.to_string();
+            let description = parts.collect::<Vec<_>>().join(" ");
+            Some(SystemdUnit {
+                name,
+                description,
+                load_state,
+                active_state,
+                sub_state,
+                scope,
+                memory_bytes: None,
+                main_pid: None,
+            })
+        })
+        .collect()
+}
+
+fn run_systemctl_action(action: &str, unit: &str, scope: ServiceScope) -> CoreResult<()> {
+    let mut cmd = Command::new("systemctl");
+    if scope == ServiceScope::User {
+        cmd.arg("--user");
+    }
+    cmd.args([action, unit]);
+    let output = cmd.output().map_err(|source| CoreError::Io {
+        context: format!("systemctl {action} {unit}"),
+        source,
+    })?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if stderr.to_lowercase().contains("access denied")
+            || stderr.to_lowercase().contains("permission")
+        {
+            Err(CoreError::PermissionDenied(stderr))
+        } else {
+            Err(CoreError::Backend(format!(
+                "systemctl {action} {unit} failed: {stderr}"
+            )))
+        }
+    }
+}
