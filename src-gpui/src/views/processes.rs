@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
 use coolview_app::ActivePage;
@@ -13,13 +14,15 @@ use coolview_view_logic::{
     compact_nic_model, format_bps, format_bytes, format_freq_mhz, format_pct, format_uptime,
 };
 use gpui_kit::{
-    Animation, AnimationExt, Context, FontWeight, Hsla, InteractiveElement, IntoElement,
-    MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px, relative,
+    Animation, AnimationExt, AnyElement, Context, FontWeight, Hsla, InteractiveElement,
+    IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, img, px, relative,
 };
 
+use crate::app_icons::resolve_process_icon;
+use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, mono_font_family};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth};
 use crate::widgets::micro_bar::{micro_bar, tri_segment_bar};
 use crate::widgets::mini_sparkline::mini_sparkline;
@@ -88,6 +91,8 @@ impl TableTier {
 #[derive(Debug, Clone)]
 struct ProcessRowMeta {
     user: String,
+    origin: ProcessOrigin,
+    icon_path: Option<PathBuf>,
     state: ProcessState,
     nice: i32,
     threads: u32,
@@ -98,6 +103,8 @@ impl Default for ProcessRowMeta {
     fn default() -> Self {
         Self {
             user: "-".into(),
+            origin: ProcessOrigin::CliProcess,
+            icon_path: None,
             state: ProcessState::Unknown,
             nice: 0,
             threads: 1,
@@ -235,6 +242,178 @@ impl ProcessesView {
         }
     }
 
+    fn render_process_badge(
+        icon_path: Option<&PathBuf>,
+        display_name: &str,
+        initials: &str,
+        origin: &ProcessOrigin,
+        size_px: f32,
+        theme: &ThemePalette,
+    ) -> AnyElement {
+        if let Some(path) = icon_path {
+            return div()
+                .w(px(size_px))
+                .h(px(size_px))
+                .flex_shrink_0()
+                .rounded(px((size_px * 0.24).clamp(4.0, 9.0)))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(path.clone()).w(px(size_px)).h(px(size_px)))
+                .into_any_element();
+        }
+
+        let radius = (size_px * 0.30).clamp(6.0, 10.0);
+        let font_sz = (size_px * 0.44).clamp(9.5, 13.0);
+        let (bg, fg, glyph): (Hsla, Hsla, SharedString) = match origin {
+            ProcessOrigin::SystemDaemon | ProcessOrigin::UserService { .. } => (
+                theme.surface_high,
+                theme.text_secondary,
+                SharedString::from("⚙"),
+            ),
+            ProcessOrigin::Container { .. } => {
+                (theme.net_cyan_fill, theme.net_cyan, SharedString::from("⬡"))
+            }
+            ProcessOrigin::CliProcess => (
+                theme.surface_high,
+                theme.text_secondary,
+                SharedString::from(">_"),
+            ),
+            ProcessOrigin::DesktopApp { .. }
+            | ProcessOrigin::Flatpak { .. }
+            | ProcessOrigin::Snap { .. } => (
+                theme.avatar_color(display_name),
+                gpui_kit::hsla(0.0, 0.0, 1.0, 0.96),
+                SharedString::from(initials.to_string()),
+            ),
+        };
+
+        div()
+            .w(px(size_px))
+            .h(px(size_px))
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .bg(bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(font_sz))
+            .font_weight(FontWeight::BOLD)
+            .text_color(fg)
+            .child(glyph)
+            .into_any_element()
+    }
+
+    fn render_horizon_card(
+        &self,
+        idx: usize,
+        ch: HorizonChannel,
+        card_h: f32,
+        spark_h: f32,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let metric = ch.metric;
+        let hover_bg = theme.surface_high;
+        let text_secondary = theme.text_secondary;
+        let text_muted = theme.text_muted;
+        let value_sz = if card_h >= 80.0 {
+            16.5
+        } else if card_h >= 70.0 {
+            15.0
+        } else {
+            14.0
+        };
+
+        div()
+            .id(("lumen-horizon-seg", idx))
+            .flex_1()
+            .min_w_0()
+            .h(px(card_h))
+            .px(px(12.0))
+            .pt(px(8.0))
+            .pb(px(5.0))
+            .rounded(px(SHAPE_MD))
+            .bg(theme.surface_container)
+            .cursor_pointer()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .hover(move |s| s.bg(hover_bg))
+            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                this.telemetry.update(cx, |s, cx| {
+                    s.open_performance_metric(metric, cx);
+                });
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(1.5))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .flex_shrink_0()
+                                            .rounded_full()
+                                            .bg(ch.color),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(text_secondary)
+                                            .truncate()
+                                            .child(SharedString::from(ch.label)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_family(mono_font_family())
+                                    .text_size(px(value_sz))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(ch.color)
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(ch.value)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.5))
+                            .text_color(text_muted)
+                            .truncate()
+                            .child(SharedString::from(ch.sub)),
+                    ),
+            )
+            .child(mini_sparkline(
+                ch.spark,
+                ch.max_val,
+                ch.color,
+                ch.fill_color,
+                spark_h,
+            ))
+            .into_any_element()
+    }
+
     fn render_lumen_horizon(
         &self,
         snapshot: &SystemSnapshot,
@@ -244,20 +423,36 @@ impl ProcessesView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let state = self.telemetry.read(cx);
+        let lang = state.resolved_language;
         let cpu_spark = state.recent_metric_sparkline(MetricKind::Cpu, 36);
         let mem_spark = state.recent_metric_sparkline(MetricKind::Memory, 36);
         let gpu_spark = state.recent_metric_sparkline(MetricKind::Gpu, 36);
-        let show_five = vw >= 1100.0;
+        let disk_spark = state.recent_metric_sparkline(MetricKind::Disk, 36);
+        let net_spark = state.recent_metric_sparkline(MetricKind::Network, 36);
+
+        // 4-tier responsive sizing:
+        // - >= 1560px: 5-col single row, 84px tall, full sub-metrics
+        // - 1220..1559px: 5-col single row, 76px tall, compact sub-metrics (zero truncation)
+        // - 900..1219px: 3+2 dual-row grid (64px + 58px), preserves all 5 channels
+        // - < 900px: 3-col top row (64px) + slim 30px Disk & Net summary pill bar
+        let compact_sub = (1220.0..1560.0).contains(&vw);
 
         let mut cpu_sub_parts = vec![format_freq_mhz(snapshot.cpu.avg_freq_mhz)];
         if let Some(temp) = snapshot.cpu.temp_celsius {
             cpu_sub_parts.push(format!("{temp:.0}°C"));
         }
-        if let Some(power) = snapshot.cpu.power_watts {
+        if !compact_sub && let Some(power) = snapshot.cpu.power_watts {
             cpu_sub_parts.push(format!("{power:.0}W"));
         }
 
-        let mem_sub = if let Some(ref zram) = snapshot.memory.zram {
+        let mem_sub = if compact_sub {
+            format!(
+                "{} {} {}",
+                format_bytes(snapshot.memory.total_bytes),
+                t(lang, "可用", "Avail"),
+                format_bytes(snapshot.memory.available_bytes)
+            )
+        } else if let Some(ref zram) = snapshot.memory.zram {
             if zram.compr_data_bytes > 0 {
                 format!(
                     "{} · ZRAM {:.1}x",
@@ -266,8 +461,9 @@ impl ProcessesView {
                 )
             } else {
                 format!(
-                    "{} · 可用 {}",
+                    "{} · {} {}",
                     format_bytes(snapshot.memory.total_bytes),
+                    t(lang, "可用", "Avail"),
                     format_bytes(snapshot.memory.available_bytes)
                 )
             }
@@ -279,18 +475,23 @@ impl ProcessesView {
             )
         } else {
             format!(
-                "{} · 可用 {}",
+                "{} · {} {}",
                 format_bytes(snapshot.memory.total_bytes),
+                t(lang, "可用", "Avail"),
                 format_bytes(snapshot.memory.available_bytes)
             )
         };
 
         let (gpu_label, gpu_val, gpu_sub) = if let Some(gpu) = snapshot.gpus.first() {
-            let mut parts = vec![format!("VRAM {}", format_bytes(gpu.vram_used_bytes))];
-            if let Some(t) = gpu.temp_celsius {
-                parts.push(format!("{t:.0}°C"));
+            let mut parts = vec![if compact_sub {
+                format_bytes(gpu.vram_used_bytes)
+            } else {
+                format!("VRAM {}", format_bytes(gpu.vram_used_bytes))
+            }];
+            if let Some(t_c) = gpu.temp_celsius {
+                parts.push(format!("{t_c:.0}°C"));
             }
-            if let Some(w) = gpu.power_watts {
+            if !compact_sub && let Some(w) = gpu.power_watts {
                 parts.push(format!("{w:.0}W"));
             }
             (
@@ -299,193 +500,267 @@ impl ProcessesView {
                 parts.join(" · "),
             )
         } else {
-            ("GPU".into(), "—".into(), "未检测到独立显卡".into())
+            (
+                "GPU".into(),
+                "—".into(),
+                t(lang, "未检测到独立显卡", "No discrete GPU").into(),
+            )
         };
 
-        let mut channels = vec![
-            HorizonChannel {
-                metric: MetricKind::Cpu,
-                label: compact_cpu_model(&static_info.cpu_model),
-                value: format_pct(snapshot.cpu.total_pct),
-                sub: cpu_sub_parts.join(" · "),
-                color: theme.cpu_blue,
-                fill_color: theme.cpu_blue_fill,
-                spark: cpu_spark,
-                max_val: 100.0,
-            },
-            HorizonChannel {
-                metric: MetricKind::Memory,
-                label: compact_memory_label(static_info.memory_spec.as_deref()),
-                value: format_bytes(snapshot.memory.used_bytes),
-                sub: mem_sub,
-                color: theme.mem_violet,
-                fill_color: theme.mem_violet_fill,
-                spark: mem_spark,
-                max_val: 100.0,
-            },
-            HorizonChannel {
-                metric: MetricKind::Gpu,
-                label: gpu_label,
-                value: gpu_val,
-                sub: gpu_sub,
-                color: theme.gpu_emerald,
-                fill_color: theme.gpu_emerald_fill,
-                spark: gpu_spark,
-                max_val: 100.0,
-            },
-        ];
+        let disk_label = snapshot
+            .disks
+            .first()
+            .map(|d| compact_disk_model(&d.model, &d.name))
+            .unwrap_or_else(|| t(lang, "磁盘", "Disk").into());
+        let disk_read: u64 = snapshot.disks.iter().map(|d| d.read_bps).sum();
+        let disk_write: u64 = snapshot.disks.iter().map(|d| d.write_bps).sum();
+        let disk_max = disk_spark.iter().copied().fold(1_000_000.0_f32, f32::max);
 
-        if show_five {
-            let disk_spark = state.recent_metric_sparkline(MetricKind::Disk, 36);
-            let net_spark = state.recent_metric_sparkline(MetricKind::Network, 36);
+        let nic = snapshot
+            .networks
+            .iter()
+            .find(|n| !n.is_virtual && n.is_up)
+            .or_else(|| snapshot.networks.first());
+        let net_label = nic
+            .map(|n| compact_nic_model(n.model.as_deref(), &n.interface))
+            .unwrap_or_else(|| t(lang, "网络", "Network").into());
+        let net_rx = snapshot.total_net_rx_bps();
+        let net_tx = snapshot.total_net_tx_bps();
+        let net_max = net_spark.iter().copied().fold(256_000.0_f32, f32::max);
 
-            let disk_label = snapshot
-                .disks
-                .first()
-                .map(|d| compact_disk_model(&d.model, &d.name))
-                .unwrap_or_else(|| "磁盘".into());
-            let disk_read: u64 = snapshot.disks.iter().map(|d| d.read_bps).sum();
-            let disk_write: u64 = snapshot.disks.iter().map(|d| d.write_bps).sum();
-            let disk_max = disk_spark.iter().copied().fold(1_000_000.0_f32, f32::max);
+        let cpu_ch = HorizonChannel {
+            metric: MetricKind::Cpu,
+            label: compact_cpu_model(&static_info.cpu_model),
+            value: format_pct(snapshot.cpu.total_pct),
+            sub: cpu_sub_parts.join(" · "),
+            color: theme.cpu_blue,
+            fill_color: theme.cpu_blue_fill,
+            spark: cpu_spark,
+            max_val: 100.0,
+        };
+        let mem_ch = HorizonChannel {
+            metric: MetricKind::Memory,
+            label: compact_memory_label(static_info.memory_spec.as_deref()),
+            value: format_bytes(snapshot.memory.used_bytes),
+            sub: mem_sub,
+            color: theme.mem_violet,
+            fill_color: theme.mem_violet_fill,
+            spark: mem_spark,
+            max_val: 100.0,
+        };
+        let gpu_ch = HorizonChannel {
+            metric: MetricKind::Gpu,
+            label: gpu_label,
+            value: gpu_val,
+            sub: gpu_sub,
+            color: theme.gpu_emerald,
+            fill_color: theme.gpu_emerald_fill,
+            spark: gpu_spark,
+            max_val: 100.0,
+        };
+        let disk_ch = HorizonChannel {
+            metric: MetricKind::Disk,
+            label: disk_label.clone(),
+            value: format_bps(disk_read.saturating_add(disk_write)),
+            sub: format!("R {} · W {}", format_bps(disk_read), format_bps(disk_write)),
+            color: theme.disk_amber,
+            fill_color: theme.disk_amber_fill,
+            spark: disk_spark,
+            max_val: disk_max,
+        };
+        let net_ch = HorizonChannel {
+            metric: MetricKind::Network,
+            label: net_label.clone(),
+            value: format_bps(net_rx.saturating_add(net_tx)),
+            sub: format!("↓ {} · ↑ {}", format_bps(net_rx), format_bps(net_tx)),
+            color: theme.net_cyan,
+            fill_color: theme.net_cyan_fill,
+            spark: net_spark,
+            max_val: net_max,
+        };
 
-            let nic = snapshot
-                .networks
-                .iter()
-                .find(|n| !n.is_virtual && n.is_up)
-                .or_else(|| snapshot.networks.first());
-            let net_label = nic
-                .map(|n| compact_nic_model(n.model.as_deref(), &n.interface))
-                .unwrap_or_else(|| "网络".into());
-            let net_rx = snapshot.total_net_rx_bps();
-            let net_tx = snapshot.total_net_tx_bps();
-            let net_max = net_spark.iter().copied().fold(256_000.0_f32, f32::max);
-
-            channels.push(HorizonChannel {
-                metric: MetricKind::Disk,
-                label: disk_label,
-                value: format_bps(disk_read.saturating_add(disk_write)),
-                sub: format!("R {} · W {}", format_bps(disk_read), format_bps(disk_write)),
-                color: theme.disk_amber,
-                fill_color: theme.disk_amber_fill,
-                spark: disk_spark,
-                max_val: disk_max,
-            });
-            channels.push(HorizonChannel {
-                metric: MetricKind::Network,
-                label: net_label,
-                value: format_bps(net_rx.saturating_add(net_tx)),
-                sub: format!("↓ {} · ↑ {}", format_bps(net_rx), format_bps(net_tx)),
-                color: theme.net_cyan,
-                fill_color: theme.net_cyan_fill,
-                spark: net_spark,
-                max_val: net_max,
-            });
-        }
-
-        let last_idx = channels.len().saturating_sub(1);
-        let hover_bg = theme.surface_high;
-        let border_subtle = theme.border_subtle;
-        let text_secondary = theme.text_secondary;
-        let text_muted = theme.text_muted;
-
-        div()
-            .h(px(74.0))
+        let outer = div()
             .w_full()
             .flex_shrink_0()
-            .bg(theme.surface_container)
+            .px(px(14.0))
+            .py(px(10.0))
             .border_b_1()
-            .border_color(border_subtle)
+            .border_color(theme.border_subtle)
             .flex()
-            .flex_row()
-            .children(channels.into_iter().enumerate().map(|(idx, ch)| {
-                let metric = ch.metric;
-                let mut seg = div()
-                    .id(("lumen-horizon-seg", idx))
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .px(px(14.0))
-                    .pt(px(8.0))
-                    .pb(px(4.0))
-                    .cursor_pointer()
-                    .overflow_hidden()
-                    .flex()
-                    .flex_col()
-                    .justify_between()
-                    .hover(move |s| s.bg(hover_bg))
-                    .on_click(cx.listener(move |this, _ev, _window, cx| {
-                        this.telemetry.update(cx, |s, cx| {
-                            s.open_performance_metric(metric, cx);
-                        });
-                    }))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(1.5))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(6.0))
-                                            .child(
-                                                div()
-                                                    .w(px(6.0))
-                                                    .h(px(6.0))
-                                                    .flex_shrink_0()
-                                                    .rounded_full()
-                                                    .bg(ch.color),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(11.5))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(text_secondary)
-                                                    .truncate()
-                                                    .child(SharedString::from(ch.label)),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .text_size(px(16.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(ch.color)
-                                            .whitespace_nowrap()
-                                            .child(SharedString::from(ch.value)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(10.5))
-                                    .text_color(text_muted)
-                                    .truncate()
-                                    .child(SharedString::from(ch.sub)),
-                            ),
-                    )
-                    .child(mini_sparkline(
-                        ch.spark,
-                        ch.max_val,
-                        ch.color,
-                        ch.fill_color,
-                        24.0,
-                    ));
+            .flex_col()
+            .gap(px(8.0));
 
-                if idx < last_idx {
-                    seg = seg.border_r_1().border_color(border_subtle);
-                }
-                seg
-            }))
+        if vw >= 1220.0 {
+            let (card_h, spark_h) = if vw >= 1560.0 {
+                (84.0, 26.0)
+            } else {
+                (76.0, 22.0)
+            };
+            outer.child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .gap(px(8.0))
+                    .child(self.render_horizon_card(0, cpu_ch, card_h, spark_h, theme, cx))
+                    .child(self.render_horizon_card(1, mem_ch, card_h, spark_h, theme, cx))
+                    .child(self.render_horizon_card(2, gpu_ch, card_h, spark_h, theme, cx))
+                    .child(self.render_horizon_card(3, disk_ch, card_h, spark_h, theme, cx))
+                    .child(self.render_horizon_card(4, net_ch, card_h, spark_h, theme, cx)),
+            )
+        } else if vw >= 900.0 {
+            outer
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(self.render_horizon_card(0, cpu_ch, 64.0, 18.0, theme, cx))
+                        .child(self.render_horizon_card(1, mem_ch, 64.0, 18.0, theme, cx))
+                        .child(self.render_horizon_card(2, gpu_ch, 64.0, 18.0, theme, cx)),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(self.render_horizon_card(3, disk_ch, 58.0, 16.0, theme, cx))
+                        .child(self.render_horizon_card(4, net_ch, 58.0, 16.0, theme, cx)),
+                )
+        } else {
+            let hover_bg = theme.surface_high;
+            let text_muted = theme.text_muted;
+            outer
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(self.render_horizon_card(0, cpu_ch, 64.0, 18.0, theme, cx))
+                        .child(self.render_horizon_card(1, mem_ch, 64.0, 18.0, theme, cx))
+                        .child(self.render_horizon_card(2, gpu_ch, 64.0, 18.0, theme, cx)),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .id("lumen-horizon-compact-disk")
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(30.0))
+                                .px(px(10.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_container)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.telemetry.update(cx, |s, cx| {
+                                        s.open_performance_metric(MetricKind::Disk, cx);
+                                    });
+                                }))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .w(px(6.0))
+                                                .h(px(6.0))
+                                                .rounded_full()
+                                                .bg(theme.disk_amber),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(text_muted)
+                                                .truncate()
+                                                .child(SharedString::from(disk_label)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_family(mono_font_family())
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.disk_amber)
+                                        .child(SharedString::from(format_bps(
+                                            disk_read.saturating_add(disk_write),
+                                        ))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("lumen-horizon-compact-net")
+                                .flex_1()
+                                .min_w_0()
+                                .h(px(30.0))
+                                .px(px(10.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_container)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(hover_bg))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.telemetry.update(cx, |s, cx| {
+                                        s.open_performance_metric(MetricKind::Network, cx);
+                                    });
+                                }))
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .w(px(6.0))
+                                                .h(px(6.0))
+                                                .rounded_full()
+                                                .bg(theme.net_cyan),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(text_muted)
+                                                .truncate()
+                                                .child(SharedString::from(net_label)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_family(mono_font_family())
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.net_cyan)
+                                        .child(SharedString::from(format_bps(
+                                            net_rx.saturating_add(net_tx),
+                                        ))),
+                                ),
+                        ),
+                )
+        }
     }
 
     fn render_control_strip(
@@ -496,15 +771,25 @@ impl ProcessesView {
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
+        let lang = self.telemetry.read(cx).resolved_language;
         let view_modes = [
-            (ProcessViewMode::AppGrouped, "应用归组"),
-            (ProcessViewMode::Tree, "进程树"),
-            (ProcessViewMode::Flat, "平铺列表"),
+            (
+                ProcessViewMode::AppGrouped,
+                t(lang, "应用归组", "App Groups"),
+            ),
+            (ProcessViewMode::Tree, t(lang, "进程树", "Tree")),
+            (ProcessViewMode::Flat, t(lang, "平铺列表", "Flat")),
         ];
         let scope_filters = [
-            (ProcessScopeFilter::All, "全部作用域"),
-            (ProcessScopeFilter::DesktopApps, "桌面应用"),
-            (ProcessScopeFilter::SandboxAndContainers, "Flatpak / 容器"),
+            (ProcessScopeFilter::All, t(lang, "全部作用域", "All Scopes")),
+            (
+                ProcessScopeFilter::DesktopApps,
+                t(lang, "桌面应用", "Desktop Apps"),
+            ),
+            (
+                ProcessScopeFilter::SandboxAndContainers,
+                t(lang, "Flatpak / 容器", "Sandbox & Containers"),
+            ),
         ];
 
         let current_mode = self.query.mode;
@@ -902,7 +1187,6 @@ impl ProcessesView {
         let display_name_for_menu = row.display_name.clone();
         let nice = meta.nice;
         let cgroup = meta.cgroup.clone();
-        let avatar_bg = theme.avatar_color(&row.display_name);
         let initials = row.avatar_initials.clone();
         let indent_px = (row.depth.min(5) as f32) * 14.0;
 
@@ -924,21 +1208,14 @@ impl ProcessesView {
             .items_center()
             .gap(px(8.0))
             .pl(px(indent_px))
-            .child(
-                div()
-                    .w(px(22.0))
-                    .h(px(22.0))
-                    .flex_shrink_0()
-                    .rounded(px(7.0))
-                    .bg(avatar_bg)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(9.5))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.96))
-                    .child(initials),
-            )
+            .child(Self::render_process_badge(
+                meta.icon_path.as_ref(),
+                &row.display_name,
+                &initials,
+                &meta.origin,
+                22.0,
+                theme,
+            ))
             .child(
                 div()
                     .text_size(px(12.5))
@@ -1660,7 +1937,6 @@ impl ProcessesView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let id = entry.id;
-        let avatar_bg = theme.avatar_color(&entry.display_name);
         let initials = avatar_initials(&entry.display_name);
 
         let (private_b, shared_b, swap_b, pss_b, open_fds) = if let Some(d) = detail {
@@ -1935,21 +2211,15 @@ impl ProcessesView {
                         .gap(px(10.0))
                         .min_w_0()
                         .flex_1()
-                        .child(
-                            div()
-                                .w(px(32.0))
-                                .h(px(32.0))
-                                .flex_shrink_0()
-                                .rounded(px(9.0))
-                                .bg(avatar_bg)
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.96))
-                                .child(initials),
-                        )
+                        .child(Self::render_process_badge(
+                            resolve_process_icon(&entry.display_name, &entry.name, &entry.origin)
+                                .as_ref(),
+                            &entry.display_name,
+                            &initials,
+                            &entry.origin,
+                            36.0,
+                            theme,
+                        ))
                         .child(
                             div()
                                 .flex()
@@ -2407,6 +2677,8 @@ impl Render for ProcessesView {
                         p.id,
                         ProcessRowMeta {
                             user: p.user.clone(),
+                            origin: p.origin.clone(),
+                            icon_path: resolve_process_icon(&p.display_name, &p.name, &p.origin),
                             state: p.state,
                             nice: p.nice,
                             threads: p.threads,

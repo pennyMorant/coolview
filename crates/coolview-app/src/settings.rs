@@ -97,11 +97,73 @@ impl fmt::Display for ChartRefreshMode {
     }
 }
 
+/// UI display language preference.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AppLanguage {
+    /// Follow the host OS locale (`LC_ALL` / `LC_MESSAGES` / `LANG`).
+    #[default]
+    System,
+    /// Simplified Chinese (`zh-CN`).
+    ZhCn,
+    /// English (`en-US`).
+    EnUs,
+}
+
+impl AppLanguage {
+    /// Resolves `System` into a concrete `ZhCn` or `EnUs` locale using standard POSIX env vars.
+    pub fn resolve(self) -> Self {
+        match self {
+            Self::System => detect_system_language(),
+            other => other,
+        }
+    }
+
+    pub const fn is_zh(self) -> bool {
+        matches!(self, Self::ZhCn)
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::ZhCn => "zhcn",
+            Self::EnUs => "enus",
+        }
+    }
+}
+
+fn detect_system_language() -> AppLanguage {
+    for var in ["LC_ALL", "LC_MESSAGES", "LANG"] {
+        if let Ok(val) = std::env::var(var) {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                let lower = trimmed.to_ascii_lowercase();
+                if lower.starts_with("zh") {
+                    return AppLanguage::ZhCn;
+                }
+                if lower.starts_with("en") || lower == "c" || lower == "posix" {
+                    return AppLanguage::EnUs;
+                }
+            }
+        }
+    }
+    // Default to Simplified Chinese when locale is unspecified.
+    AppLanguage::ZhCn
+}
+
+impl fmt::Display for AppLanguage {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub sample_interval_ms: u64,
     pub dark_mode: bool,
+    #[serde(default)]
+    pub language: AppLanguage,
     pub adaptive_high_refresh: bool,
     #[serde(default)]
     pub chart_refresh_mode: ChartRefreshMode,
@@ -117,6 +179,7 @@ impl Default for AppSettings {
         Self {
             sample_interval_ms: 1000,
             dark_mode: true,
+            language: AppLanguage::System,
             adaptive_high_refresh: true,
             chart_refresh_mode: ChartRefreshMode::default(),
             close_to_tray: false,
@@ -212,6 +275,7 @@ mod tests {
             let original = AppSettings {
                 sample_interval_ms: 500,
                 dark_mode: false,
+                language: AppLanguage::EnUs,
                 adaptive_high_refresh: true,
                 chart_refresh_mode: refresh_mode,
                 close_to_tray: true,

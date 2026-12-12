@@ -1,4 +1,72 @@
-use gpui_kit::{Hsla, hsla};
+use std::sync::OnceLock;
+
+use gpui_kit::{Hsla, SharedString, hsla, px};
+
+static UI_FONT_FAMILY: OnceLock<String> = OnceLock::new();
+static MONO_FONT_FAMILY: OnceLock<String> = OnceLock::new();
+
+/// Probes the host OS text system once at startup to pick crisp CJK-friendly sans-serif
+/// and tabular monospace fonts on Linux (instead of macOS's `.SystemUIFont` default).
+pub fn init_font_families(cx: &gpui_kit::App) {
+    let available = cx.text_system().all_font_names();
+
+    let pick = |candidates: &[&str], fallback: &str| -> String {
+        for wanted in candidates {
+            if let Some(found) = available.iter().find(|f| f.eq_ignore_ascii_case(wanted)) {
+                return found.clone();
+            }
+        }
+        fallback.to_string()
+    };
+
+    let _ = UI_FONT_FAMILY.set(pick(
+        &[
+            "Inter",
+            "HarmonyOS Sans SC",
+            "Noto Sans CJK SC",
+            "Source Han Sans SC",
+            "Source Han Sans CN",
+            "MiSans",
+            "PingFang SC",
+            "IBM Plex Sans",
+            "Noto Sans",
+            "Cantarell",
+            "Ubuntu",
+            "DejaVu Sans",
+        ],
+        ".SystemUIFont",
+    ));
+
+    let _ = MONO_FONT_FAMILY.set(pick(
+        &[
+            "JetBrains Mono",
+            "IBM Plex Mono",
+            "Fira Code",
+            "Cascadia Mono",
+            "Maple Mono",
+            "Iosevka",
+            "SF Mono",
+            "Noto Sans Mono",
+            "DejaVu Sans Mono",
+            "Liberation Mono",
+        ],
+        "monospace",
+    ));
+}
+
+pub fn ui_font_family() -> &'static str {
+    UI_FONT_FAMILY
+        .get()
+        .map(String::as_str)
+        .unwrap_or(".SystemUIFont")
+}
+
+pub fn mono_font_family() -> &'static str {
+    MONO_FONT_FAMILY
+        .get()
+        .map(String::as_str)
+        .unwrap_or("monospace")
+}
 
 /// Official Material Design 3 Shape Scale tokens (in logical pixels).
 ///
@@ -323,6 +391,10 @@ pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
         theme.background = palette.window_bg;
+        theme.font_family = SharedString::from(ui_font_family());
+        theme.mono_font_family = SharedString::from(mono_font_family());
+        theme.font_size = px(13.0);
+        theme.mono_font_size = px(12.5);
         theme.window_border = if dark {
             hex_rgba(0x272B34, 0.95)
         } else {

@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use coolview_app::{
-    ActivePage, AppHub, ChartRefreshMode, ServiceAction, UpdateChannel, UpdateStatus,
+    ActivePage, AppHub, AppLanguage, ChartRefreshMode, ServiceAction, UpdateChannel, UpdateStatus,
 };
 use coolview_core::model::{
     FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
@@ -29,6 +29,8 @@ pub struct TelemetryState {
     pub active_page: ActivePage,
     pub performance_metric: MetricKind,
     pub dark_mode: bool,
+    pub language: AppLanguage,
+    pub resolved_language: AppLanguage,
 
     pub selected_process: Option<ProcessIdentity>,
     pub selected_detail: Option<ProcessMemoryDetail>,
@@ -65,6 +67,8 @@ impl TelemetryState {
             active_page: ActivePage::Processes,
             performance_metric: MetricKind::Cpu,
             dark_mode: settings.dark_mode,
+            language: settings.language,
+            resolved_language: settings.language.resolve(),
             selected_process: None,
             selected_detail: None,
             per_process_history,
@@ -229,6 +233,17 @@ impl TelemetryState {
             s.sample_interval_ms = clamped;
         }) {
             tracing::warn!("failed to persist sample_interval_ms setting: {err}");
+        }
+        cx.notify();
+    }
+
+    pub fn set_language(&mut self, language: AppLanguage, cx: &mut Context<Self>) {
+        self.language = language;
+        self.resolved_language = language.resolve();
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.language = language;
+        }) {
+            tracing::warn!("failed to persist language setting: {err}");
         }
         cx.notify();
     }

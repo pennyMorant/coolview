@@ -1,13 +1,14 @@
 use std::time::Duration;
 
 use coolview_app::{
-    AppSettings, BuildInfo, ChartRefreshMode, InstallKind, UpdateChannel, UpdateStatus,
+    AppLanguage, AppSettings, BuildInfo, ChartRefreshMode, InstallKind, UpdateChannel, UpdateStatus,
 };
 use gpui_kit::{
     Animation, AnimationExt, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, px,
 };
 
+use crate::i18n::t;
 use crate::theme::{SHAPE_MD, SHAPE_SM, SHAPE_XL, SHAPE_XS, ThemePalette};
 use crate::tray::TrayCapabilities;
 use crate::widgets::anim::cubic_ease_out;
@@ -18,6 +19,7 @@ pub enum SettingsAction {
     SampleIntervalMs(u64),
     ChartRefreshMode(ChartRefreshMode),
     DarkMode(bool),
+    Language(AppLanguage),
     CloseToTray(bool),
     McpEnabled(bool),
     AutoCheckUpdates(bool),
@@ -98,6 +100,8 @@ where
     let current_interval = settings.sample_interval_ms;
     let chart_refresh_mode = settings.chart_refresh_mode;
     let dark_mode = settings.dark_mode;
+    let language = settings.language;
+    let lang = language.resolve();
     let close_to_tray = settings.close_to_tray;
     let mcp_enabled = settings.mcp_enabled;
     let auto_check_updates = settings.auto_check_updates;
@@ -111,15 +115,32 @@ where
         [(500, "500ms"), (1000, "1s"), (2000, "2s"), (5000, "5s")];
 
     let refresh_mode_options: [(ChartRefreshMode, &'static str); 3] = [
-        (ChartRefreshMode::Eco1Hz, "🍃 省电 1Hz"),
-        (ChartRefreshMode::Balanced30Hz, "⚡ 丝滑 30Hz"),
-        (ChartRefreshMode::Smooth60Hz, "🚀 高刷 60Hz"),
+        (
+            ChartRefreshMode::Eco1Hz,
+            t(lang, "🍃 省电 1Hz", "🍃 Eco 1Hz"),
+        ),
+        (
+            ChartRefreshMode::Balanced30Hz,
+            t(lang, "⚡ 丝滑 30Hz", "⚡ Smooth 30Hz"),
+        ),
+        (
+            ChartRefreshMode::Smooth60Hz,
+            t(lang, "🚀 高刷 60Hz", "🚀 Crisp 60Hz"),
+        ),
     ];
 
-    let appearance_options: [(bool, &'static str); 2] = [(true, "☾ 深色"), (false, "☀ 浅色")];
+    let appearance_options: [(bool, &'static str); 2] = [
+        (true, t(lang, "☾ 深色", "☾ Dark")),
+        (false, t(lang, "☀ 浅色", "☀ Light")),
+    ];
+    let language_options: [(AppLanguage, &'static str); 3] = [
+        (AppLanguage::System, t(lang, "跟随系统", "System")),
+        (AppLanguage::ZhCn, "简体中文"),
+        (AppLanguage::EnUs, "English"),
+    ];
     let channel_options: [(UpdateChannel, &'static str); 2] = [
-        (UpdateChannel::Stable, "Stable 正式版"),
-        (UpdateChannel::Preview, "Preview 预览版"),
+        (UpdateChannel::Stable, t(lang, "Stable 正式版", "Stable")),
+        (UpdateChannel::Preview, t(lang, "Preview 预览版", "Preview")),
     ];
 
     let (tray_note_text, tray_note_fg, tray_note_bg) = if tray_caps.status_notifier_available {
@@ -559,13 +580,17 @@ where
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
-                                                .child("深色 / 浅色外观"),
+                                                .child(t(lang, "深色 / 浅色外观", "Appearance (Dark / Light)")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
-                                                .child("在 MD3 暗夜色阶与高对比明亮色阶间即时切换"),
+                                                .child(t(
+                                                    lang,
+                                                    "在 MD3 暗夜色阶与高对比明亮色阶间即时切换",
+                                                    "Switch immediately between dark and light MD3 surfaces",
+                                                )),
                                         ),
                                 )
                                 .child(
@@ -620,6 +645,104 @@ where
                                                     .on_click(move |_ev, window, cx| {
                                                         action_cb(
                                                             SettingsAction::DarkMode(is_dark_opt),
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    })
+                                                    .child(SharedString::from(pill_text))
+                                            },
+                                        )),
+                                ),
+                        )
+                        // 3b. Language Switcher (System / 简体中文 / English)
+                        .child(
+                            div()
+                                .p(px(12.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.surface_container)
+                                .flex()
+                                .flex_row()
+                                .flex_wrap()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(180.0))
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(t(lang, "界面语言", "Display Language")),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_muted)
+                                                .child(t(
+                                                    lang,
+                                                    "切换简体中文 / English，无需重启即时生效",
+                                                    "Switch between Simplified Chinese & English immediately",
+                                                )),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(2.0))
+                                        .p(px(3.0))
+                                        .rounded_full()
+                                        .bg(theme.surface_low)
+                                        .border_1()
+                                        .border_color(theme.outline_variant)
+                                        .children(language_options.into_iter().enumerate().map(
+                                            |(idx, (lang_opt, label))| {
+                                                let active = language == lang_opt;
+                                                let action_cb = on_action.clone();
+                                                let pill_text = if active {
+                                                    format!("✓ {label}")
+                                                } else {
+                                                    label.to_string()
+                                                };
+                                                div()
+                                                    .id(("settings-lang-pill", idx))
+                                                    .px(px(10.0))
+                                                    .py(px(4.0))
+                                                    .rounded_full()
+                                                    .cursor_pointer()
+                                                    .text_size(px(11.0))
+                                                    .font_weight(if active {
+                                                        FontWeight::SEMIBOLD
+                                                    } else {
+                                                        FontWeight::NORMAL
+                                                    })
+                                                    .bg(if active {
+                                                        theme.secondary_container
+                                                    } else {
+                                                        hsla(0.0, 0.0, 0.0, 0.0)
+                                                    })
+                                                    .text_color(if active {
+                                                        theme.on_secondary_container
+                                                    } else {
+                                                        theme.text_secondary
+                                                    })
+                                                    .hover(move |s| {
+                                                        if active {
+                                                            s
+                                                        } else {
+                                                            s.bg(hover_bg)
+                                                        }
+                                                    })
+                                                    .on_click(move |_ev, window, cx| {
+                                                        action_cb(
+                                                            SettingsAction::Language(lang_opt),
                                                             window,
                                                             cx,
                                                         );
@@ -789,7 +912,7 @@ where
                                         )
                                         .child(
                                             div()
-                                                .font_family("monospace")
+                                                .font_family(crate::theme::mono_font_family())
                                                 .text_size(px(11.0))
                                                 .text_color(if mcp_enabled {
                                                     theme.text_primary

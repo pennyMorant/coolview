@@ -1,5 +1,7 @@
+mod app_icons;
 mod command_palette;
 mod desktop_integration;
+mod i18n;
 mod settings_modal;
 mod state;
 mod theme;
@@ -89,6 +91,9 @@ fn main() -> Result<()> {
     // Ensure Wayland/X11 desktop & Dock icon assets exist (including portable AppImage launches).
     desktop_integration::ensure_linux_desktop_assets();
 
+    // Warm up Linux `.desktop` & icon-theme index in a background thread.
+    app_icons::warmup_async();
+
     // Launch GPUI desktop window with Linux modern Client-Side Decorations (no macOS traffic lights).
     gpui_kit::application()
         .with_assets(gpui_kit::assets::Assets)
@@ -96,6 +101,7 @@ fn main() -> Result<()> {
             gpui_kit::init(cx);
             let app_id = desktop_integration::resolve_app_id();
             cx.set_app_identity(&app_id, desktop_integration::APP_NAME);
+            crate::theme::init_font_families(cx);
             crate::theme::sync_gpui_theme(hub.settings().dark_mode, cx);
 
             let bounds = Bounds::centered(None, Size::new(px(1240.0), px(780.0)), cx);
@@ -113,7 +119,7 @@ fn main() -> Result<()> {
             let hub_for_window = hub.clone();
             gpui_kit::open_window(options, cx, move |window, cx| {
                 window.set_window_title(desktop_integration::APP_NAME);
-                cx.new(|cx| WorkspaceView::new(hub_for_window, tray_caps, cx))
+                cx.new(|cx| WorkspaceView::new(hub_for_window, tray_caps, window, cx))
             })
             .detach_and_log_err(cx);
         });

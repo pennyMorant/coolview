@@ -119,7 +119,7 @@ where
                         .child(
                             div()
                                 .text_size(px(10.0))
-                                .font_family("monospace")
+                                .font_family(crate::theme::mono_font_family())
                                 .text_color(theme.text_muted)
                                 .truncate()
                                 .child(SharedString::from(size_label)),
@@ -248,7 +248,7 @@ where
                     .p(px(8.0))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.surface_lowest)
-                    .font_family("monospace")
+                    .font_family(crate::theme::mono_font_family())
                     .text_size(px(11.0))
                     .text_color(theme.accent)
                     .child(SharedString::from(instruction.clone())),

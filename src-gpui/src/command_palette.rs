@@ -1,11 +1,14 @@
 use std::time::Duration;
 
-use coolview_app::ActivePage;
+use coolview_app::{ActivePage, AppLanguage};
 use gpui_kit::{
-    Animation, AnimationExt, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, px,
+    Animation, AnimationExt, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
+    StatefulInteractiveElement, Styled,
+    component::input::{Input, InputState},
+    div, px,
 };
 
+use crate::i18n::t;
 use crate::theme::{SHAPE_MD, SHAPE_XL, SHAPE_XS, ThemePalette};
 use crate::widgets::anim::cubic_ease_out;
 
@@ -29,82 +32,146 @@ pub struct PaletteActionItem {
     pub command: PaletteCommand,
 }
 
-pub fn default_palette_items() -> Vec<PaletteActionItem> {
+pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
     vec![
         PaletteActionItem {
             id: "cmd-nav-processes",
-            title: "跳转到：应用与进程",
-            subtitle: "查看应用归组、进程树与悬浮检视卡",
+            title: t(lang, "跳转到：进程矩阵", "Go to: Processes"),
+            subtitle: t(
+                lang,
+                "查看应用归组、进程树与右侧光幕工作室",
+                "Inspect app groups, process tree, and Process X-Ray",
+            ),
             shortcut: "1",
             command: PaletteCommand::Navigate(ActivePage::Processes),
         },
         PaletteActionItem {
             id: "cmd-nav-performance",
-            title: "跳转到：性能与时间轴",
-            subtitle: "查看自适应高刷曲线、多核负载与时间机器回溯",
+            title: t(lang, "跳转到：硬件透视", "Go to: Hardware Lens"),
+            subtitle: t(
+                lang,
+                "查看实时示波器、多核热力矩阵与时间机器回溯",
+                "View live oscilloscopes, per-core matrix, and Time-Machine scrub",
+            ),
             shortcut: "2",
             command: PaletteCommand::Navigate(ActivePage::Performance),
         },
         PaletteActionItem {
             id: "cmd-nav-services",
-            title: "跳转到：服务与容器",
-            subtitle: "管理 systemd 系统/用户服务与 XDG 开机自启",
+            title: t(lang, "跳转到：系统服务", "Go to: Services"),
+            subtitle: t(
+                lang,
+                "管理 systemd 系统/用户服务与 XDG 开机自启",
+                "Manage systemd units and XDG autostart entries",
+            ),
             shortcut: "3",
             command: PaletteCommand::Navigate(ActivePage::Services),
         },
         PaletteActionItem {
             id: "cmd-nav-diagnostics",
-            title: "跳转到：网络与文件锁",
-            subtitle: "Netlink 活跃端口反查与文件句柄占用定位",
+            title: t(lang, "跳转到：连接与诊断", "Go to: Diagnostics"),
+            subtitle: t(
+                lang,
+                "Netlink 活跃端口反查与文件句柄占用定位",
+                "Inspect active sockets, ports, and file lock holders",
+            ),
             shortcut: "4",
             command: PaletteCommand::Navigate(ActivePage::Diagnostics),
         },
         PaletteActionItem {
             id: "cmd-nav-system-info",
-            title: "切换到系统概览",
-            subtitle: "查看整机软硬件全景档案（CPU / 主板 / 内存 / GPU / 存储 / 网卡）",
+            title: t(lang, "跳转到：系统档案", "Go to: System Dossier"),
+            subtitle: t(
+                lang,
+                "查看整机软硬件全景档案（CPU / 主板 / 内存 / GPU / 存储 / 网卡）",
+                "Inspect full hardware & firmware inventory",
+            ),
             shortcut: "5",
             command: PaletteCommand::Navigate(ActivePage::SystemInfo),
         },
         PaletteActionItem {
             id: "cmd-toggle-freeze",
-            title: "切换 LIVE / FROZEN 排序冻结",
-            subtitle: "锁定进程行顺序防止高频刷新误点击",
+            title: t(
+                lang,
+                "切换 LIVE / FROZEN 排序冻结",
+                "Toggle LIVE / FROZEN Sort Lock",
+            ),
+            subtitle: t(
+                lang,
+                "锁定进程行顺序防止高频刷新误点击",
+                "Freeze process row order while metrics keep updating",
+            ),
             shortcut: "Space",
             command: PaletteCommand::ToggleFreeze,
         },
         PaletteActionItem {
             id: "cmd-filter-containers",
-            title: "仅筛选 Flatpak 与容器进程",
-            subtitle: "穿透 cgroup v2 聚焦 Flatpak / Snap / Docker / Podman",
+            title: t(
+                lang,
+                "仅筛选 Flatpak 与容器进程",
+                "Filter Flatpak & Container Processes",
+            ),
+            subtitle: t(
+                lang,
+                "穿透 cgroup v2 聚焦 Flatpak / Snap / Docker / Podman",
+                "Focus on cgroup v2 sandboxed & container workloads",
+            ),
             shortcut: "F",
             command: PaletteCommand::FilterContainers,
         },
         PaletteActionItem {
             id: "cmd-port-diagnostics",
-            title: "端口反查诊断 (:port)",
-            subtitle: "跳转到网络与文件锁页面按端口检索监听进程",
+            title: t(
+                lang,
+                "端口反查诊断 (:port)",
+                "Port Lookup Diagnostics (:port)",
+            ),
+            subtitle: t(
+                lang,
+                "跳转到连接与诊断页面按端口检索监听进程",
+                "Jump to Diagnostics to inspect listening ports",
+            ),
             shortcut: ":",
             command: PaletteCommand::JumpPortDiagnostics,
         },
         PaletteActionItem {
             id: "cmd-toggle-theme",
-            title: "切换深色 / 浅色外观主题",
-            subtitle: "在通透暗夜与明亮空间主题间即时切换",
+            title: t(lang, "切换深色 / 浅色外观主题", "Toggle Dark / Light Theme"),
+            subtitle: t(
+                lang,
+                "在通透暗夜与明亮空间主题间即时切换",
+                "Switch immediately between dark and light MD3 palettes",
+            ),
             shortcut: "T",
             command: PaletteCommand::ToggleTheme,
         },
         PaletteActionItem {
             id: "cmd-check-updates",
-            title: "检查软件更新 (Stable / Preview 双通道)",
-            subtitle: "查询 GitHub Releases 最新版本并支持 SHA-256 校验一键热更",
+            title: t(
+                lang,
+                "检查软件更新 (Stable / Preview 双通道)",
+                "Check for Updates (Stable / Preview)",
+            ),
+            subtitle: t(
+                lang,
+                "查询 GitHub Releases 最新版本并支持 SHA-256 校验一键热更",
+                "Query GitHub Releases with SHA-256 verified atomic updates",
+            ),
             shortcut: "U",
             command: PaletteCommand::CheckForUpdates,
         },
         PaletteActionItem {
             id: "cmd-open-settings",
-            title: "打开偏好设置 (采样率 / 省电高刷 / MCP 配置)",
-            subtitle: "配置刷新周期、自适应 120Hz 高刷、外观主题、托盘保护与 AI MCP 接口",
+            title: t(
+                lang,
+                "打开偏好设置 (语言 / 采样率 / 渲染帧率)",
+                "Open Settings (Language / Refresh / Updates)",
+            ),
+            subtitle: t(
+                lang,
+                "配置显示语言、刷新周期、外观主题、托盘保护与 AI MCP 接口",
+                "Configure language, sampling cadence, theme, tray, and MCP",
+            ),
             shortcut: "Ctrl+,",
             command: PaletteCommand::OpenSettings,
         },
@@ -112,8 +179,11 @@ pub fn default_palette_items() -> Vec<PaletteActionItem> {
 }
 
 /// Renders the Ctrl+K Command Palette MD3 dialog overlay with dynamic viewport clamping.
+#[allow(clippy::too_many_arguments)]
 pub fn render_command_palette<FClose, FSelect>(
     query: &str,
+    palette_input: &Entity<InputState>,
+    lang: AppLanguage,
     viewport_w: f32,
     viewport_h: f32,
     theme: &ThemePalette,
@@ -125,7 +195,7 @@ where
     FSelect: Fn(PaletteCommand, &mut gpui_kit::Window, &mut gpui_kit::App) + Clone + 'static,
 {
     let q = query.trim().to_lowercase();
-    let items: Vec<PaletteActionItem> = default_palette_items()
+    let items: Vec<PaletteActionItem> = default_palette_items(lang)
         .into_iter()
         .filter(|item| {
             q.is_empty()
@@ -133,12 +203,6 @@ where
                 || item.subtitle.to_lowercase().contains(&q)
         })
         .collect();
-
-    let prompt_text = if query.is_empty() {
-        "输入命令、页面名称或端口号（如 :5432）…".to_string()
-    } else {
-        query.to_string()
-    };
 
     let modal_w = (viewport_w - 48.0).clamp(380.0, 560.0);
     let modal_max_h = (viewport_h - 96.0).max(280.0);
@@ -177,7 +241,7 @@ where
                     div()
                         .flex_shrink_0()
                         .px(px(14.0))
-                        .py(px(10.0))
+                        .py(px(6.0))
                         .rounded_full()
                         .bg(theme.surface_container)
                         .border_1()
@@ -191,14 +255,7 @@ where
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(13.0))
-                                .text_color(if query.is_empty() {
-                                    theme.text_muted
-                                } else {
-                                    theme.text_primary
-                                })
-                                .truncate()
-                                .child(SharedString::from(prompt_text)),
+                                .child(Input::new(palette_input).appearance(false)),
                         )
                         .child(
                             div()

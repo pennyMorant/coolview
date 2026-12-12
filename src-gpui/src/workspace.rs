@@ -1,17 +1,22 @@
 use std::sync::Arc;
 
-use coolview_app::{ActivePage, AppHub, UpdateStatus};
+use coolview_app::{ActivePage, AppHub, AppLanguage, UpdateStatus};
 use coolview_view_logic::ProcessScopeFilter;
 use gpui_kit::{
     AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px,
+    StatefulInteractiveElement, Styled, Subscription, Window, WindowControlArea,
+    component::input::{Input, InputEvent, InputState},
+    div, px,
 };
 
-use crate::command_palette::{PaletteCommand, render_command_palette};
+use crate::command_palette::{PaletteCommand, default_palette_items, render_command_palette};
+use crate::i18n::t;
 use crate::settings_modal::{SettingsAction, render_settings_modal};
 use crate::state::{TelemetryEntity, TelemetryState};
-use crate::theme::{SHAPE_LG, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette};
+use crate::theme::{
+    SHAPE_LG, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family, ui_font_family,
+};
 use crate::tray::TrayCapabilities;
 use crate::update_popover::{UpdatePopoverAction, render_update_popover};
 use crate::views::{
@@ -66,23 +71,89 @@ pub struct WorkspaceView {
 
     focus_handle: FocusHandle,
     spine_collapsed: bool,
+    search_input: Entity<InputState>,
     search_query: String,
+    search_focused: bool,
+    last_search_placeholder: &'static str,
+    palette_input: Entity<InputState>,
     palette_open: bool,
     palette_query: String,
     settings_open: bool,
     update_popover_open: bool,
     tray_caps: TrayCapabilities,
+    _subscriptions: Vec<Subscription>,
 }
 
 impl WorkspaceView {
-    pub fn new(hub: Arc<AppHub>, tray_caps: TrayCapabilities, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        hub: Arc<AppHub>,
+        tray_caps: TrayCapabilities,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let telemetry = cx.new(|cx| TelemetryState::new(hub, cx));
+        let lang = telemetry.read(cx).resolved_language;
 
         let processes_view = cx.new(|_| ProcessesView::new(telemetry.clone()));
         let performance_view = cx.new(|_| PerformanceView::new(telemetry.clone()));
         let services_view = cx.new(|_| ServicesView::new(telemetry.clone()));
         let diagnostics_view = cx.new(|_| DiagnosticsView::new(telemetry.clone()));
         let system_info_view = cx.new(|_| SystemInfoView::new(telemetry.clone()));
+
+        let initial_placeholder = Self::search_placeholder(ActivePage::Processes, lang);
+        let search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder(initial_placeholder));
+        let palette_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t(
+                lang,
+                "输入命令、页面名称或端口号（如 :5432）…",
+                "Type a command, page, or port (:5432)…",
+            ))
+        });
+
+        let mut subscriptions = Vec::new();
+        subscriptions.push(cx.subscribe_in(
+            &search_input,
+            window,
+            |this, state, event: &InputEvent, _window, cx| match event {
+                InputEvent::Change => {
+                    this.search_query = state.read(cx).value().to_string();
+                    this.sync_search_to_views(cx);
+                    cx.notify();
+                }
+                InputEvent::Focus => {
+                    this.search_focused = true;
+                    cx.notify();
+                }
+                InputEvent::Blur => {
+                    this.search_focused = false;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {}
+            },
+        ));
+        subscriptions.push(cx.subscribe_in(
+            &palette_input,
+            window,
+            |this, state, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.palette_query = state.read(cx).value().to_string();
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => {
+                    let lang = this.telemetry.read(cx).resolved_language;
+                    let q = this.palette_query.trim().to_lowercase();
+                    if let Some(first) = default_palette_items(lang).into_iter().find(|item| {
+                        q.is_empty()
+                            || item.title.to_lowercase().contains(&q)
+                            || item.subtitle.to_lowercase().contains(&q)
+                    }) {
+                        this.execute_palette_command(first.command, window, cx);
+                    }
+                }
+                InputEvent::Focus | InputEvent::Blur => {}
+            },
+        ));
 
         // Observe telemetry ticks so spine nav counts & PSI pressure capsule stay live.
         cx.observe(&telemetry, |_this, _entity, cx| {
@@ -99,18 +170,68 @@ impl WorkspaceView {
             system_info_view,
             focus_handle: cx.focus_handle(),
             spine_collapsed: false,
+            search_input,
             search_query: String::new(),
+            search_focused: false,
+            last_search_placeholder: initial_placeholder,
+            palette_input,
             palette_open: false,
             palette_query: String::new(),
             settings_open: false,
             update_popover_open: false,
             tray_caps,
+            _subscriptions: subscriptions,
         }
     }
 
-    fn execute_palette_command(&mut self, cmd: PaletteCommand, cx: &mut Context<Self>) {
+    fn search_placeholder(page: ActivePage, lang: AppLanguage) -> &'static str {
+        match page {
+            ActivePage::Services => t(lang, "搜索服务名或自启项…", "Filter services or autostart…"),
+            ActivePage::Diagnostics => t(
+                lang,
+                "筛选端口或地址 (:5432)…",
+                "Filter port or address (:5432)…",
+            ),
+            _ => t(lang, "过滤应用、PID、容器…", "Filter app, PID, container…"),
+        }
+    }
+
+    fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.palette_open = true;
+        self.palette_query.clear();
+        self.settings_open = false;
+        self.update_popover_open = false;
+        let lang = self.telemetry.read(cx).resolved_language;
+        let placeholder = t(
+            lang,
+            "输入命令、页面名称或端口号（如 :5432）…",
+            "Type a command, page, or port (:5432)…",
+        );
+        self.palette_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+            input.set_placeholder(placeholder, window, cx);
+            input.focus_handle(cx).focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = false;
         self.palette_query.clear();
+        self.palette_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        self.focus_handle.focus(window, cx);
+        cx.notify();
+    }
+
+    fn execute_palette_command(
+        &mut self,
+        cmd: PaletteCommand,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.close_command_palette(window, cx);
 
         match cmd {
             PaletteCommand::Navigate(page) => {
@@ -155,6 +276,7 @@ impl WorkspaceView {
                 state.set_chart_refresh_mode(mode, cx);
             }
             SettingsAction::DarkMode(dark) => state.set_dark_mode(dark, cx),
+            SettingsAction::Language(lang) => state.set_language(lang, cx),
             SettingsAction::CloseToTray(enabled) => state.set_close_to_tray(enabled, cx),
             SettingsAction::McpEnabled(enabled) => state.set_mcp_enabled(enabled, cx),
             SettingsAction::AutoCheckUpdates(enabled) => state.set_auto_check_updates(enabled, cx),
@@ -198,19 +320,31 @@ impl WorkspaceView {
             .update(cx, |v, cx| v.set_port_filter(q, cx));
     }
 
-    fn handle_key_down(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn handle_key_down(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         let ctrl_or_cmd = ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform;
 
         if ctrl_or_cmd && key.eq_ignore_ascii_case("k") {
-            self.palette_open = !self.palette_open;
-            self.palette_query.clear();
             if self.palette_open {
-                self.settings_open = false;
-                self.update_popover_open = false;
+                self.close_command_palette(window, cx);
+            } else {
+                self.open_command_palette(window, cx);
             }
-            cx.notify();
             return;
+        }
+
+        if ctrl_or_cmd && key.eq_ignore_ascii_case("f") {
+            let search_visible = matches!(
+                self.telemetry.read(cx).active_page,
+                ActivePage::Processes | ActivePage::Services | ActivePage::Diagnostics
+            );
+            if search_visible && !self.palette_open && !self.settings_open {
+                self.search_input
+                    .read(cx)
+                    .focus_handle(cx)
+                    .focus(window, cx);
+                return;
+            }
         }
 
         if ctrl_or_cmd
@@ -261,17 +395,7 @@ impl WorkspaceView {
 
         if self.palette_open {
             if key == "escape" {
-                self.palette_open = false;
-                self.palette_query.clear();
-                cx.notify();
-            } else if key == "backspace" {
-                self.palette_query.pop();
-                cx.notify();
-            } else if let Some(ch) = &ev.keystroke.key_char
-                && !ch.chars().all(char::is_control)
-            {
-                self.palette_query.push_str(ch);
-                cx.notify();
+                self.close_command_palette(window, cx);
             }
             return;
         }
@@ -280,26 +404,27 @@ impl WorkspaceView {
             self.telemetry.read(cx).active_page,
             ActivePage::Processes | ActivePage::Services | ActivePage::Diagnostics
         );
+        let search_is_focused = self
+            .search_input
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(window);
 
-        if key == "space" && self.search_query.is_empty() {
-            self.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
-        } else if key == "escape" && !self.search_query.is_empty() {
+        if key == "escape" && (search_is_focused || !self.search_query.is_empty()) {
             self.search_query.clear();
+            self.search_input.update(cx, |input, cx| {
+                input.set_value("", window, cx);
+            });
             self.sync_search_to_views(cx);
+            self.focus_handle.focus(window, cx);
             cx.notify();
-        } else if search_visible && key == "backspace" && !self.search_query.is_empty() {
-            self.search_query.pop();
-            self.sync_search_to_views(cx);
-            cx.notify();
-        } else if search_visible
-            && !ctrl_or_cmd
-            && let Some(ch) = &ev.keystroke.key_char
-            && !ch.chars().all(char::is_control)
-            && ch != " "
-        {
-            self.search_query.push_str(ch);
-            self.sync_search_to_views(cx);
-            cx.notify();
+        } else if !search_is_focused && search_visible && key == "/" && !ctrl_or_cmd {
+            self.search_input
+                .read(cx)
+                .focus_handle(cx)
+                .focus(window, cx);
+        } else if !search_is_focused && key == "space" {
+            self.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
         }
     }
 
@@ -318,7 +443,7 @@ impl WorkspaceView {
                 div()
                     .w(px(28.0))
                     .flex_shrink_0()
-                    .font_family("monospace")
+                    .font_family(mono_font_family())
                     .text_size(px(10.5))
                     .text_color(theme.text_secondary)
                     .child(label),
@@ -335,7 +460,7 @@ impl WorkspaceView {
                     .flex_shrink_0()
                     .flex()
                     .justify_end()
-                    .font_family("monospace")
+                    .font_family(mono_font_family())
                     .text_size(px(10.5))
                     .text_color(theme.text_secondary)
                     .child(format!("{pct:.1}%")),
@@ -351,6 +476,7 @@ impl WorkspaceView {
         let state = self.telemetry.read(cx);
         let active_page = state.active_page;
         let is_dark = state.dark_mode;
+        let lang = state.resolved_language;
         let is_frozen = state.is_frozen;
         let sample_interval_ms = state.sample_interval_ms;
         let settings_open = self.settings_open;
@@ -378,26 +504,31 @@ impl WorkspaceView {
             (
                 ActivePage::Processes,
                 "◉",
-                "进程矩阵",
+                t(lang, "进程矩阵", "Processes"),
                 Some(snapshot.processes.len()),
             ),
             (
                 ActivePage::Performance,
                 "∿",
-                "硬件透视",
+                t(lang, "硬件透视", "Hardware"),
                 Some(hw_device_count),
             ),
-            (ActivePage::SystemInfo, "❖", "整机与温控", None),
+            (
+                ActivePage::SystemInfo,
+                "❖",
+                t(lang, "整机与温控", "System"),
+                None,
+            ),
             (
                 ActivePage::Services,
                 "⚙",
-                "服务与自启",
+                t(lang, "服务与自启", "Services"),
                 (services_count > 0).then_some(services_count),
             ),
             (
                 ActivePage::Diagnostics,
                 "⇄",
-                "端口与文件锁",
+                t(lang, "端口与文件锁", "Diagnostics"),
                 (sockets_count > 0).then_some(sockets_count),
             ),
         ];
@@ -408,11 +539,23 @@ impl WorkspaceView {
         let io_psi = snapshot.psi.io_some_avg10;
         let max_psi = cpu_psi.max(mem_psi).max(io_psi);
         let (psi_label, psi_fg, psi_bg) = if max_psi >= 15.0 {
-            ("严重阻塞", theme.status_critical, theme.status_critical_bg)
+            (
+                t(lang, "严重阻塞", "Stalled"),
+                theme.status_critical,
+                theme.status_critical_bg,
+            )
         } else if max_psi >= 3.0 {
-            ("轻度压力", theme.status_warning, theme.status_warning_bg)
+            (
+                t(lang, "轻度压力", "Pressure"),
+                theme.status_warning,
+                theme.status_warning_bg,
+            )
         } else {
-            ("流畅", theme.status_healthy, theme.status_healthy_bg)
+            (
+                t(lang, "流畅", "Smooth"),
+                theme.status_healthy,
+                theme.status_healthy_bg,
+            )
         };
 
         let hover_bg = theme.row_hover;
@@ -477,12 +620,8 @@ impl WorkspaceView {
                                         .text_color(text_secondary)
                                         .border_color(border_strong)
                                 })
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.palette_open = true;
-                                    this.palette_query.clear();
-                                    this.settings_open = false;
-                                    this.update_popover_open = false;
-                                    cx.notify();
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.open_command_palette(window, cx);
                                 }))
                                 .child("⌕"),
                         )
@@ -554,7 +693,7 @@ impl WorkspaceView {
                                 .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(psi_fg))
                                 .child(
                                     div()
-                                        .font_family("monospace")
+                                        .font_family(mono_font_family())
                                         .text_size(px(9.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(psi_fg)
@@ -718,7 +857,7 @@ impl WorkspaceView {
                                             )
                                             .child(
                                                 div()
-                                                    .font_family("monospace")
+                                                    .font_family(mono_font_family())
                                                     .text_size(px(10.5))
                                                     .text_color(theme.text_muted)
                                                     .truncate()
@@ -771,20 +910,14 @@ impl WorkspaceView {
                                     .text_color(text_secondary)
                                     .border_color(border_strong)
                             })
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.palette_open = true;
-                                this.palette_query.clear();
-                                this.settings_open = false;
-                                this.update_popover_open = false;
-                                cx.notify();
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_command_palette(window, cx);
                             }))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .truncate()
-                                    .child("⌕ 快速指令与检索..."),
-                            )
+                            .child(div().flex_1().min_w_0().truncate().child(t(
+                                lang,
+                                "⌕ 快速指令与检索…",
+                                "⌕ Quick commands…",
+                            )))
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -792,7 +925,7 @@ impl WorkspaceView {
                                     .py(px(1.5))
                                     .rounded(px(SHAPE_XS))
                                     .bg(theme.shell_bg)
-                                    .font_family("monospace")
+                                    .font_family(mono_font_family())
                                     .text_size(px(10.0))
                                     .text_color(theme.text_muted)
                                     .child("Ctrl K"),
@@ -879,7 +1012,7 @@ impl WorkspaceView {
                                             .py(px(1.5))
                                             .rounded(px(SHAPE_SM))
                                             .bg(badge_bg)
-                                            .font_family("monospace")
+                                            .font_family(mono_font_family())
                                             .text_size(px(11.0))
                                             .child(n.to_string())
                                     }))
@@ -910,7 +1043,7 @@ impl WorkspaceView {
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_secondary)
-                                    .child("内核 PSI 压力舱"),
+                                    .child(t(lang, "内核 PSI 压力舱", "Kernel PSI Capsule")),
                             )
                             .child(
                                 div()
@@ -921,7 +1054,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .font_family("monospace")
+                                    .font_family(mono_font_family())
                                     .text_size(px(10.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(psi_fg)
@@ -981,7 +1114,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .font_family("monospace")
+                                    .font_family(mono_font_family())
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(if is_frozen {
@@ -1065,15 +1198,16 @@ impl WorkspaceView {
     ) -> impl IntoElement {
         let state = self.telemetry.read(cx);
         let active_page = state.active_page;
+        let lang = state.resolved_language;
         let update_popover_open = self.update_popover_open;
         let update_status = state.update_status.clone();
 
         let page_title = match active_page {
-            ActivePage::Processes => "进程矩阵",
-            ActivePage::Performance => "硬件透视",
-            ActivePage::SystemInfo => "整机拓扑与温控",
-            ActivePage::Services => "服务与自启",
-            ActivePage::Diagnostics => "端口与文件锁",
+            ActivePage::Processes => t(lang, "进程矩阵", "Processes"),
+            ActivePage::Performance => t(lang, "硬件透视", "Hardware Lens"),
+            ActivePage::SystemInfo => t(lang, "整机拓扑与温控", "System & Thermals"),
+            ActivePage::Services => t(lang, "服务与自启", "Services & Autostart"),
+            ActivePage::Diagnostics => t(lang, "端口与文件锁", "Ports & File Locks"),
         };
 
         let show_search = matches!(
@@ -1081,22 +1215,13 @@ impl WorkspaceView {
             ActivePage::Processes | ActivePage::Services | ActivePage::Diagnostics
         );
         let search_w = if vw >= 1200.0 {
-            240.0
+            256.0
         } else if vw >= 900.0 {
-            200.0
+            210.0
         } else {
-            145.0
+            155.0
         };
-        let search_placeholder = match active_page {
-            ActivePage::Services => "搜索服务名或自启项...",
-            ActivePage::Diagnostics => "筛选端口或地址 (:5432)...",
-            _ => "过滤应用、PID、容器...",
-        };
-        let search_display = if self.search_query.is_empty() {
-            search_placeholder.to_string()
-        } else {
-            self.search_query.clone()
-        };
+        let search_focused = self.search_focused;
 
         let hover_bg = theme.row_hover;
         let text_primary = theme.text_primary;
@@ -1149,37 +1274,44 @@ impl WorkspaceView {
                     .children(show_search.then(|| {
                         let has_query = !self.search_query.is_empty();
                         div()
+                            .id("stage-search-pill")
                             .h(px(32.0))
                             .w(px(search_w))
                             .px(px(12.0))
                             .rounded_full()
-                            .bg(theme.surface_container)
-                            .border_1()
-                            .border_color(theme.border_subtle)
+                            .bg(if search_focused {
+                                theme.surface_high
+                            } else {
+                                theme.surface_container
+                            })
                             .flex()
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .gap(px(7.0))
+                            .gap(px(6.0))
+                            .cursor_text()
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.search_input
+                                    .read(cx)
+                                    .focus_handle(cx)
+                                    .focus(window, cx);
+                            }))
                             .child(
                                 div()
                                     .flex_shrink_0()
                                     .text_size(px(12.0))
-                                    .text_color(theme.text_muted)
+                                    .text_color(if search_focused {
+                                        theme.text_primary
+                                    } else {
+                                        theme.text_muted
+                                    })
                                     .child("⌕"),
                             )
                             .child(
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.5))
-                                    .text_color(if has_query {
-                                        theme.text_primary
-                                    } else {
-                                        theme.text_muted
-                                    })
-                                    .truncate()
-                                    .child(SharedString::from(search_display)),
+                                    .child(Input::new(&self.search_input).appearance(false)),
                             )
                             .children(has_query.then(|| {
                                 div()
@@ -1195,12 +1327,27 @@ impl WorkspaceView {
                                     .text_size(px(10.0))
                                     .text_color(theme.text_muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                                    .on_click(cx.listener(|this, _, _, cx| {
+                                    .on_click(cx.listener(|this, _, window, cx| {
                                         this.search_query.clear();
+                                        this.search_input.update(cx, |input, cx| {
+                                            input.set_value("", window, cx);
+                                        });
                                         this.sync_search_to_views(cx);
                                         cx.notify();
                                     }))
                                     .child("✕")
+                            }))
+                            .children((!has_query && !search_focused && vw >= 1100.0).then(|| {
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(5.0))
+                                    .py(px(1.0))
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(theme.shell_bg)
+                                    .font_family(mono_font_family())
+                                    .text_size(px(9.5))
+                                    .text_color(theme.text_muted)
+                                    .child("/")
                             }))
                     }))
                     // Optional Auto-Update Notification Pill
@@ -1350,10 +1497,18 @@ impl Focusable for WorkspaceView {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (dark_mode, active_page) = {
+        let (dark_mode, active_page, lang) = {
             let state = self.telemetry.read(cx);
-            (state.dark_mode, state.active_page)
+            (state.dark_mode, state.active_page, state.resolved_language)
         };
+
+        let next_placeholder = Self::search_placeholder(active_page, lang);
+        if next_placeholder != self.last_search_placeholder {
+            self.last_search_placeholder = next_placeholder;
+            self.search_input.update(cx, |input, cx| {
+                input.set_placeholder(next_placeholder, window, cx);
+            });
+        }
 
         let theme = ThemePalette::from_dark(dark_mode);
         let radii = gpui_kit::component::window_corner_radii(window, cx);
@@ -1380,6 +1535,7 @@ impl Render for WorkspaceView {
             .rounded_bl(radii.bottom_left)
             .rounded_br(radii.bottom_right)
             .bg(theme.shell_bg)
+            .font_family(ui_font_family())
             .text_color(theme.text_primary)
             .flex()
             .flex_row()
@@ -1444,19 +1600,19 @@ impl Render for WorkspaceView {
             let entity_select = cx.entity().downgrade();
             root = root.child(render_command_palette(
                 &self.palette_query,
+                &self.palette_input,
+                lang,
                 vw,
                 vh,
                 &theme,
-                move |_window, cx| {
+                move |window, cx| {
                     let _ = entity_close.update(cx, |this, cx| {
-                        this.palette_open = false;
-                        this.palette_query.clear();
-                        cx.notify();
+                        this.close_command_palette(window, cx);
                     });
                 },
-                move |cmd, _window, cx| {
+                move |cmd, window, cx| {
                     let _ = entity_select.update(cx, |this, cx| {
-                        this.execute_palette_command(cmd, cx);
+                        this.execute_palette_command(cmd, window, cx);
                     });
                 },
             ));
