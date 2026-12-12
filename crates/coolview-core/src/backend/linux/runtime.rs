@@ -1008,49 +1008,230 @@ fn read_os_pretty_name() -> Option<String> {
 }
 
 fn read_cpu_topology() -> (String, usize, usize) {
-    let mut model = String::new();
-    let mut logical = 0_usize;
-    let mut physical_ids: HashSet<(String, String)> = HashSet::new();
+    let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
+    let (mut model, cpuinfo_physical, cpuinfo_logical) = parse_proc_cpuinfo_topology(&cpuinfo);
 
-    if let Ok(content) = fs::read_to_string("/proc/cpuinfo") {
-        let mut cur_phys = String::new();
-        let mut cur_core = String::new();
-        for line in content.lines() {
-            if line.trim().is_empty() {
-                if !cur_phys.is_empty() || !cur_core.is_empty() {
-                    physical_ids.insert((cur_phys.clone(), cur_core.clone()));
-                }
-                cur_phys.clear();
-                cur_core.clear();
-                continue;
-            }
-            if let Some((k, v)) = line.split_once(':') {
-                let key = k.trim();
-                let val = v.trim();
-                match key {
-                    "processor" => logical += 1,
-                    "model name" if model.is_empty() => model = val.to_string(),
-                    "physical id" => cur_phys = val.to_string(),
-                    "core id" => cur_core = val.to_string(),
-                    _ => {}
-                }
-            }
-        }
+    let (mut physical, mut logical) = read_sysfs_cpu_topology(Path::new("/sys/devices/system/cpu"))
+        .unwrap_or((cpuinfo_physical, cpuinfo_logical));
+
+    if logical == 0 {
+        logical = cpuinfo_logical;
     }
-
     if logical == 0 {
         logical = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(1);
     }
-    let physical = if physical_ids.is_empty() {
-        logical
-    } else {
-        physical_ids.len()
-    };
+    if physical == 0 {
+        physical = if cpuinfo_physical > 0 {
+            cpuinfo_physical
+        } else {
+            logical
+        };
+    }
+    if physical > logical {
+        physical = logical;
+    }
     if model.is_empty() {
         model = "Unknown Linux CPU".into();
     }
+    (model, physical, logical)
+}
+
+/// Parses Linux kernel CPU list strings such as `"0-31"`, `"0,16"`, or `"0-7,16-23"`.
+fn parse_cpu_list(spec: &str) -> Vec<usize> {
+    let mut ids = Vec::new();
+    for part in spec.trim().split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            continue;
+        }
+        if let Some((start_s, end_s)) = part.split_once('-') {
+            if let (Ok(start), Ok(end)) = (
+                start_s.trim().parse::<usize>(),
+                end_s.trim().parse::<usize>(),
+            ) && start <= end
+            {
+                ids.extend(start..=end);
+            }
+        } else if let Ok(id) = part.parse::<usize>() {
+            ids.push(id);
+        }
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
+/// Reads authoritative physical core & logical thread counts from Linux sysfs
+/// (`/sys/devices/system/cpu/cpu*/topology/`).
+///
+/// Uses `core_cpus_list` (Linux 5.3+) / `thread_siblings_list` first so multi-CCD AMD Zen 4/5
+/// CPUs (e.g. Ryzen 9 9950X / 9950X3D) never under-count physical cores when `core_id` repeats
+/// `0..7` across CCDs.
+fn read_sysfs_cpu_topology(cpu_root: &Path) -> Option<(usize, usize)> {
+    let entries = fs::read_dir(cpu_root).ok()?;
+    let mut unique_core_lists: HashSet<Vec<usize>> = HashSet::new();
+    let mut unique_core_tuples: HashSet<(String, String, String, String)> = HashSet::new();
+    let mut logical_ids: HashSet<usize> = HashSet::new();
+
+    for entry in entries.flatten() {
+        let fname = entry.file_name();
+        let Some(name_str) = fname.to_str() else {
+            continue;
+        };
+        let Some(suffix) = name_str.strip_prefix("cpu") else {
+            continue;
+        };
+        if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(cpu_id) = suffix.parse::<usize>() else {
+            continue;
+        };
+        let topo_dir = entry.path().join("topology");
+        if !topo_dir.is_dir() {
+            continue;
+        }
+
+        let core_list_raw = fs::read_to_string(topo_dir.join("core_cpus_list"))
+            .or_else(|_| fs::read_to_string(topo_dir.join("thread_siblings_list")))
+            .ok();
+        if let Some(raw) = core_list_raw {
+            let siblings = parse_cpu_list(&raw);
+            if !siblings.is_empty() {
+                for &id in &siblings {
+                    logical_ids.insert(id);
+                }
+                unique_core_lists.insert(siblings);
+                continue;
+            }
+        }
+
+        let pkg = fs::read_to_string(topo_dir.join("physical_package_id"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let die = fs::read_to_string(topo_dir.join("die_id"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let cluster = fs::read_to_string(topo_dir.join("cluster_id"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let core = fs::read_to_string(topo_dir.join("core_id"))
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        if !pkg.is_empty() || !core.is_empty() {
+            unique_core_tuples.insert((pkg, die, cluster, core));
+            logical_ids.insert(cpu_id);
+        }
+    }
+
+    let online_count = fs::read_to_string(cpu_root.join("online"))
+        .ok()
+        .map(|s| parse_cpu_list(&s).len())
+        .unwrap_or(0);
+    let logical = logical_ids.len().max(online_count);
+    let physical = if !unique_core_lists.is_empty() {
+        unique_core_lists.len()
+    } else {
+        unique_core_tuples.len()
+    };
+
+    (physical > 0 && logical > 0).then_some((physical, logical))
+}
+
+/// Parses `/proc/cpuinfo` for CPU model name and fallback physical/logical core counts.
+///
+/// Prefers summing per-socket `cpu cores` over `(physical id, core id)` deduplication because
+/// multi-CCD AMD CPUs can repeat `core id` across CCDs inside the same `physical id`.
+fn parse_proc_cpuinfo_topology(content: &str) -> (String, usize, usize) {
+    let mut model = String::new();
+    let mut logical = 0_usize;
+    let mut physical_ids: HashSet<(String, String)> = HashSet::new();
+    let mut socket_cpu_cores: HashMap<String, usize> = HashMap::new();
+
+    let mut cur_phys = String::new();
+    let mut cur_core = String::new();
+    let mut cur_cpu_cores: Option<usize> = None;
+
+    let flush_block = |cur_phys: &mut String,
+                       cur_core: &mut String,
+                       cur_cpu_cores: &mut Option<usize>,
+                       physical_ids: &mut HashSet<(String, String)>,
+                       socket_cpu_cores: &mut HashMap<String, usize>| {
+        if let Some(cores) = cur_cpu_cores.take()
+            && cores > 0
+        {
+            let key = if cur_phys.is_empty() {
+                "0".to_string()
+            } else {
+                cur_phys.clone()
+            };
+            socket_cpu_cores
+                .entry(key)
+                .and_modify(|v| *v = (*v).max(cores))
+                .or_insert(cores);
+        }
+        if !cur_phys.is_empty() || !cur_core.is_empty() {
+            physical_ids.insert((cur_phys.clone(), cur_core.clone()));
+        }
+        cur_phys.clear();
+        cur_core.clear();
+    };
+
+    for line in content.lines() {
+        if line.trim().is_empty() {
+            flush_block(
+                &mut cur_phys,
+                &mut cur_core,
+                &mut cur_cpu_cores,
+                &mut physical_ids,
+                &mut socket_cpu_cores,
+            );
+            continue;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim();
+            let val = v.trim();
+            match key {
+                "processor" => logical += 1,
+                "model name" if model.is_empty() => model = val.to_string(),
+                "physical id" => cur_phys = val.to_string(),
+                "core id" => cur_core = val.to_string(),
+                "cpu cores" => {
+                    if let Ok(n) = val.parse::<usize>() {
+                        cur_cpu_cores = Some(n);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    flush_block(
+        &mut cur_phys,
+        &mut cur_core,
+        &mut cur_cpu_cores,
+        &mut physical_ids,
+        &mut socket_cpu_cores,
+    );
+
+    let sum_socket_cores: usize = socket_cpu_cores.values().sum();
+    let physical = if sum_socket_cores > 0 {
+        if logical > 0 {
+            sum_socket_cores.min(logical)
+        } else {
+            sum_socket_cores
+        }
+    } else if !physical_ids.is_empty() {
+        physical_ids.len()
+    } else {
+        logical
+    };
+
     (model, physical, logical)
 }
 
@@ -1359,5 +1540,91 @@ fn run_systemctl_action(action: &str, unit: &str, scope: ServiceScope) -> CoreRe
                 "systemctl {action} {unit} failed: {stderr}"
             )))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    #[test]
+    fn parses_linux_cpu_list_ranges() {
+        assert_eq!(parse_cpu_list("0-3"), vec![0, 1, 2, 3]);
+        assert_eq!(parse_cpu_list("0,16"), vec![0, 16]);
+        assert_eq!(parse_cpu_list("0-2,16-17"), vec![0, 1, 2, 16, 17]);
+        assert_eq!(parse_cpu_list("7"), vec![7]);
+        assert_eq!(parse_cpu_list(""), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn cpuinfo_dual_ccd_9950x3d_reports_16c_32t_even_when_core_ids_repeat() {
+        let mut cpuinfo = String::new();
+        for proc_id in 0..32_usize {
+            // Simulate AMD dual-CCD where core_id repeats 0..7 on both CCD0 and CCD1.
+            let core_id = proc_id % 8;
+            cpuinfo.push_str(&format!(
+                "processor\t: {proc_id}\n\
+                 model name\t: AMD Ryzen 9 9950X3D 16-Core Processor\n\
+                 physical id\t: 0\n\
+                 siblings\t: 32\n\
+                 core id\t\t: {core_id}\n\
+                 cpu cores\t: 16\n\n"
+            ));
+        }
+
+        let (model, physical, logical) = parse_proc_cpuinfo_topology(&cpuinfo);
+        assert_eq!(model, "AMD Ryzen 9 9950X3D 16-Core Processor");
+        assert_eq!(physical, 16);
+        assert_eq!(logical, 32);
+    }
+
+    #[test]
+    fn cpuinfo_dual_ccd_smt_off_reports_16c_16t_not_8c_16t() {
+        let mut cpuinfo = String::new();
+        for proc_id in 0..16_usize {
+            let core_id = proc_id % 8;
+            cpuinfo.push_str(&format!(
+                "processor\t: {proc_id}\n\
+                 model name\t: AMD Ryzen 9 9950X3D 16-Core Processor\n\
+                 physical id\t: 0\n\
+                 siblings\t: 16\n\
+                 core id\t\t: {core_id}\n\
+                 cpu cores\t: 16\n"
+            ));
+            if proc_id + 1 < 16 {
+                cpuinfo.push('\n');
+            }
+        }
+
+        let (_, physical, logical) = parse_proc_cpuinfo_topology(&cpuinfo);
+        assert_eq!(physical, 16);
+        assert_eq!(logical, 16);
+    }
+
+    #[test]
+    fn sysfs_core_cpus_list_detects_16c_32t_dual_ccd() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("coolview-sysfs-topo-{nonce}"));
+        fs::create_dir_all(&root).expect("create temp sysfs root");
+        fs::write(root.join("online"), "0-31\n").expect("write online");
+
+        for cpu in 0..32_usize {
+            let topo = root.join(format!("cpu{cpu}")).join("topology");
+            fs::create_dir_all(&topo).expect("create topology dir");
+            let base = cpu % 16;
+            fs::write(
+                topo.join("core_cpus_list"),
+                format!("{base},{}\n", base + 16),
+            )
+            .expect("write core_cpus_list");
+        }
+
+        let result = read_sysfs_cpu_topology(&root);
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(result, Some((16, 32)));
     }
 }
