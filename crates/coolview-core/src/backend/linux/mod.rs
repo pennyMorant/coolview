@@ -1,3 +1,6 @@
+pub mod gpu_fdinfo;
+#[cfg(target_os = "linux")]
+pub mod gpu_nvml;
 pub mod parsers;
 pub mod static_cache;
 

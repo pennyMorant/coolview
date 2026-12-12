@@ -5,6 +5,7 @@
 use coolview_core::error::CoreError;
 use thiserror::Error;
 
+pub mod history_storage;
 pub mod hub;
 pub mod mcp;
 pub mod scheduler;
@@ -28,6 +29,7 @@ pub enum AppError {
     Config(String),
 }
 
+pub use history_storage::{DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence};
 pub use hub::{AppHub, ServiceAction};
 pub use mcp::{handle_mcp_request, run_mcp_stdio_server};
 pub use scheduler::ActivePage;

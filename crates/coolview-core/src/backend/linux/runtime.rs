@@ -11,6 +11,8 @@ use crate::{
     backend::{
         delta::DeltaCalculator,
         linux::{
+            gpu_fdinfo::DrmFdinfoTracker,
+            gpu_nvml::NvmlProbe,
             parsers::{
                 parse_cgroup_v2_origin, parse_desktop_entry, parse_proc_diskstats,
                 parse_proc_loadavg, parse_proc_locks, parse_proc_meminfo, parse_proc_net_dev,
@@ -41,6 +43,8 @@ pub struct LinuxBackend {
     page_size: u64,
     scratch: String,
     cached_static: Option<HostStaticInfo>,
+    nvml: Option<NvmlProbe>,
+    fdinfo_tracker: DrmFdinfoTracker,
 }
 
 /// Safe Linux process controller that verifies `(pid, start_time_ticks)` before every signal
@@ -73,6 +77,8 @@ impl LinuxBackend {
             page_size,
             scratch: String::with_capacity(4096),
             cached_static: None,
+            nvml: NvmlProbe::try_load(),
+            fdinfo_tracker: DrmFdinfoTracker::new(),
         }
     }
 
@@ -439,10 +445,22 @@ impl SystemBackend for LinuxBackend {
             .map(|s| parse_proc_uptime(&s))
             .unwrap_or(0);
 
-        let gpus = if mask.gpu {
-            sample_drm_gpus(&sensors)
+        let (gpus, nvml_proc_vram) = if mask.gpu {
+            let mut gpus = sample_drm_gpus(&sensors);
+            let mut proc_vram = HashMap::new();
+            if let Some(nvml) = &self.nvml {
+                let (nvml_gpus, nvml_vram) = nvml.sample();
+                proc_vram = nvml_vram;
+                if !nvml_gpus.is_empty() {
+                    // Replace stub NVIDIA DRM sysfs entries with full NVML telemetry while
+                    // preserving non-NVIDIA (AMD/Intel) DRM GPUs in hybrid setups.
+                    gpus.retain(|g| g.vendor != "NVIDIA" && g.driver != "nvidia");
+                    gpus.extend(nvml_gpus);
+                }
+            }
+            (gpus, proc_vram)
         } else {
-            Vec::new()
+            (Vec::new(), HashMap::new())
         };
         let (disks, networks) = if mask.disks_and_net {
             (
@@ -452,11 +470,24 @@ impl SystemBackend for LinuxBackend {
         } else {
             (Vec::new(), Vec::new())
         };
-        let processes = if mask.processes {
+        let mut processes = if mask.processes {
             self.sample_processes(total_cpu_delta_ticks, elapsed_ms)
         } else {
             Vec::new()
         };
+        if mask.gpu && !processes.is_empty() {
+            let pids: Vec<ProcessIdentity> = processes.iter().map(|p| p.id).collect();
+            let fdinfo_gpu = self.fdinfo_tracker.sample_process_gpu(&pids);
+            for proc in &mut processes {
+                if let Some(&(gpu_pct, vram_bytes)) = fdinfo_gpu.get(&proc.id) {
+                    proc.gpu_pct = gpu_pct;
+                    proc.gpu_mem_bytes = vram_bytes;
+                }
+                if let Some(&nvml_vram) = nvml_proc_vram.get(&proc.id.pid) {
+                    proc.gpu_mem_bytes = proc.gpu_mem_bytes.saturating_add(nvml_vram);
+                }
+            }
+        }
 
         Ok(SystemSnapshot {
             timestamp_ms: now_ms,

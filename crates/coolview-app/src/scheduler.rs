@@ -1,5 +1,6 @@
 //! Multi-tier background sampling scheduler (Fast Tick / Slow Tick for sensors).
 
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -8,6 +9,11 @@ use coolview_core::backend::traits::{SampleMask, SystemBackend};
 use coolview_core::history::HistoryStore;
 use coolview_core::model::SystemSnapshot;
 use tokio::sync::watch;
+
+use crate::history_storage::{DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence};
+
+/// Number of sampling ticks between periodic on-disk history flushes.
+const HISTORY_FLUSH_EVERY_TICKS: u64 = 30;
 
 /// Active workspace page used to tune telemetry collection effort.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -52,6 +58,7 @@ pub(crate) struct SchedulerContext {
     pub backend: Arc<Mutex<Box<dyn SystemBackend>>>,
     pub snapshot_tx: watch::Sender<Arc<SystemSnapshot>>,
     pub history: Arc<RwLock<HistoryStore>>,
+    pub history_path: Option<PathBuf>,
     pub active_page: Arc<AtomicU8>,
     pub interval_ms: Arc<AtomicU64>,
     pub shutdown: Arc<AtomicBool>,
@@ -89,11 +96,38 @@ pub(crate) async fn run_sampling_loop(ctx: SchedulerContext) {
 
         match sample_result {
             Ok(Ok(snapshot)) => {
+                let snapshot_ts_ms = snapshot.timestamp_ms;
                 let history_point = snapshot.to_history_point(10);
                 if let Ok(mut store) = ctx.history.write() {
                     store.push(history_point);
                 }
                 ctx.snapshot_tx.send_replace(Arc::new(snapshot));
+
+                if tick_count.is_multiple_of(HISTORY_FLUSH_EVERY_TICKS)
+                    && let Some(path) = ctx.history_path.clone()
+                {
+                    let points = ctx
+                        .history
+                        .read()
+                        .map(|store| store.all_points())
+                        .unwrap_or_default();
+                    if !points.is_empty() {
+                        let _ = tokio::task::spawn_blocking(move || {
+                            if let Err(err) = HistoryPersistence::save_downsampled(
+                                &path,
+                                &points,
+                                DEFAULT_HISTORY_MAX_AGE_SECS,
+                                snapshot_ts_ms,
+                            ) {
+                                tracing::warn!(
+                                    path = %path.display(),
+                                    "failed to persist telemetry history: {err}"
+                                );
+                            }
+                        })
+                        .await;
+                    }
+                }
             }
             Ok(Err(err)) => {
                 tracing::warn!("telemetry sample tick failed: {err}");

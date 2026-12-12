@@ -22,6 +22,7 @@ pub struct TelemetryState {
     pub last_tick: Instant,
     pub sample_interval_ms: u64,
     pub is_frozen: bool,
+    pub context_menu_frozen: bool,
     pub active_page: ActivePage,
     pub dark_mode: bool,
 
@@ -54,6 +55,7 @@ impl TelemetryState {
             last_tick: Instant::now(),
             sample_interval_ms: settings.sample_interval_ms.max(250),
             is_frozen: false,
+            context_menu_frozen: false,
             active_page: ActivePage::Processes,
             dark_mode: settings.dark_mode,
             selected_process: None,
@@ -120,11 +122,25 @@ impl TelemetryState {
         }
     }
 
+    /// Effective freeze state combining manual `FROZEN` toggle and temporary
+    /// context-menu auto-freeze (preventing accidental mis-kills while rows jump).
+    pub fn effective_frozen(&self) -> bool {
+        self.is_frozen || self.context_menu_frozen
+    }
+
+    pub fn set_context_menu_freeze(&mut self, frozen: bool, cx: &mut Context<Self>) {
+        if self.context_menu_frozen != frozen {
+            self.context_menu_frozen = frozen;
+            cx.notify();
+        }
+    }
+
     /// Adaptive high-refresh rule:
     /// True ONLY when Performance page is active, window is focused, not frozen,
     /// and running on AC power (or desktop with no battery).
     pub fn should_use_high_refresh(&self, window_active: bool) -> bool {
-        if self.active_page != ActivePage::Performance || !window_active || self.is_frozen {
+        if self.active_page != ActivePage::Performance || !window_active || self.effective_frozen()
+        {
             return false;
         }
         self.latest
@@ -143,6 +159,9 @@ impl TelemetryState {
 
     pub fn set_active_page(&mut self, page: ActivePage, cx: &mut Context<Self>) {
         self.active_page = page;
+        if page != ActivePage::Processes {
+            self.context_menu_frozen = false;
+        }
         self.hub.set_active_page(page);
 
         match page {

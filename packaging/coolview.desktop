@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Coolview
+GenericName=System Monitor
+Comment=GPU-accelerated Linux system monitor, process manager, and telemetry hub
+Exec=coolview
+Icon=coolview
+Terminal=false
+Categories=System;Monitor;
+Keywords=task manager;system monitor;cpu;gpu;memory;processes;
+StartupNotify=true
+StartupWMClass=coolview

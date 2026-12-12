@@ -1,7 +1,7 @@
 use coolview_core::model::SocketProtocol;
 use gpui_kit::{
-    Context, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    Context, ExternalPaths, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::state::TelemetryEntity;
@@ -187,9 +187,10 @@ impl Render for DiagnosticsView {
                             })),
                     ),
             )
-            // Right: File Lock & Open Handle Lookup
+            // Right: File Lock & Open Handle Lookup (with native external drag-and-drop)
             .child(
                 div()
+                    .id("file-locks-dropzone")
                     .w(px(360.0))
                     .h_full()
                     .rounded(px(14.0))
@@ -200,18 +201,51 @@ impl Render for DiagnosticsView {
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
+                    .on_drop::<ExternalPaths>(cx.listener(
+                        |this, paths: &ExternalPaths, _window, cx| {
+                            if let Some(first_path) = paths.paths().first() {
+                                let path_str = first_path.to_string_lossy().into_owned();
+                                this.file_path_input = path_str.clone();
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.query_file_locks(&path_str, cx);
+                                });
+                                cx.notify();
+                            }
+                        },
+                    ))
                     .child(
                         div()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child("文件占用与文件锁反查"),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .child("文件占用与文件锁反查"),
+                            )
+                            .child(
+                                div()
+                                    .px(px(7.0))
+                                    .py(px(2.0))
+                                    .rounded_full()
+                                    .bg(theme.accent_soft)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .text_size(px(10.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.accent)
+                                    .child("支持直接拖入文件或目录"),
+                            ),
                     )
                     .child(
                         div()
                             .text_size(px(11.0))
                             .text_color(theme.text_muted)
-                            .child("输入文件路径后点击查询，或选择常见目标路径反查占用进程。"),
+                            .child("拖入任意文件/目录，或输入路径后点击查询，反查当前占用进程。"),
                     )
                     .child(
                         div()

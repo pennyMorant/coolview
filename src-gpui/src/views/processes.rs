@@ -1,12 +1,15 @@
-use coolview_core::model::{ProcessEntry, ProcessMemoryDetail, ProcessSignal};
+use std::collections::HashMap;
+
+use coolview_core::model::{ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessSignal};
 use coolview_view_logic::{
     HeatLevel, OrderFreezeState, ProcessQuery, ProcessRowViewModel, ProcessScopeFilter,
     ProcessSortColumn, ProcessViewMode, SortDirection, avatar_initials, build_process_rows,
     format_bps, format_bytes, format_pct,
 };
 use gpui_kit::{
-    Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    Context, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
+    ParentElement, Pixels, Point, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, px,
 };
 
 use crate::state::TelemetryEntity;
@@ -14,10 +17,21 @@ use crate::theme::ThemePalette;
 use crate::widgets::micro_bar::{micro_bar, tri_segment_bar};
 use crate::widgets::mini_sparkline::mini_sparkline;
 
+#[derive(Debug, Clone)]
+struct ProcessContextMenu {
+    id: ProcessIdentity,
+    display_name: String,
+    pid: u32,
+    nice: i32,
+    cgroup: Option<String>,
+    position: Point<Pixels>,
+}
+
 pub struct ProcessesView {
     telemetry: TelemetryEntity,
     pub query: ProcessQuery,
     freeze_state: OrderFreezeState,
+    context_menu: Option<ProcessContextMenu>,
 }
 
 impl ProcessesView {
@@ -26,6 +40,26 @@ impl ProcessesView {
             telemetry,
             query: ProcessQuery::default(),
             freeze_state: OrderFreezeState::default(),
+            context_menu: None,
+        }
+    }
+
+    fn open_context_menu(&mut self, menu: ProcessContextMenu, cx: &mut Context<Self>) {
+        let id = menu.id;
+        self.context_menu = Some(menu);
+        self.telemetry.update(cx, |state, cx| {
+            state.select_process(Some(id), cx);
+            state.set_context_menu_freeze(true, cx);
+        });
+        cx.notify();
+    }
+
+    fn close_context_menu(&mut self, cx: &mut Context<Self>) {
+        if self.context_menu.take().is_some() {
+            self.telemetry.update(cx, |state, cx| {
+                state.set_context_menu_freeze(false, cx);
+            });
+            cx.notify();
         }
     }
 
@@ -79,6 +113,83 @@ impl ProcessesView {
 
         let current_mode = self.query.mode;
         let current_scope = self.query.scope;
+        let menu_frozen = self.context_menu.is_some();
+
+        let mut left_group = div().flex().flex_row().items_center().gap(px(8.0)).child(
+            // View Mode segmented pill
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(2.0))
+                .p(px(3.0))
+                .rounded(px(10.0))
+                .bg(theme.pill_track_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .children(
+                    view_modes
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (mode, label))| {
+                            let active = current_mode == mode;
+                            div()
+                                .id(("proc-view-mode", idx))
+                                .px(px(12.0))
+                                .py(px(5.0))
+                                .rounded(px(7.0))
+                                .cursor_pointer()
+                                .text_size(px(12.0))
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .bg(if active {
+                                    theme.pill_active_bg
+                                } else {
+                                    gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
+                                })
+                                .text_color(if active {
+                                    theme.text_primary
+                                } else {
+                                    theme.text_secondary
+                                })
+                                .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                    this.query.mode = mode;
+                                    cx.notify();
+                                }))
+                                .child(label)
+                        }),
+                ),
+        );
+
+        if menu_frozen {
+            left_group = left_group.child(
+                div()
+                    .px(px(9.0))
+                    .py(px(4.0))
+                    .rounded_full()
+                    .bg(theme.status_warning_bg)
+                    .border_1()
+                    .border_color(theme.status_warning)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.status_warning)
+                    .child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(theme.status_warning),
+                    )
+                    .child("右键锁定排序"),
+            );
+        }
 
         div()
             .flex()
@@ -86,54 +197,7 @@ impl ProcessesView {
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .child(
-                // View Mode segmented pill
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(2.0))
-                    .p(px(3.0))
-                    .rounded(px(10.0))
-                    .bg(theme.pill_track_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .children(
-                        view_modes
-                            .into_iter()
-                            .enumerate()
-                            .map(|(idx, (mode, label))| {
-                                let active = current_mode == mode;
-                                div()
-                                    .id(("proc-view-mode", idx))
-                                    .px(px(12.0))
-                                    .py(px(5.0))
-                                    .rounded(px(7.0))
-                                    .cursor_pointer()
-                                    .text_size(px(12.0))
-                                    .font_weight(if active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .bg(if active {
-                                        theme.pill_active_bg
-                                    } else {
-                                        gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
-                                    })
-                                    .text_color(if active {
-                                        theme.text_primary
-                                    } else {
-                                        theme.text_secondary
-                                    })
-                                    .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                        this.query.mode = mode;
-                                        cx.notify();
-                                    }))
-                                    .child(label)
-                            }),
-                    ),
-            )
+            .child(left_group)
             .child(
                 // Scope filter segmented pill
                 div()
@@ -268,15 +332,19 @@ impl ProcessesView {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_process_row(
         &self,
         idx: usize,
         row: &ProcessRowViewModel,
         is_selected: bool,
+        nice: i32,
+        cgroup: Option<String>,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let identity = row.primary_id;
+        let display_name_for_menu = row.display_name.clone();
         let avatar_bg = theme.avatar_color(&row.display_name);
         let initials = row.avatar_initials.clone();
         let indent_px = (row.depth.min(5) as f32) * 16.0;
@@ -320,6 +388,23 @@ impl ProcessesView {
                     state.select_process(Some(identity), cx);
                 });
             }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, ev: &MouseDownEvent, _window, cx| {
+                    cx.stop_propagation();
+                    this.open_context_menu(
+                        ProcessContextMenu {
+                            id: identity,
+                            display_name: display_name_for_menu.clone(),
+                            pid: identity.pid,
+                            nice,
+                            cgroup: cgroup.clone(),
+                            position: ev.position,
+                        },
+                        cx,
+                    );
+                }),
+            )
             // Name + Avatar + Origin Badge
             .child(
                 div()
@@ -785,14 +870,238 @@ impl ProcessesView {
                     ),
             )
     }
+
+    fn render_context_menu(
+        &self,
+        menu: &ProcessContextMenu,
+        window: &Window,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let id = menu.id;
+        let viewport = window.viewport_size();
+        let view_w = (f32::from(viewport.width) - 264.0).max(320.0);
+        let view_h = (f32::from(viewport.height) - 96.0).max(280.0);
+        let menu_w = 248.0_f32;
+        let menu_h = 336.0_f32;
+
+        let raw_x = f32::from(menu.position.x) - 252.0;
+        let raw_y = f32::from(menu.position.y) - 62.0;
+        let left = raw_x.clamp(8.0, (view_w - menu_w - 8.0).max(8.0));
+        let top = raw_y.clamp(8.0, (view_h - menu_h - 8.0).max(8.0));
+
+        let hover_bg = theme.row_hover;
+        let danger_hover_bg = theme.danger_soft;
+        let cgroup_label = menu
+            .cgroup
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string);
+
+        let mut header = div()
+            .px(px(10.0))
+            .py(px(8.0))
+            .border_b_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .truncate()
+                    .child(SharedString::from(menu.display_name.clone())),
+            )
+            .child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(theme.text_muted)
+                    .child(format!("PID {} · Nice {}", menu.pid, menu.nice)),
+            );
+
+        if let Some(cg) = cgroup_label {
+            header = header.child(
+                div()
+                    .text_size(px(10.0))
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(SharedString::from(cg)),
+            );
+        }
+
+        div()
+            .id("process-context-menu-backdrop")
+            .absolute()
+            .inset_0()
+            .on_click(cx.listener(|this, _ev, _window, cx| {
+                this.close_context_menu(cx);
+            }))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, _ev, _window, cx| {
+                    this.close_context_menu(cx);
+                }),
+            )
+            .child(
+                div()
+                    .id("process-context-menu-card")
+                    .absolute()
+                    .left(px(left))
+                    .top(px(top))
+                    .w(px(menu_w))
+                    .rounded(px(12.0))
+                    .bg(theme.floating_card_bg)
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .p(px(6.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .on_click(|_ev, _window, cx| {
+                        cx.stop_propagation();
+                    })
+                    .on_mouse_down(MouseButton::Right, |_ev, _window, cx| {
+                        cx.stop_propagation();
+                    })
+                    .child(header)
+                    .child(
+                        div()
+                            .id("ctx-inspect")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_primary)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.select_process(Some(id), cx);
+                                });
+                                this.close_context_menu(cx);
+                            }))
+                            .child("查看详情检视卡"),
+                    )
+                    .child(
+                        div()
+                            .id("ctx-sigterm")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_primary)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.send_process_signal(id, ProcessSignal::Term, cx);
+                                });
+                                this.close_context_menu(cx);
+                            }))
+                            .child("优雅结束 (SIGTERM)"),
+                    )
+                    .child(
+                        div()
+                            .id("ctx-sigkill")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.danger)
+                            .hover(move |s| s.bg(danger_hover_bg))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.send_process_signal(id, ProcessSignal::Kill, cx);
+                                });
+                                this.close_context_menu(cx);
+                            }))
+                            .child("强制结束 (SIGKILL)"),
+                    )
+                    .child(div().h(px(1.0)).my(px(2.0)).bg(theme.border_subtle))
+                    .child(
+                        div()
+                            .id("ctx-sigstop")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_primary)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.send_process_signal(id, ProcessSignal::Stop, cx);
+                                });
+                                this.close_context_menu(cx);
+                            }))
+                            .child("暂停进程 (SIGSTOP)"),
+                    )
+                    .child(
+                        div()
+                            .id("ctx-sigcont")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_primary)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.send_process_signal(id, ProcessSignal::Cont, cx);
+                                });
+                                this.close_context_menu(cx);
+                            }))
+                            .child("恢复运行 (SIGCONT)"),
+                    )
+                    .child(
+                        div()
+                            .id("ctx-renice")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_primary)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.set_process_nice(id, 10, cx);
+                                });
+                                this.close_context_menu(cx);
+                            }))
+                            .child("降低优先级 (Nice +10)"),
+                    )
+                    .child(div().h(px(1.0)).my(px(2.0)).bg(theme.border_subtle))
+                    .child(
+                        div()
+                            .id("ctx-close")
+                            .px(px(10.0))
+                            .py(px(7.0))
+                            .rounded(px(7.0))
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(cx.listener(|this, _ev, _window, cx| {
+                                this.close_context_menu(cx);
+                            }))
+                            .child("关闭菜单"),
+                    ),
+            )
+    }
 }
 
 impl Render for ProcessesView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
         let snapshot = state.latest.clone();
-        let is_frozen = state.is_frozen;
+        let is_frozen = state.effective_frozen();
         let selected_id = state.selected_process;
         let selected_detail = state.selected_detail.clone();
         let selected_sparkline = selected_id
@@ -810,10 +1119,17 @@ impl Render for ProcessesView {
         let selected_entry =
             selected_id.and_then(|id| snapshot.processes.iter().find(|p| p.id == id).cloned());
 
+        let proc_meta: HashMap<ProcessIdentity, (i32, Option<String>)> = snapshot
+            .processes
+            .iter()
+            .map(|p| (p.id, (p.nice, p.cgroup_path.clone())))
+            .collect();
+
         let mut row_elements = Vec::with_capacity(rows.len().min(120));
         for (idx, row) in rows.iter().take(120).enumerate() {
             let is_sel = selected_id == Some(row.primary_id);
-            row_elements.push(self.render_process_row(idx, row, is_sel, &theme, cx));
+            let (nice, cgroup) = proc_meta.get(&row.primary_id).cloned().unwrap_or((0, None));
+            row_elements.push(self.render_process_row(idx, row, is_sel, nice, cgroup, &theme, cx));
         }
 
         let mut content_row = div()
@@ -860,12 +1176,19 @@ impl Render for ProcessesView {
             ));
         }
 
-        div()
+        let mut root = div()
+            .relative()
             .size_full()
             .flex()
             .flex_col()
             .gap(px(12.0))
             .child(self.render_segmented_controls(&theme, cx))
-            .child(content_row)
+            .child(content_row);
+
+        if let Some(menu) = self.context_menu.clone() {
+            root = root.child(self.render_context_menu(&menu, window, &theme, cx));
+        }
+
+        root
     }
 }

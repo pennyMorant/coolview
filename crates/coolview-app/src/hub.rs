@@ -1,6 +1,6 @@
 //! Unified application facade (`AppHub`) coordinating telemetry, history, controllers, and settings.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 
@@ -17,6 +17,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
 use crate::AppResult;
+use crate::history_storage::{
+    DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence, PERSISTENT_HISTORY_MIN_CAPACITY,
+};
 use crate::scheduler::{ActivePage, SchedulerContext, run_sampling_loop};
 use crate::settings::AppSettings;
 
@@ -32,6 +35,7 @@ pub struct AppHub {
     static_info: HostStaticInfo,
     snapshot_tx: watch::Sender<Arc<SystemSnapshot>>,
     history: Arc<RwLock<HistoryStore>>,
+    history_path: Option<PathBuf>,
     backend: Arc<Mutex<Box<dyn SystemBackend>>>,
     process_controller: Arc<dyn ProcessController>,
     service_controller: Arc<dyn ServiceController>,
@@ -52,7 +56,31 @@ impl AppHub {
         let static_info = backend.static_info()?;
         let initial_snapshot = backend.sample(SampleMask::default())?;
 
-        let mut history_store = HistoryStore::new(settings.history_capacity);
+        let history_path = (!force_mock).then(HistoryPersistence::default_path);
+        let history_capacity = if history_path.is_some() {
+            settings
+                .history_capacity
+                .max(PERSISTENT_HISTORY_MIN_CAPACITY)
+        } else {
+            settings.history_capacity
+        };
+
+        let mut history_store = HistoryStore::new(history_capacity);
+        if let Some(ref path) = history_path {
+            let loaded = HistoryPersistence::load_recent_into(
+                path,
+                &mut history_store,
+                DEFAULT_HISTORY_MAX_AGE_SECS,
+                initial_snapshot.timestamp_ms,
+            );
+            if loaded > 0 {
+                tracing::info!(
+                    path = %path.display(),
+                    loaded,
+                    "restored persisted telemetry history"
+                );
+            }
+        }
         history_store.push(initial_snapshot.to_history_point(10));
 
         let (snapshot_tx, _initial_rx) = watch::channel(Arc::new(initial_snapshot));
@@ -67,6 +95,7 @@ impl AppHub {
             backend: Arc::clone(&backend),
             snapshot_tx: snapshot_tx.clone(),
             history: Arc::clone(&history),
+            history_path: history_path.clone(),
             active_page: Arc::clone(&active_page),
             interval_ms: Arc::clone(&interval_ms),
             shutdown: Arc::clone(&shutdown),
@@ -94,6 +123,7 @@ impl AppHub {
             static_info,
             snapshot_tx,
             history,
+            history_path,
             backend,
             process_controller: Arc::from(proc_ctrl),
             service_controller: Arc::from(svc_ctrl),
@@ -233,6 +263,25 @@ impl Drop for AppHub {
             && let Some(handle) = guard.take()
         {
             handle.abort();
+        }
+        if let Some(ref path) = self.history_path
+            && let Ok(store) = self.history.read()
+        {
+            let points = store.all_points();
+            if !points.is_empty() {
+                let now_ms = self.latest_snapshot().timestamp_ms;
+                if let Err(err) = HistoryPersistence::save_downsampled(
+                    path,
+                    &points,
+                    DEFAULT_HISTORY_MAX_AGE_SECS,
+                    now_ms,
+                ) {
+                    tracing::warn!(
+                        path = %path.display(),
+                        "failed to flush telemetry history on shutdown: {err}"
+                    );
+                }
+            }
         }
     }
 }
