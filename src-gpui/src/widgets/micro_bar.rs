@@ -23,29 +23,6 @@ pub fn micro_bar(
         )
 }
 
-/// Dual-segment bar for Memory + ZRAM visualization in the sidebar pulse card.
-pub fn dual_micro_bar(
-    primary_ratio: f32,
-    secondary_ratio: f32,
-    primary_color: Hsla,
-    secondary_color: Hsla,
-    track_color: Hsla,
-    height_px: f32,
-) -> impl IntoElement {
-    let p = primary_ratio.clamp(0.0, 1.0);
-    let s = secondary_ratio.clamp(0.0, (1.0 - p).max(0.0));
-    div()
-        .w_full()
-        .h(px(height_px))
-        .rounded_full()
-        .bg(track_color)
-        .overflow_hidden()
-        .flex()
-        .flex_row()
-        .child(div().h_full().w(relative(p)).bg(primary_color))
-        .child(div().h_full().w(relative(s)).bg(secondary_color))
-}
-
 /// Responsive full-width rounded progress bar for hardware telemetry cards.
 pub fn full_width_bar(
     ratio: f32,

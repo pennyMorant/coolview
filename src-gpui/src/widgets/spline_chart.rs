@@ -46,7 +46,8 @@ pub struct SplineChartConfig {
     pub subframe_phase: f32,
     /// Only true when PerformanceView is active, window focused, not frozen, and on AC power.
     pub high_refresh: bool,
-    pub height_px: f32,
+    /// Fixed pixel height when `Some(h)`, or elastic `size_full()` filling parent when `None`.
+    pub height_px: Option<f32>,
     pub bounds_handle: ChartBoundsHandle,
 }
 
@@ -57,7 +58,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
     let bounds_handle = cfg.bounds_handle.clone();
     let height_px = cfg.height_px;
 
-    canvas(
+    let el = canvas(
         move |bounds, _window, _cx| {
             let origin_x: f32 = bounds.origin.x.into();
             let width: f32 = bounds.size.width.into();
@@ -233,7 +234,9 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 paint_filled_circle(window, rx, ry, 1.5, 10, center_highlight);
             }
         },
-    )
-    .w_full()
-    .h(px(height_px))
+    );
+    match height_px {
+        Some(h) => el.w_full().h(px(h)),
+        None => el.size_full(),
+    }
 }

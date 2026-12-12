@@ -10,6 +10,7 @@ use coolview_core::model::{
     FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
     ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
 };
+use coolview_view_logic::MetricKind;
 use gpui_kit::{Context, Entity};
 
 const MAX_PER_PROCESS_SAMPLES: usize = 30;
@@ -26,6 +27,7 @@ pub struct TelemetryState {
     pub is_frozen: bool,
     pub context_menu_frozen: bool,
     pub active_page: ActivePage,
+    pub performance_metric: MetricKind,
     pub dark_mode: bool,
 
     pub selected_process: Option<ProcessIdentity>,
@@ -61,6 +63,7 @@ impl TelemetryState {
             is_frozen: false,
             context_menu_frozen: false,
             active_page: ActivePage::Processes,
+            performance_metric: MetricKind::Cpu,
             dark_mode: settings.dark_mode,
             selected_process: None,
             selected_detail: None,
@@ -390,6 +393,39 @@ impl TelemetryState {
             .get(&id)
             .cloned()
             .unwrap_or_default()
+    }
+
+    /// Update the active Hardware Perspective lens metric without changing pages.
+    pub fn set_performance_metric(&mut self, metric: MetricKind, cx: &mut Context<Self>) {
+        if self.performance_metric != metric {
+            self.performance_metric = metric;
+            cx.notify();
+        }
+    }
+
+    /// Jump directly to the Hardware Perspective page focused on `metric`.
+    pub fn open_performance_metric(&mut self, metric: MetricKind, cx: &mut Context<Self>) {
+        self.performance_metric = metric;
+        self.set_active_page(ActivePage::Performance, cx);
+    }
+
+    /// Compact rolling sparkline series (normalized 0..100 for percentages or raw throughput)
+    /// for Lumen Horizon and Hardware Lens Deck cards.
+    pub fn recent_metric_sparkline(&self, metric: MetricKind, limit: usize) -> Vec<f32> {
+        let start = self.history_cache.len().saturating_sub(limit);
+        let mem_total = self.latest.memory.total_bytes.max(1) as f32;
+        self.history_cache[start..]
+            .iter()
+            .map(|p| match metric {
+                MetricKind::Cpu => p.cpu_total_pct,
+                MetricKind::Memory => {
+                    (p.mem_used_bytes as f32 / mem_total * 100.0).clamp(0.0, 100.0)
+                }
+                MetricKind::Gpu => p.gpu_total_pct.unwrap_or(0.0),
+                MetricKind::Disk => p.disk_total_bps as f32,
+                MetricKind::Network => (p.net_rx_bps.saturating_add(p.net_tx_bps)) as f32,
+            })
+            .collect()
     }
 }
 

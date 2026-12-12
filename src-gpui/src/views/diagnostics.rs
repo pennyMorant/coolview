@@ -1,11 +1,13 @@
-use coolview_core::model::{FileLockMatch, NetworkSocketEntry, SocketProtocol};
+use coolview_core::model::{FileLockMatch, NetworkSocketEntry, PsiMetrics, SocketProtocol};
+use coolview_view_logic::format_pct;
 use gpui_kit::{
-    Context, ExternalPaths, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    Context, ExternalPaths, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette};
+use crate::theme::{SHAPE_MD, SHAPE_SM, ThemePalette};
+use crate::widgets::micro_bar::full_width_bar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DiagnosticsTab {
@@ -61,7 +63,7 @@ impl DiagnosticsView {
         }
     }
 
-    fn render_sockets_card(
+    fn render_sockets_pane(
         &self,
         sockets: Vec<NetworkSocketEntry>,
         show_remote_col: bool,
@@ -70,7 +72,8 @@ impl DiagnosticsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let count = sockets.len();
-        let hover_bg = theme.row_hover;
+        let hover_bg = theme.surface_high;
+        let row_hover = theme.row_hover;
         let current_proto = self.protocol_filter;
         let proto_chips = [
             (ProtocolFilter::All, "全部"),
@@ -97,9 +100,9 @@ impl DiagnosticsView {
             left_header = left_header.child(
                 div()
                     .text_size(px(13.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
-                    .child(format!("活跃端口 ({count})")),
+                    .child(format!("活跃网络端口 ({count})")),
             );
         }
 
@@ -108,7 +111,7 @@ impl DiagnosticsView {
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(5.0))
+                .gap(px(6.0))
                 .children(
                     proto_chips
                         .into_iter()
@@ -117,11 +120,11 @@ impl DiagnosticsView {
                             let active = current_proto == pf;
                             let mut chip = div()
                                 .id(("diag-proto-chip", idx))
-                                .px(px(9.0))
-                                .py(px(3.5))
+                                .px(px(10.0))
+                                .py(px(4.0))
                                 .rounded(px(SHAPE_SM))
                                 .cursor_pointer()
-                                .text_size(px(11.0))
+                                .text_size(px(11.5))
                                 .whitespace_nowrap()
                                 .font_weight(if active {
                                     FontWeight::SEMIBOLD
@@ -131,7 +134,7 @@ impl DiagnosticsView {
                                 .bg(if active {
                                     theme.secondary_container
                                 } else {
-                                    theme.surface_high
+                                    theme.surface_container
                                 })
                                 .text_color(if active {
                                     theme.on_secondary_container
@@ -144,10 +147,7 @@ impl DiagnosticsView {
                                 }));
 
                             if !active {
-                                chip = chip
-                                    .border_1()
-                                    .border_color(theme.outline_variant)
-                                    .hover(move |s| s.bg(hover_bg));
+                                chip = chip.hover(move |s| s.bg(hover_bg));
                             }
 
                             chip.child(if active {
@@ -159,19 +159,20 @@ impl DiagnosticsView {
                 ),
         );
 
+        let refresh_hover = theme.surface_highest;
         header = header.child(left_header).child(
             div()
                 .id("diag-refresh-sockets")
-                .px(px(12.0))
+                .px(px(13.0))
                 .py(px(5.0))
                 .rounded_full()
                 .bg(theme.secondary_container)
                 .cursor_pointer()
                 .text_size(px(11.5))
-                .font_weight(FontWeight::MEDIUM)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.on_secondary_container)
                 .whitespace_nowrap()
-                .hover(move |s| s.bg(hover_bg))
+                .hover(move |s| s.bg(refresh_hover))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.telemetry.update(cx, |s, cx| {
                         s.refresh_sockets();
@@ -182,17 +183,18 @@ impl DiagnosticsView {
         );
 
         let mut col_header = div()
+            .h(px(28.0))
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(8.0))
             .px(px(12.0))
-            .py(px(6.0))
-            .rounded(px(SHAPE_MD))
-            .bg(theme.surface_highest)
+            .border_b_1()
+            .border_color(theme.border_subtle)
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text_secondary)
+            .text_color(theme.text_muted)
             .child(div().w(px(52.0)).flex_shrink_0().child("协议"))
             .child(div().flex_1().min_w_0().child("本地地址:端口"));
 
@@ -223,13 +225,13 @@ impl DiagnosticsView {
                 .overflow_y_scroll()
                 .flex()
                 .flex_col()
-                .gap(px(5.0))
+                .gap(px(2.0))
                 .children(sockets.into_iter().map(|sock| {
                     let is_listen = sock.state.eq_ignore_ascii_case("LISTEN");
                     let (st_fg, st_bg) = if is_listen {
                         (theme.status_healthy, theme.status_healthy_bg)
                     } else {
-                        (theme.text_secondary, theme.surface_highest)
+                        (theme.text_secondary, theme.surface_container)
                     };
                     let proc_label = format!(
                         "{} ({})",
@@ -240,19 +242,20 @@ impl DiagnosticsView {
                     );
 
                     let mut row = div()
+                        .h(px(34.0))
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
                         .px(px(12.0))
-                        .py(px(8.0))
-                        .rounded(px(SHAPE_MD))
-                        .bg(theme.surface_high)
+                        .rounded(px(10.0))
+                        .hover(move |s| s.bg(row_hover))
                         .child(
                             div().w(px(52.0)).flex_shrink_0().child(
                                 div()
                                     .px(px(7.0))
-                                    .py(px(2.0))
+                                    .py(px(1.5))
                                     .rounded(px(SHAPE_SM))
                                     .bg(theme.primary_container)
                                     .text_size(px(10.0))
@@ -288,7 +291,7 @@ impl DiagnosticsView {
                         div().w(px(76.0)).flex_shrink_0().child(
                             div()
                                 .px(px(7.0))
-                                .py(px(2.0))
+                                .py(px(1.5))
                                 .rounded(px(SHAPE_SM))
                                 .bg(st_bg)
                                 .text_size(px(10.0))
@@ -315,39 +318,84 @@ impl DiagnosticsView {
             .min_w_0()
             .min_h_0()
             .h_full()
-            .rounded(px(SHAPE_LG))
-            .bg(theme.surface_container)
-            .p(px(14.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(header)
             .child(col_header)
             .child(list_el)
     }
 
-    fn render_file_locks_card(
+    fn psi_meter_row(
+        label: &'static str,
+        some_avg10: f32,
+        full_avg10: Option<f32>,
+        color: Hsla,
+        theme: &ThemePalette,
+    ) -> impl IntoElement {
+        let reading = match full_avg10 {
+            Some(full) => format!(
+                "some {} · full {}",
+                format_pct(some_avg10),
+                format_pct(full)
+            ),
+            None => format!("some {}", format_pct(some_avg10)),
+        };
+        let bar_ratio = (some_avg10 / 25.0).clamp(0.0, 1.0);
+
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(3.5))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .text_size(px(11.0))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .text_color(theme.text_primary)
+                            .whitespace_nowrap()
+                            .child(reading),
+                    ),
+            )
+            .child(full_width_bar(bar_ratio, color, theme.surface_lowest, 4.0))
+    }
+
+    fn render_right_studio(
         &self,
         locks: Vec<FileLockMatch>,
+        psi: PsiMetrics,
         show_title: bool,
+        in_right_studio: bool,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let quick_paths = ["/var/log/syslog", "/tmp/coolview.lock", "/home"];
-        let hover_bg = theme.row_hover;
+        let hover_bg = theme.surface_high;
+        let card_bg = if in_right_studio {
+            theme.stage_bg
+        } else {
+            theme.surface_container
+        };
 
-        let mut card = div()
+        let mut studio = div()
             .id("file-locks-dropzone")
             .flex_1()
             .min_w_0()
             .min_h_0()
             .h_full()
-            .rounded(px(SHAPE_LG))
-            .bg(theme.surface_container)
-            .p(px(14.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
                 if let Some(first_path) = paths.paths().first() {
                     let path_str = first_path.to_string_lossy().into_owned();
@@ -359,8 +407,18 @@ impl DiagnosticsView {
                 }
             }));
 
+        if in_right_studio {
+            studio = studio
+                .bg(theme.surface_container)
+                .border_l_1()
+                .border_color(theme.border_subtle)
+                .p(px(16.0));
+        }
+
+        let mut locks_section = div().flex_1().min_h_0().flex().flex_col().gap(px(10.0));
+
         if show_title {
-            card = card.child(
+            locks_section = locks_section.child(
                 div()
                     .flex()
                     .flex_row()
@@ -370,9 +428,9 @@ impl DiagnosticsView {
                     .child(
                         div()
                             .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
-                            .child("文件锁与句柄定位"),
+                            .child("文件锁与句柄拖放台"),
                     )
                     .child(
                         div()
@@ -384,19 +442,13 @@ impl DiagnosticsView {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.on_primary_container)
                             .whitespace_nowrap()
-                            .child("支持拖入文件或目录"),
+                            .child("支持拖入"),
                     ),
             );
         }
 
-        card = card
-            .child(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(theme.text_muted)
-                    .child("拖入任意文件/目录，或输入路径后点击查询，反查当前占用进程。"),
-            )
-            // MD3 Full-Stadium Search Input & Filled Action Pill
+        locks_section = locks_section
+            // Path input + Query pill
             .child(
                 div()
                     .flex()
@@ -407,12 +459,12 @@ impl DiagnosticsView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .px(px(14.0))
-                            .py(px(7.0))
+                            .px(px(12.0))
+                            .py(px(6.5))
                             .rounded_full()
-                            .bg(theme.surface_high)
+                            .bg(card_bg)
                             .border_1()
-                            .border_color(theme.outline_variant)
+                            .border_color(theme.border_subtle)
                             .text_size(px(12.0))
                             .text_color(theme.text_primary)
                             .truncate()
@@ -435,12 +487,12 @@ impl DiagnosticsView {
                     .child(
                         div()
                             .id("diag-query-locks")
-                            .px(px(16.0))
-                            .py(px(7.0))
+                            .px(px(14.0))
+                            .py(px(6.5))
                             .rounded_full()
                             .bg(theme.accent)
                             .cursor_pointer()
-                            .text_size(px(12.0))
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if theme.is_dark {
                                 theme.surface_lowest
@@ -457,17 +509,17 @@ impl DiagnosticsView {
                             .child("查询"),
                     ),
             )
-            // MD3 8px Suggestion Chips
+            // Quick-path 8px chips
             .child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
                 quick_paths.into_iter().enumerate().map(|(idx, p)| {
                     div()
                         .id(("quick-lock-path", idx))
-                        .px(px(10.0))
-                        .py(px(4.0))
+                        .px(px(9.0))
+                        .py(px(3.5))
                         .rounded(px(SHAPE_SM))
-                        .bg(theme.surface_high)
+                        .bg(card_bg)
                         .border_1()
-                        .border_color(theme.outline_variant)
+                        .border_color(theme.border_subtle)
                         .cursor_pointer()
                         .text_size(px(10.5))
                         .text_color(theme.text_secondary)
@@ -488,16 +540,28 @@ impl DiagnosticsView {
                 .flex_1()
                 .min_h_0()
                 .rounded(px(SHAPE_MD))
-                .bg(theme.surface_lowest)
+                .bg(card_bg)
                 .border_1()
-                .border_color(theme.outline_variant)
+                .border_color(theme.border_strong)
                 .flex()
+                .flex_col()
                 .items_center()
                 .justify_center()
+                .gap(px(4.0))
                 .p(px(16.0))
-                .text_size(px(12.0))
-                .text_color(theme.text_muted)
-                .child("拖入文件到此处或点击上方查询按钮定位占用进程")
+                .child(
+                    div()
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_secondary)
+                        .child("拖入任意文件或目录到此处"),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child("或点击上方快捷路径反查当前占用进程"),
+                )
         } else {
             div()
                 .id("file-locks-scroll")
@@ -511,7 +575,7 @@ impl DiagnosticsView {
                     div()
                         .p(px(10.0))
                         .rounded(px(SHAPE_MD))
-                        .bg(theme.surface_high)
+                        .bg(card_bg)
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
@@ -539,7 +603,7 @@ impl DiagnosticsView {
                                     div()
                                         .flex_shrink_0()
                                         .px(px(7.0))
-                                        .py(px(2.0))
+                                        .py(px(1.5))
                                         .rounded(px(SHAPE_SM))
                                         .bg(theme.warn_container)
                                         .text_size(px(10.0))
@@ -550,7 +614,7 @@ impl DiagnosticsView {
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(10.5))
                                 .text_color(theme.text_muted)
                                 .truncate()
                                 .child(format!("{} · {}", lock.fd_or_map, lock.matched_path)),
@@ -558,7 +622,71 @@ impl DiagnosticsView {
                 }))
         };
 
-        card.child(locks_list)
+        locks_section = locks_section.child(locks_list);
+
+        // Linux PSI Stall Pressure Card (CPU / MEM / I/O 10s some & full)
+        let max_psi = psi
+            .cpu_some_avg10
+            .max(psi.mem_some_avg10)
+            .max(psi.io_some_avg10);
+        let (psi_status, psi_fg, psi_bg) = theme.psi_health(max_psi);
+
+        let psi_card = div()
+            .flex_shrink_0()
+            .p(px(12.0))
+            .rounded(px(SHAPE_MD))
+            .bg(card_bg)
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_muted)
+                            .child("Linux PSI 阻塞压力 (10s)"),
+                    )
+                    .child(
+                        div()
+                            .px(px(7.0))
+                            .py(px(1.5))
+                            .rounded(px(SHAPE_SM))
+                            .bg(psi_bg)
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(psi_fg)
+                            .child(psi_status),
+                    ),
+            )
+            .child(Self::psi_meter_row(
+                "CPU",
+                psi.cpu_some_avg10,
+                None,
+                theme.cpu_blue,
+                theme,
+            ))
+            .child(Self::psi_meter_row(
+                "MEM",
+                psi.mem_some_avg10,
+                Some(psi.mem_full_avg10),
+                theme.mem_violet,
+                theme,
+            ))
+            .child(Self::psi_meter_row(
+                "I/O",
+                psi.io_some_avg10,
+                Some(psi.io_full_avg10),
+                theme.disk_amber,
+                theme,
+            ));
+
+        studio.child(locks_section).child(psi_card)
     }
 }
 
@@ -568,6 +696,7 @@ impl Render for DiagnosticsView {
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
         let locks = state.file_locks_cache.clone();
+        let psi = state.latest.psi;
 
         let filter_lower = self
             .port_filter
@@ -597,38 +726,33 @@ impl Render for DiagnosticsView {
             .collect();
 
         if vw >= 1020.0 {
-            // XL / L: Dual-column side-by-side layout
-            let is_xl = vw >= 1440.0;
-            let sockets_card = self.render_sockets_card(sockets, is_xl, true, &theme, cx);
-            let locks_card = self.render_file_locks_card(locks, true, &theme, cx);
-
-            if is_xl {
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_row()
-                    .gap(px(14.0))
-                    .child(sockets_card)
-                    .child(locks_card)
-            } else {
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_row()
-                    .gap(px(14.0))
-                    .child(sockets_card)
-                    .child(
-                        div()
-                            .w(px(420.0))
-                            .flex_shrink_0()
-                            .h_full()
-                            .min_h_0()
-                            .flex()
-                            .child(locks_card),
-                    )
-            }
+            // Lumen Deck flush split: Left sockets pane + Right 360px tonal Studio
+            let show_remote = vw >= 1360.0;
+            div()
+                .size_full()
+                .flex()
+                .flex_row()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .px(px(16.0))
+                        .py(px(12.0))
+                        .flex()
+                        .child(self.render_sockets_pane(sockets, show_remote, true, &theme, cx)),
+                )
+                .child(
+                    div()
+                        .w(px(360.0))
+                        .flex_shrink_0()
+                        .h_full()
+                        .min_h_0()
+                        .flex()
+                        .child(self.render_right_studio(locks, psi, true, true, &theme, cx)),
+                )
         } else {
-            // M / S: Single-column view with official MD3 Segmented Button at top
+            // Below 1020px: Automatic MD3 Segmented Pill merge
             let tabs = [
                 (
                     DiagnosticsTab::Sockets,
@@ -638,24 +762,25 @@ impl Render for DiagnosticsView {
             ];
             let active_tab = self.active_tab;
             let hover_bg = theme.row_hover;
-            let last_idx = tabs.len().saturating_sub(1);
 
             let top_segmented = div().flex().flex_row().items_center().child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
+                    .p(px(2.0))
+                    .gap(px(2.0))
                     .rounded_full()
-                    .overflow_hidden()
-                    .bg(theme.surface_container)
+                    .bg(theme.surface_lowest)
                     .border_1()
-                    .border_color(theme.outline_variant)
+                    .border_color(theme.border_subtle)
                     .children(tabs.into_iter().enumerate().map(|(idx, (tab, label))| {
                         let active = active_tab == tab;
                         let mut seg = div()
                             .id(("diag-tab", idx))
-                            .px(px(14.0))
-                            .py(px(6.0))
+                            .px(px(13.0))
+                            .py(px(4.5))
+                            .rounded_full()
                             .cursor_pointer()
                             .text_size(px(12.0))
                             .whitespace_nowrap()
@@ -682,9 +807,6 @@ impl Render for DiagnosticsView {
                         if !active {
                             seg = seg.hover(move |s| s.bg(hover_bg));
                         }
-                        if idx < last_idx {
-                            seg = seg.border_r_1().border_color(theme.outline_variant);
-                        }
                         seg.child(if active {
                             format!("✓ {label}")
                         } else {
@@ -698,19 +820,21 @@ impl Render for DiagnosticsView {
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_sockets_card(sockets, false, false, &theme, cx)),
+                    .child(self.render_sockets_pane(sockets, false, false, &theme, cx)),
                 DiagnosticsTab::FileLocks => div()
                     .flex_1()
                     .min_h_0()
                     .flex()
-                    .child(self.render_file_locks_card(locks, false, &theme, cx)),
+                    .child(self.render_right_studio(locks, psi, false, false, &theme, cx)),
             };
 
             div()
                 .size_full()
+                .px(px(16.0))
+                .py(px(12.0))
                 .flex()
                 .flex_col()
-                .gap(px(12.0))
+                .gap(px(10.0))
                 .child(top_segmented)
                 .child(body)
         }

@@ -8,6 +8,7 @@ pub const SHAPE_XS: f32 = 4.0;
 pub const SHAPE_SM: f32 = 8.0;
 pub const SHAPE_MD: f32 = 12.0;
 pub const SHAPE_LG: f32 = 16.0;
+pub const SHAPE_SHEET: f32 = 18.0;
 pub const SHAPE_XL: f32 = 28.0;
 
 /// Convert a 24-bit RGB hex value and alpha into GPUI `Hsla`.
@@ -51,7 +52,9 @@ fn hex_rgba(hex: u32, alpha: f32) -> Hsla {
 pub struct ThemePalette {
     pub is_dark: bool,
 
-    // MD3 5-tier Tonal Surface Hierarchy
+    // Lumen Deck MD3 5-tier Tonal Surface Hierarchy
+    pub shell_bg: Hsla,
+    pub stage_bg: Hsla,
     pub surface_lowest: Hsla,
     pub surface_low: Hsla,
     pub surface_container: Hsla,
@@ -113,25 +116,29 @@ pub struct ThemePalette {
 
 impl ThemePalette {
     pub fn dark() -> Self {
-        let surface_lowest = hex_rgba(0x0C0E13, 1.0);
-        let window_bg = hex_rgba(0x111318, 1.0);
-        let surface_low = hex_rgba(0x191C22, 1.0);
-        let surface_container = hex_rgba(0x1D2027, 1.0);
-        let surface_high = hex_rgba(0x272B34, 1.0);
-        let surface_highest = hex_rgba(0x323641, 1.0);
+        let shell_bg = hex_rgba(0x0E1015, 1.0);
+        let stage_bg = hex_rgba(0x151821, 1.0);
+        let surface_lowest = hex_rgba(0x10131A, 1.0);
+        let window_bg = shell_bg;
+        let surface_low = stage_bg;
+        let surface_container = hex_rgba(0x1B1F2B, 1.0);
+        let surface_high = hex_rgba(0x232837, 1.0);
+        let surface_highest = hex_rgba(0x2C3244, 1.0);
 
-        let accent = hex_rgba(0xA8C7FA, 1.0);
-        let primary_container = hex_rgba(0x062E6F, 1.0);
-        let on_primary_container = hex_rgba(0xD3E3FD, 1.0);
-        let secondary_container = hex_rgba(0x33445E, 1.0);
-        let on_secondary_container = hex_rgba(0xD3E3FD, 1.0);
-        let warn_container = hex_rgba(0x3D2E16, 1.0);
-        let err_container = hex_rgba(0x4A1D22, 1.0);
-        let outline_variant = hex_rgba(0x424752, 0.58);
+        let accent = hex_rgba(0x94C5FF, 1.0);
+        let primary_container = hex_rgba(0x153763, 1.0);
+        let on_primary_container = hex_rgba(0xD8E9FF, 1.0);
+        let secondary_container = hex_rgba(0x26354D, 1.0);
+        let on_secondary_container = hex_rgba(0xD4E4FF, 1.0);
+        let warn_container = hex_rgba(0x3F2D15, 1.0);
+        let err_container = hex_rgba(0x491D23, 1.0);
+        let outline_variant = hex_rgba(0xFFFFFF, 0.08);
 
         Self {
             is_dark: true,
 
+            shell_bg,
+            stage_bg,
             surface_lowest,
             surface_low,
             surface_container,
@@ -149,61 +156,65 @@ impl ThemePalette {
             window_bg,
             pill_track_bg: surface_lowest,
 
-            border_subtle: hex_rgba(0x424752, 0.34),
-            border_strong: hex_rgba(0x525866, 0.52),
-            grid_line: hex_rgba(0x8C919E, 0.14),
+            border_subtle: hex_rgba(0xFFFFFF, 0.065),
+            border_strong: hex_rgba(0x94C5FF, 0.28),
+            grid_line: hex_rgba(0xFFFFFF, 0.055),
 
-            row_hover: hex_rgba(0xE2E2E9, 0.06),
-            row_selected: hex_rgba(0xA8C7FA, 0.14),
+            row_hover: hex_rgba(0xFFFFFF, 0.045),
+            row_selected: hex_rgba(0x94C5FF, 0.13),
 
-            text_primary: hex_rgba(0xE2E2E9, 1.0),
-            text_secondary: hex_rgba(0xC2C6D2, 1.0),
-            text_muted: hex_rgba(0x8C919E, 1.0),
+            text_primary: hex_rgba(0xEDF0F7, 1.0),
+            text_secondary: hex_rgba(0xABB3C6, 1.0),
+            text_muted: hex_rgba(0x70788C, 1.0),
 
-            cpu_blue: hex_rgba(0xA8C7FA, 1.0),
-            cpu_blue_fill: hex_rgba(0xA8C7FA, 0.18),
-            mem_violet: hex_rgba(0xD0BCFF, 1.0),
-            mem_violet_fill: hex_rgba(0xD0BCFF, 0.18),
-            gpu_emerald: hex_rgba(0x7CDA9F, 1.0),
-            gpu_emerald_fill: hex_rgba(0x7CDA9F, 0.18),
-            disk_amber: hex_rgba(0xF6C36B, 1.0),
-            disk_amber_fill: hex_rgba(0xF6C36B, 0.18),
-            net_cyan: hex_rgba(0x76D8E8, 1.0),
-            net_cyan_fill: hex_rgba(0x76D8E8, 0.18),
-            zram_teal: hex_rgba(0x64D8CB, 1.0),
+            cpu_blue: hex_rgba(0x7AB8FF, 1.0),
+            cpu_blue_fill: hex_rgba(0x7AB8FF, 0.20),
+            mem_violet: hex_rgba(0xC49BFF, 1.0),
+            mem_violet_fill: hex_rgba(0xC49BFF, 0.20),
+            gpu_emerald: hex_rgba(0x5CE0A8, 1.0),
+            gpu_emerald_fill: hex_rgba(0x5CE0A8, 0.20),
+            disk_amber: hex_rgba(0xFFB865, 1.0),
+            disk_amber_fill: hex_rgba(0xFFB865, 0.20),
+            net_cyan: hex_rgba(0x5CD8F0, 1.0),
+            net_cyan_fill: hex_rgba(0x5CD8F0, 0.20),
+            zram_teal: hex_rgba(0x5CD8F0, 1.0),
 
-            status_healthy: hex_rgba(0x7CDA9F, 1.0),
-            status_healthy_bg: hex_rgba(0x163826, 0.92),
-            status_warning: hex_rgba(0xF6C36B, 1.0),
+            status_healthy: hex_rgba(0x5CE0A8, 1.0),
+            status_healthy_bg: hex_rgba(0x133828, 0.95),
+            status_warning: hex_rgba(0xFFB865, 1.0),
             status_warning_bg: warn_container,
-            status_critical: hex_rgba(0xFFB4AB, 1.0),
+            status_critical: hex_rgba(0xFF8A8A, 1.0),
             status_critical_bg: err_container,
 
             accent,
-            danger: hex_rgba(0xFFB4AB, 1.0),
+            danger: hex_rgba(0xFF8A8A, 1.0),
         }
     }
 
     pub fn light() -> Self {
+        let shell_bg = hex_rgba(0xEAEFF8, 1.0);
+        let stage_bg = hex_rgba(0xF9FAFE, 1.0);
         let surface_lowest = hex_rgba(0xFFFFFF, 1.0);
-        let window_bg = hex_rgba(0xF8F9FF, 1.0);
-        let surface_low = hex_rgba(0xF1F4FC, 1.0);
-        let surface_container = hex_rgba(0xEBEEF7, 1.0);
-        let surface_high = hex_rgba(0xE4E8F2, 1.0);
-        let surface_highest = hex_rgba(0xDCE1EC, 1.0);
+        let window_bg = shell_bg;
+        let surface_low = stage_bg;
+        let surface_container = hex_rgba(0xEFF3FB, 1.0);
+        let surface_high = hex_rgba(0xE4EAF6, 1.0);
+        let surface_highest = hex_rgba(0xD7E0F0, 1.0);
 
-        let accent = hex_rgba(0x1A56B0, 1.0);
-        let primary_container = hex_rgba(0xD3E3FD, 1.0);
-        let on_primary_container = hex_rgba(0x041E49, 1.0);
-        let secondary_container = hex_rgba(0xD6E3F8, 1.0);
-        let on_secondary_container = hex_rgba(0x0E1D35, 1.0);
-        let warn_container = hex_rgba(0xFCECD0, 1.0);
-        let err_container = hex_rgba(0xFCDAD7, 1.0);
-        let outline_variant = hex_rgba(0xC2C6D2, 0.80);
+        let accent = hex_rgba(0x175CD3, 1.0);
+        let primary_container = hex_rgba(0xD5E5FF, 1.0);
+        let on_primary_container = hex_rgba(0x062152, 1.0);
+        let secondary_container = hex_rgba(0xD8E4F8, 1.0);
+        let on_secondary_container = hex_rgba(0x102342, 1.0);
+        let warn_container = hex_rgba(0xFEF3C7, 1.0);
+        let err_container = hex_rgba(0xFEE2E2, 1.0);
+        let outline_variant = hex_rgba(0x0F172A, 0.10);
 
         Self {
             is_dark: false,
 
+            shell_bg,
+            stage_bg,
             surface_lowest,
             surface_low,
             surface_container,
@@ -221,38 +232,38 @@ impl ThemePalette {
             window_bg,
             pill_track_bg: surface_high,
 
-            border_subtle: hex_rgba(0xC2C6D2, 0.50),
-            border_strong: hex_rgba(0x9EA4B3, 0.65),
-            grid_line: hex_rgba(0x737782, 0.16),
+            border_subtle: hex_rgba(0x0F172A, 0.075),
+            border_strong: hex_rgba(0x175CD3, 0.28),
+            grid_line: hex_rgba(0x0F172A, 0.055),
 
-            row_hover: hex_rgba(0x1A1C22, 0.05),
-            row_selected: hex_rgba(0x1A56B0, 0.12),
+            row_hover: hex_rgba(0x0F172A, 0.04),
+            row_selected: hex_rgba(0x175CD3, 0.10),
 
-            text_primary: hex_rgba(0x1A1C22, 1.0),
-            text_secondary: hex_rgba(0x454852, 1.0),
-            text_muted: hex_rgba(0x6D717D, 1.0),
+            text_primary: hex_rgba(0x151924, 1.0),
+            text_secondary: hex_rgba(0x4B5366, 1.0),
+            text_muted: hex_rgba(0x7A8396, 1.0),
 
-            cpu_blue: hex_rgba(0x1A56B0, 1.0),
-            cpu_blue_fill: hex_rgba(0x1A56B0, 0.14),
-            mem_violet: hex_rgba(0x6750A4, 1.0),
-            mem_violet_fill: hex_rgba(0x6750A4, 0.14),
-            gpu_emerald: hex_rgba(0x1B7A47, 1.0),
-            gpu_emerald_fill: hex_rgba(0x1B7A47, 0.14),
-            disk_amber: hex_rgba(0xA66500, 1.0),
-            disk_amber_fill: hex_rgba(0xA66500, 0.14),
-            net_cyan: hex_rgba(0x006A7B, 1.0),
-            net_cyan_fill: hex_rgba(0x006A7B, 0.14),
-            zram_teal: hex_rgba(0x006B63, 1.0),
+            cpu_blue: hex_rgba(0x175CD3, 1.0),
+            cpu_blue_fill: hex_rgba(0x175CD3, 0.15),
+            mem_violet: hex_rgba(0x7C3AED, 1.0),
+            mem_violet_fill: hex_rgba(0x7C3AED, 0.15),
+            gpu_emerald: hex_rgba(0x059669, 1.0),
+            gpu_emerald_fill: hex_rgba(0x059669, 0.15),
+            disk_amber: hex_rgba(0xD97706, 1.0),
+            disk_amber_fill: hex_rgba(0xD97706, 0.15),
+            net_cyan: hex_rgba(0x0284C7, 1.0),
+            net_cyan_fill: hex_rgba(0x0284C7, 0.15),
+            zram_teal: hex_rgba(0x0284C7, 1.0),
 
-            status_healthy: hex_rgba(0x1B7A47, 1.0),
-            status_healthy_bg: hex_rgba(0xD3F3DF, 0.92),
-            status_warning: hex_rgba(0x9A5B00, 1.0),
+            status_healthy: hex_rgba(0x059669, 1.0),
+            status_healthy_bg: hex_rgba(0xD1FAE5, 0.95),
+            status_warning: hex_rgba(0xD97706, 1.0),
             status_warning_bg: warn_container,
-            status_critical: hex_rgba(0xB3261E, 1.0),
+            status_critical: hex_rgba(0xDC2626, 1.0),
             status_critical_bg: err_container,
 
             accent,
-            danger: hex_rgba(0xB3261E, 1.0),
+            danger: hex_rgba(0xDC2626, 1.0),
         }
     }
 
