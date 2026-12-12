@@ -223,6 +223,9 @@ impl NvmlProbe {
                 vram_total_bytes,
                 temp_celsius,
                 power_watts,
+                is_discrete: Some(true),
+                pcie_link: None,
+                fan_rpm: None,
             });
         }
 

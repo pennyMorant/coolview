@@ -25,6 +25,7 @@ pub enum ActivePage {
     Services = 2,
     Diagnostics = 3,
     SystemInfo = 4,
+    Apps = 5,
 }
 
 impl ActivePage {
@@ -39,6 +40,7 @@ impl ActivePage {
             2 => Self::Services,
             3 => Self::Diagnostics,
             4 => Self::SystemInfo,
+            5 => Self::Apps,
             _ => Self::Processes,
         }
     }
@@ -153,6 +155,7 @@ mod tests {
             ActivePage::Services,
             ActivePage::Diagnostics,
             ActivePage::SystemInfo,
+            ActivePage::Apps,
         ] {
             assert_eq!(ActivePage::from_u8(page.to_u8()), page);
         }

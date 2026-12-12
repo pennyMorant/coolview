@@ -7,10 +7,10 @@ use crate::{
     error::{CoreError, CoreResult},
     model::{
         BatteryInfo, CpuCoreMetric, CpuSnapshot, DiskSnapshot, FileLockMatch, GpuSnapshot,
-        HostStaticInfo, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry, ProcessEntry,
-        ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal, ProcessState,
-        PsiMetrics, SensorKind, SensorReading, ServiceScope, SocketProtocol, StartupEntry,
-        SystemSnapshot, SystemdUnit, ZramInfo,
+        HostStaticInfo, MemoryDimmInfo, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry,
+        ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal,
+        ProcessState, PsiMetrics, SensorKind, SensorReading, ServiceScope, SocketProtocol,
+        StartupEntry, SystemSnapshot, SystemdUnit, ZramInfo,
     },
 };
 
@@ -131,11 +131,43 @@ impl SystemBackend for MockBackend {
             logical_cores: 16,
             total_memory_bytes: 32 * GIB,
             display_session: "Wayland (KDE Plasma 6)".to_string(),
+            cpu_l1_cache_bytes: Some(512 * 1024),
+            cpu_l2_cache_bytes: Some(8 * MIB),
             cpu_l3_cache_bytes: Some(16 * MIB),
+            cpu_max_freq_mhz: Some(5100),
+            cpu_governor: Some("powersave".to_string()),
+            cpu_features: vec![
+                "AVX-512".to_string(),
+                "AVX2".to_string(),
+                "AES-NI".to_string(),
+                "SHA".to_string(),
+                "AMD-V".to_string(),
+            ],
             motherboard: Some("Lenovo ThinkPad Z16 Gen 2".to_string()),
             bios_version: Some("N3GET64W (1.64)".to_string()),
             bios_date: Some("02/14/2025".to_string()),
             memory_spec: Some("LPDDR5X 6400 MT/s (2 DIMMs)".to_string()),
+            memory_slots_total: Some(2),
+            memory_dimms: vec![
+                MemoryDimmInfo {
+                    slot: "DIMM 0".to_string(),
+                    size_bytes: 16 * GIB,
+                    mem_type: Some("LPDDR5X".to_string()),
+                    speed_mts: Some(6400),
+                    manufacturer: Some("Micron".to_string()),
+                    part_number: Some("MT62F2G32D8DR-031".to_string()),
+                    form_factor: Some("Row of Chips".to_string()),
+                },
+                MemoryDimmInfo {
+                    slot: "DIMM 1".to_string(),
+                    size_bytes: 16 * GIB,
+                    mem_type: Some("LPDDR5X".to_string()),
+                    speed_mts: Some(6400),
+                    manufacturer: Some("Micron".to_string()),
+                    part_number: Some("MT62F2G32D8DR-031".to_string()),
+                    form_factor: Some("Row of Chips".to_string()),
+                },
+            ],
         })
     }
 
@@ -325,6 +357,9 @@ impl SystemBackend for MockBackend {
                 vram_total_bytes: 4 * GIB,
                 temp_celsius: Some(46.0 + gpu_busy * 0.22),
                 power_watts: Some(5.2 + gpu_busy * 0.18),
+                is_discrete: Some(false),
+                pcie_link: Some("PCIe 4.0 x16".to_string()),
+                fan_rpm: None,
             }]
         } else {
             Vec::new()
@@ -350,6 +385,8 @@ impl SystemBackend for MockBackend {
                 busy_pct: disk_busy,
                 temp_celsius: Some(39.5 + (disk_busy * 0.12)),
                 smart_health_pct: Some(99),
+                interface: Some("NVMe · PCIe 4.0 x4".to_string()),
+                firmware_rev: Some("4B2QJXD7".to_string()),
             }];
 
             let rx_bps = (420 * 1024) + ((t * 0.5).sin().abs() * (3 * MIB) as f64) as u64;
@@ -363,6 +400,9 @@ impl SystemBackend for MockBackend {
                     tx_bps,
                     is_up: true,
                     link_speed_mbps: Some(1200),
+                    driver: Some("ath11k_pci".to_string()),
+                    ipv4: Some("192.168.1.42".to_string()),
+                    mac_address: Some("a4:6b:b6:4c:91:e2".to_string()),
                 },
                 NetworkSnapshot {
                     interface: "lo".to_string(),
@@ -372,6 +412,9 @@ impl SystemBackend for MockBackend {
                     tx_bps: 18_400,
                     is_up: true,
                     link_speed_mbps: None,
+                    driver: None,
+                    ipv4: Some("127.0.0.1".to_string()),
+                    mac_address: None,
                 },
             ];
             (disks, networks)

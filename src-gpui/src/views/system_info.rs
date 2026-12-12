@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use coolview_app::InstallKind;
+use coolview_app::{AppLanguage, InstallKind};
 use coolview_core::model::{HostStaticInfo, SensorKind, SystemSnapshot};
 use coolview_view_logic::{format_bps, format_bytes, format_freq_mhz, format_pct, format_uptime};
 use gpui_kit::{
@@ -8,8 +8,9 @@ use gpui_kit::{
     Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, px,
 };
 
+use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, mono_font_family};
 use crate::widgets::brand_logo::brand_logo;
 use crate::widgets::micro_bar::full_width_bar;
 
@@ -168,6 +169,20 @@ impl SystemInfoView {
             .child(label.into())
     }
 
+    fn render_mono_chip(label: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> impl IntoElement {
+        div()
+            .px(px(8.0))
+            .py(px(2.5))
+            .rounded(px(SHAPE_SM))
+            .bg(bg)
+            .font_family(mono_font_family())
+            .text_size(px(10.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .flex_shrink_0()
+            .child(label.into())
+    }
+
     fn render_kv_row(
         label: &'static str,
         value: String,
@@ -190,6 +205,7 @@ impl SystemInfoView {
             .child(
                 div()
                     .min_w_0()
+                    .font_family(mono_font_family())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
                     .truncate()
@@ -245,13 +261,25 @@ impl SystemInfoView {
     fn render_cpu_topology_card(
         static_info: &HostStaticInfo,
         snapshot: &SystemSnapshot,
+        lang: AppLanguage,
         theme: &ThemePalette,
     ) -> impl IntoElement {
-        let l3_text = static_info
-            .cpu_l3_cache_bytes
-            .filter(|&b| b > 0)
-            .map(format_bytes)
-            .unwrap_or_else(|| "—".to_string());
+        let mut cache_parts = Vec::new();
+        if let Some(l1) = static_info.cpu_l1_cache_bytes.filter(|&b| b > 0) {
+            cache_parts.push(format!("L1 {}", format_bytes(l1)));
+        }
+        if let Some(l2) = static_info.cpu_l2_cache_bytes.filter(|&b| b > 0) {
+            cache_parts.push(format!("L2 {}", format_bytes(l2)));
+        }
+        if let Some(l3) = static_info.cpu_l3_cache_bytes.filter(|&b| b > 0) {
+            cache_parts.push(format!("L3 {}", format_bytes(l3)));
+        }
+        let cache_text = if cache_parts.is_empty() {
+            "—".to_string()
+        } else {
+            cache_parts.join(" · ")
+        };
+
         let temp_text = snapshot
             .cpu
             .temp_celsius
@@ -267,7 +295,7 @@ impl SystemInfoView {
             snapshot.cpu.load_avg[0], snapshot.cpu.load_avg[1], snapshot.cpu.load_avg[2]
         );
 
-        div()
+        let mut card = div()
             .flex_1()
             .min_w(px(0.0))
             .p(px(16.0))
@@ -277,7 +305,7 @@ impl SystemInfoView {
             .flex_col()
             .gap(px(10.0))
             .child(Self::render_card_header(
-                "处理器与缓存拓扑",
+                t(lang, "处理器与缓存拓扑", "CPU & Cache Topology"),
                 Some((
                     format!(
                         "{}C / {}T",
@@ -312,9 +340,14 @@ impl SystemInfoView {
                             .items_center()
                             .justify_between()
                             .text_size(px(11.0))
-                            .child(div().text_color(theme.text_muted).child("实时总利用率"))
+                            .child(div().text_color(theme.text_muted).child(t(
+                                lang,
+                                "实时总利用率",
+                                "Live Total Utilization",
+                            )))
                             .child(
                                 div()
+                                    .font_family(mono_font_family())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.cpu_blue)
                                     .child(format_pct(snapshot.cpu.total_pct)),
@@ -328,34 +361,89 @@ impl SystemInfoView {
                     )),
             )
             .child(Self::render_kv_row(
-                "三级缓存 (L3)",
-                l3_text,
+                t(lang, "缓存拓扑 (L1/L2/L3)", "Cache (L1/L2/L3)"),
+                cache_text,
                 theme.text_primary,
                 theme,
             ))
             .child(Self::render_kv_row(
-                "当前平均频率",
+                t(lang, "当前平均频率", "Avg Frequency"),
                 format_freq_mhz(snapshot.cpu.avg_freq_mhz),
                 theme.text_primary,
                 theme,
-            ))
+            ));
+
+        if let Some(max_mhz) = static_info.cpu_max_freq_mhz.filter(|&m| m > 0) {
+            card = card.child(Self::render_kv_row(
+                t(lang, "最高睿频", "Max Boost Freq"),
+                format_freq_mhz(max_mhz),
+                theme.cpu_blue,
+                theme,
+            ));
+        }
+
+        if let Some(ref governor) = static_info.cpu_governor
+            && !governor.trim().is_empty()
+        {
+            card = card.child(Self::render_kv_row(
+                t(lang, "调频策略 (Governor)", "CPU Governor"),
+                governor.trim().to_string(),
+                theme.text_secondary,
+                theme,
+            ));
+        }
+
+        card = card
             .child(Self::render_kv_row(
-                "封装温度 / 功耗",
+                t(lang, "封装温度 / 功耗", "Package Temp / Power"),
                 format!("{temp_text} · {power_text}"),
                 theme.disk_amber,
                 theme,
             ))
             .child(Self::render_kv_row(
-                "系统负载 (1/5/15m)",
+                t(lang, "系统负载 (1/5/15m)", "Load Avg (1/5/15m)"),
                 load_text,
                 theme.text_secondary,
                 theme,
-            ))
+            ));
+
+        if !static_info.cpu_features.is_empty() {
+            let mut isa_chips = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(5.0));
+            for feat in &static_info.cpu_features {
+                isa_chips = isa_chips.child(Self::render_mono_chip(
+                    feat.clone(),
+                    theme.on_secondary_container,
+                    theme.secondary_container,
+                ));
+            }
+            card = card.child(
+                div()
+                    .pt(px(2.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_muted)
+                            .child(t(lang, "指令集扩展 (ISA)", "ISA Extensions")),
+                    )
+                    .child(isa_chips),
+            );
+        }
+
+        card
     }
 
     fn render_memory_topology_card(
         static_info: &HostStaticInfo,
         snapshot: &SystemSnapshot,
+        lang: AppLanguage,
         theme: &ThemePalette,
     ) -> impl IntoElement {
         let mem = &snapshot.memory;
@@ -368,7 +456,7 @@ impl SystemInfoView {
         let spec_text = static_info
             .memory_spec
             .clone()
-            .unwrap_or_else(|| "未知 DDR 规格".to_string());
+            .unwrap_or_else(|| t(lang, "未知 DDR 规格", "Unknown DDR Spec").to_string());
         let swap_text = if mem.swap_total_bytes > 0 {
             format!(
                 "{} / {}",
@@ -376,7 +464,7 @@ impl SystemInfoView {
                 format_bytes(mem.swap_total_bytes)
             )
         } else {
-            "未配置".to_string()
+            t(lang, "未配置", "None").to_string()
         };
         let zram_text = mem
             .zram
@@ -384,15 +472,29 @@ impl SystemInfoView {
             .filter(|z| z.orig_data_bytes > 0 || z.mem_used_total_bytes > 0)
             .map(|z| {
                 let saved = z.orig_data_bytes.saturating_sub(z.mem_used_total_bytes);
-                format!(
-                    "{:.2}x (净省 {})",
-                    z.compression_ratio(),
-                    format_bytes(saved)
-                )
+                if lang.is_zh() {
+                    format!(
+                        "{:.2}x (净省 {})",
+                        z.compression_ratio(),
+                        format_bytes(saved)
+                    )
+                } else {
+                    format!(
+                        "{:.2}x (saved {})",
+                        z.compression_ratio(),
+                        format_bytes(saved)
+                    )
+                }
             })
-            .unwrap_or_else(|| "未启用".to_string());
+            .unwrap_or_else(|| t(lang, "未启用", "Inactive").to_string());
 
-        div()
+        let populated_slots = static_info
+            .memory_dimms
+            .iter()
+            .filter(|d| d.size_bytes > 0)
+            .count();
+
+        let mut card = div()
             .flex_1()
             .min_w(px(0.0))
             .p(px(16.0))
@@ -402,7 +504,7 @@ impl SystemInfoView {
             .flex_col()
             .gap(px(10.0))
             .child(Self::render_card_header(
-                "内存与 ZRAM 压缩池",
+                t(lang, "内存与 ZRAM 压缩池", "Memory & ZRAM Pool"),
                 Some((
                     format_bytes(mem.total_bytes),
                     theme.text_secondary,
@@ -434,13 +536,14 @@ impl SystemInfoView {
                             .items_center()
                             .justify_between()
                             .text_size(px(11.0))
+                            .child(div().text_color(theme.text_muted).child(format!(
+                                "{} {}",
+                                t(lang, "已用", "Used"),
+                                format_bytes(mem.used_bytes)
+                            )))
                             .child(
                                 div()
-                                    .text_color(theme.text_muted)
-                                    .child(format!("已用 {}", format_bytes(mem.used_bytes))),
-                            )
-                            .child(
-                                div()
+                                    .font_family(mono_font_family())
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.mem_violet)
                                     .child(format_pct(used_ratio * 100.0)),
@@ -454,33 +557,166 @@ impl SystemInfoView {
                     )),
             )
             .child(Self::render_kv_row(
-                "立即可用 (Available)",
+                t(lang, "立即可用 (Available)", "Available"),
                 format_bytes(mem.available_bytes),
                 theme.status_healthy,
                 theme,
             ))
             .child(Self::render_kv_row(
-                "页缓存 + 缓冲",
+                t(lang, "页缓存 + 缓冲", "Page Cache + Buffers"),
                 format_bytes(cache_buf),
                 theme.cpu_blue,
                 theme,
             ))
             .child(Self::render_kv_row(
-                "ZRAM 压缩池",
+                t(lang, "ZRAM 压缩池", "ZRAM Pool"),
                 zram_text,
                 theme.zram_teal,
                 theme,
             ))
             .child(Self::render_kv_row(
-                "Swap 交换分区",
+                t(lang, "Swap 交换分区", "Swap"),
                 swap_text,
                 theme.text_secondary,
                 theme,
-            ))
+            ));
+
+        if let Some(total_slots) = static_info.memory_slots_total.filter(|&n| n > 0) {
+            card = card.child(Self::render_kv_row(
+                t(lang, "插槽占用", "Slot Occupancy"),
+                format!(
+                    "{populated_slots} / {total_slots} {}",
+                    t(lang, "插槽", "slots")
+                ),
+                theme.text_primary,
+                theme,
+            ));
+        }
+
+        if !static_info.memory_dimms.is_empty() {
+            let mut dimm_list = div().flex().flex_col().gap(px(5.0));
+            for dimm in &static_info.memory_dimms {
+                let cap_str = if dimm.size_bytes > 0 {
+                    format_bytes(dimm.size_bytes)
+                } else {
+                    t(lang, "空槽", "Empty").to_string()
+                };
+                let mut spec_parts = Vec::new();
+                if let Some(ref mt) = dimm.mem_type
+                    && !mt.trim().is_empty()
+                {
+                    spec_parts.push(mt.trim().to_string());
+                }
+                if let Some(speed) = dimm.speed_mts.filter(|&s| s > 0) {
+                    spec_parts.push(format!("{speed} MT/s"));
+                }
+                let spec_right = spec_parts.join(" · ");
+
+                let mut meta_parts = Vec::new();
+                if let Some(ref mfg) = dimm.manufacturer
+                    && !mfg.trim().is_empty()
+                {
+                    meta_parts.push(mfg.trim().to_string());
+                }
+                if let Some(ref pn) = dimm.part_number
+                    && !pn.trim().is_empty()
+                {
+                    meta_parts.push(pn.trim().to_string());
+                }
+                if let Some(ref ff) = dimm.form_factor
+                    && !ff.trim().is_empty()
+                {
+                    meta_parts.push(ff.trim().to_string());
+                }
+                let meta_line = meta_parts.join(" · ");
+
+                let mut row = div()
+                    .px(px(9.0))
+                    .py(px(6.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.stage_bg)
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.5))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .font_family(mono_font_family())
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text_primary)
+                                            .truncate()
+                                            .child(SharedString::from(dimm.slot.clone())),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font_family())
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.mem_violet)
+                                            .flex_shrink_0()
+                                            .child(SharedString::from(cap_str)),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono_font_family())
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_secondary)
+                                    .flex_shrink_0()
+                                    .child(SharedString::from(spec_right)),
+                            ),
+                    );
+
+                if !meta_line.is_empty() {
+                    row = row.child(
+                        div()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.0))
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(SharedString::from(meta_line)),
+                    );
+                }
+
+                dimm_list = dimm_list.child(row);
+            }
+
+            card = card.child(
+                div()
+                    .pt(px(2.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_muted)
+                            .child(t(lang, "DIMM 模组明细", "DIMM Modules")),
+                    )
+                    .child(dimm_list),
+            );
+        }
+
+        card
     }
 
     fn render_gpu_topology_card(
         snapshot: &SystemSnapshot,
+        lang: AppLanguage,
         theme: &ThemePalette,
     ) -> impl IntoElement {
         let mut card = div()
@@ -493,9 +729,13 @@ impl SystemInfoView {
             .flex_col()
             .gap(px(10.0))
             .child(Self::render_card_header(
-                "图形处理器 DRM 拓扑",
+                t(lang, "图形处理器 DRM 拓扑", "GPU DRM Topology"),
                 Some((
-                    format!("{} 块 GPU", snapshot.gpus.len()),
+                    if lang.is_zh() {
+                        format!("{} 块 GPU", snapshot.gpus.len())
+                    } else {
+                        format!("{} GPU", snapshot.gpus.len())
+                    },
                     theme.text_secondary,
                     theme.stage_bg,
                 )),
@@ -511,7 +751,11 @@ impl SystemInfoView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.5))
                     .text_color(theme.text_muted)
-                    .child("未检测到活跃 DRM / sysfs GPU 设备"),
+                    .child(t(
+                        lang,
+                        "未检测到活跃 DRM / sysfs GPU 设备",
+                        "No active DRM / sysfs GPU detected",
+                    )),
             );
         } else {
             for gpu in &snapshot.gpus {
@@ -522,7 +766,11 @@ impl SystemInfoView {
                         format_bytes(gpu.vram_total_bytes)
                     )
                 } else {
-                    format!("共享显存 {}", format_bytes(gpu.vram_used_bytes))
+                    format!(
+                        "{} {}",
+                        t(lang, "共享显存", "Shared VRAM"),
+                        format_bytes(gpu.vram_used_bytes)
+                    )
                 };
 
                 let mut chips = div()
@@ -530,25 +778,55 @@ impl SystemInfoView {
                     .flex_row()
                     .flex_wrap()
                     .items_center()
-                    .gap(px(5.0))
-                    .child(Self::render_chip(
-                        format!("{} · {}", gpu.vendor, gpu.driver),
-                        theme.text_secondary,
-                        theme.surface_high,
-                    ));
+                    .gap(px(5.0));
 
+                if let Some(is_discrete) = gpu.is_discrete {
+                    let (badge, fg, bg) = if is_discrete {
+                        ("dGPU", theme.gpu_emerald, theme.gpu_emerald_fill)
+                    } else {
+                        (
+                            "iGPU",
+                            theme.on_secondary_container,
+                            theme.secondary_container,
+                        )
+                    };
+                    chips = chips.child(Self::render_mono_chip(badge, fg, bg));
+                }
+
+                chips = chips.child(Self::render_chip(
+                    format!("{} · {}", gpu.vendor, gpu.driver),
+                    theme.text_secondary,
+                    theme.surface_high,
+                ));
+
+                if let Some(ref pcie_link) = gpu.pcie_link
+                    && !pcie_link.trim().is_empty()
+                {
+                    chips = chips.child(Self::render_mono_chip(
+                        pcie_link.trim().to_string(),
+                        theme.on_primary_container,
+                        theme.primary_container,
+                    ));
+                }
                 if let Some(temp) = gpu.temp_celsius {
-                    chips = chips.child(Self::render_chip(
+                    chips = chips.child(Self::render_mono_chip(
                         format!("{temp:.0}°C"),
                         theme.text_secondary,
                         theme.surface_high,
                     ));
                 }
                 if let Some(watts) = gpu.power_watts {
-                    chips = chips.child(Self::render_chip(
+                    chips = chips.child(Self::render_mono_chip(
                         format!("{watts:.1}W"),
                         theme.disk_amber,
                         theme.warn_container,
+                    ));
+                }
+                if let Some(rpm) = gpu.fan_rpm {
+                    chips = chips.child(Self::render_mono_chip(
+                        format!("{rpm} RPM"),
+                        theme.net_cyan,
+                        theme.net_cyan_fill,
                     ));
                 }
 
@@ -579,6 +857,7 @@ impl SystemInfoView {
                                 )
                                 .child(
                                     div()
+                                        .font_family(mono_font_family())
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.gpu_emerald)
@@ -589,6 +868,7 @@ impl SystemInfoView {
                         .child(chips)
                         .child(
                             div()
+                                .font_family(mono_font_family())
                                 .text_size(px(10.5))
                                 .text_color(theme.text_muted)
                                 .child(vram_str),
@@ -602,6 +882,7 @@ impl SystemInfoView {
 
     fn render_devices_panel(
         snapshot: &SystemSnapshot,
+        lang: AppLanguage,
         theme: &ThemePalette,
         fill_height: bool,
     ) -> impl IntoElement {
@@ -651,15 +932,33 @@ impl SystemInfoView {
                         theme.primary_container,
                     ));
                 }
+                if let Some(ref iface) = disk.interface
+                    && !iface.trim().is_empty()
+                {
+                    chips = chips.child(Self::render_mono_chip(
+                        iface.trim().to_string(),
+                        theme.on_secondary_container,
+                        theme.secondary_container,
+                    ));
+                }
                 if disk.total_bytes > 0 {
-                    chips = chips.child(Self::render_chip(
+                    chips = chips.child(Self::render_mono_chip(
                         format_bytes(disk.total_bytes),
                         theme.text_secondary,
                         theme.surface_high,
                     ));
                 }
+                if let Some(ref fw) = disk.firmware_rev
+                    && !fw.trim().is_empty()
+                {
+                    chips = chips.child(Self::render_mono_chip(
+                        format!("FW {}", fw.trim()),
+                        theme.text_muted,
+                        theme.surface_high,
+                    ));
+                }
                 if let Some(temp) = disk.temp_celsius {
-                    chips = chips.child(Self::render_chip(
+                    chips = chips.child(Self::render_mono_chip(
                         format!("{temp:.0}°C"),
                         theme.disk_amber,
                         theme.warn_container,
@@ -671,7 +970,7 @@ impl SystemInfoView {
                     } else {
                         (theme.status_healthy, theme.status_healthy_bg)
                     };
-                    chips = chips.child(Self::render_chip(format!("SMART {smart}%"), fg, bg));
+                    chips = chips.child(Self::render_mono_chip(format!("SMART {smart}%"), fg, bg));
                 }
 
                 list = list.child(
@@ -749,10 +1048,37 @@ impl SystemInfoView {
             if let Some(mbps) = nic.link_speed_mbps
                 && mbps > 0
             {
-                chips = chips.child(Self::render_chip(
+                chips = chips.child(Self::render_mono_chip(
                     Self::format_link_speed(mbps),
                     theme.on_primary_container,
                     theme.primary_container,
+                ));
+            }
+            if let Some(ref drv) = nic.driver
+                && !drv.trim().is_empty()
+            {
+                chips = chips.child(Self::render_mono_chip(
+                    drv.trim().to_string(),
+                    theme.on_secondary_container,
+                    theme.secondary_container,
+                ));
+            }
+            if let Some(ref ipv4) = nic.ipv4
+                && !ipv4.trim().is_empty()
+            {
+                chips = chips.child(Self::render_mono_chip(
+                    ipv4.trim().to_string(),
+                    theme.net_cyan,
+                    theme.net_cyan_fill,
+                ));
+            }
+            if let Some(ref mac) = nic.mac_address
+                && !mac.trim().is_empty()
+            {
+                chips = chips.child(Self::render_mono_chip(
+                    mac.trim().to_string(),
+                    theme.text_muted,
+                    theme.surface_high,
                 ));
             }
 
@@ -804,7 +1130,11 @@ impl SystemInfoView {
                     .px(px(4.0))
                     .text_size(px(10.5))
                     .text_color(theme.text_muted)
-                    .child(format!("另有 {virtual_count} 个虚拟网桥 / 隧道接口")),
+                    .child(if lang.is_zh() {
+                        format!("另有 {virtual_count} 个虚拟网桥 / 隧道接口")
+                    } else {
+                        format!("{virtual_count} additional virtual bridge / tunnel interface(s)")
+                    }),
             );
         }
 
@@ -818,13 +1148,25 @@ impl SystemInfoView {
             .flex_col()
             .gap(px(10.0))
             .child(Self::render_card_header(
-                "存储块设备与物理网卡拓扑",
+                t(
+                    lang,
+                    "存储块设备与物理网卡拓扑",
+                    "Storage & Network Topology",
+                ),
                 Some((
-                    format!(
-                        "{} 磁盘 · {} 网卡",
-                        snapshot.disks.len(),
-                        snapshot.networks.iter().filter(|n| !n.is_virtual).count()
-                    ),
+                    if lang.is_zh() {
+                        format!(
+                            "{} 磁盘 · {} 网卡",
+                            snapshot.disks.len(),
+                            snapshot.networks.iter().filter(|n| !n.is_virtual).count()
+                        )
+                    } else {
+                        format!(
+                            "{} Disks · {} NICs",
+                            snapshot.disks.len(),
+                            snapshot.networks.iter().filter(|n| !n.is_virtual).count()
+                        )
+                    },
                     theme.text_secondary,
                     theme.stage_bg,
                 )),
@@ -1030,10 +1372,11 @@ impl Render for SystemInfoView {
         let vh: f32 = viewport.height.into();
         let fill_bottom = vw >= 1040.0 && vh >= 660.0;
 
-        let (theme, snapshot, static_info, build_info, install_kind) = {
+        let (theme, lang, snapshot, static_info, build_info, install_kind) = {
             let state = self.telemetry.read(cx);
             (
                 ThemePalette::from_dark(state.dark_mode),
+                state.resolved_language,
                 state.latest.clone(),
                 state.hub.static_info().clone(),
                 state.hub.build_info(),
@@ -1194,9 +1537,9 @@ impl Render for SystemInfoView {
         };
 
         // 3-Column Core Hardware Topology Row (1120+: 3 cols, 820..1120: 2 cols, <820: 1 col)
-        let cpu_card = Self::render_cpu_topology_card(&static_info, &snapshot, &theme);
-        let mem_card = Self::render_memory_topology_card(&static_info, &snapshot, &theme);
-        let gpu_card = Self::render_gpu_topology_card(&snapshot, &theme);
+        let cpu_card = Self::render_cpu_topology_card(&static_info, &snapshot, lang, &theme);
+        let mem_card = Self::render_memory_topology_card(&static_info, &snapshot, lang, &theme);
+        let gpu_card = Self::render_gpu_topology_card(&snapshot, lang, &theme);
 
         let topology_row = if vw >= 1120.0 {
             div()
@@ -1234,7 +1577,7 @@ impl Render for SystemInfoView {
         };
 
         // Bottom 2-Column Live Device & Full hwmon Sensor Matrix
-        let devices_panel = Self::render_devices_panel(&snapshot, &theme, fill_bottom);
+        let devices_panel = Self::render_devices_panel(&snapshot, lang, &theme, fill_bottom);
         let hwmon_panel = Self::render_hwmon_matrix_panel(&snapshot, &theme, fill_bottom);
 
         if fill_bottom {

@@ -68,25 +68,30 @@ pub enum ChartRefreshMode {
     Eco1Hz,
     /// Smooth 30 FPS oscilloscope streaming with ~5x lower GPU cost than 144Hz.
     Balanced30Hz,
-    /// Ultra-smooth 60 FPS oscilloscope streaming, capped for high-Hz monitors.
-    Smooth60Hz,
+    /// Native display VSync streaming matching the host monitor's refresh rate.
+    #[serde(alias = "smooth60hz")]
+    NativeDisplay,
 }
 
 impl ChartRefreshMode {
-    /// Target animation frame rate, or `None` when charts only redraw on telemetry ticks.
+    /// Target animation frame rate, or `None` when charts redraw on telemetry ticks or native VSync.
     pub const fn target_fps(self) -> Option<u32> {
         match self {
-            Self::Eco1Hz => None,
+            Self::Eco1Hz | Self::NativeDisplay => None,
             Self::Balanced30Hz => Some(30),
-            Self::Smooth60Hz => Some(60),
         }
+    }
+
+    /// Returns `true` when charts should animate at the monitor's native VSync cadence.
+    pub const fn is_native_vsync(self) -> bool {
+        matches!(self, Self::NativeDisplay)
     }
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Eco1Hz => "eco1hz",
             Self::Balanced30Hz => "balanced30hz",
-            Self::Smooth60Hz => "smooth60hz",
+            Self::NativeDisplay => "nativedisplay",
         }
     }
 }
@@ -270,7 +275,7 @@ mod tests {
         for (channel, refresh_mode) in [
             (UpdateChannel::Stable, ChartRefreshMode::Eco1Hz),
             (UpdateChannel::Preview, ChartRefreshMode::Balanced30Hz),
-            (UpdateChannel::Stable, ChartRefreshMode::Smooth60Hz),
+            (UpdateChannel::Stable, ChartRefreshMode::NativeDisplay),
         ] {
             let original = AppSettings {
                 sample_interval_ms: 500,
@@ -329,8 +334,16 @@ mcp_enabled = true
     fn chart_refresh_mode_target_fps_and_default() {
         assert_eq!(ChartRefreshMode::default(), ChartRefreshMode::Eco1Hz);
         assert_eq!(ChartRefreshMode::Eco1Hz.target_fps(), None);
+        assert!(!ChartRefreshMode::Eco1Hz.is_native_vsync());
         assert_eq!(ChartRefreshMode::Balanced30Hz.target_fps(), Some(30));
-        assert_eq!(ChartRefreshMode::Smooth60Hz.target_fps(), Some(60));
+        assert!(!ChartRefreshMode::Balanced30Hz.is_native_vsync());
+        assert_eq!(ChartRefreshMode::NativeDisplay.target_fps(), None);
+        assert!(ChartRefreshMode::NativeDisplay.is_native_vsync());
+
+        // Legacy `smooth60hz` config value must deserialize seamlessly to `NativeDisplay`.
+        let legacy: AppSettings =
+            toml::from_str("chart_refresh_mode = \"smooth60hz\"\n").expect("legacy alias parses");
+        assert_eq!(legacy.chart_refresh_mode, ChartRefreshMode::NativeDisplay);
     }
 
     #[test]

@@ -4,7 +4,8 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use coolview_app::{
-    ActivePage, AppHub, AppLanguage, ChartRefreshMode, ServiceAction, UpdateChannel, UpdateStatus,
+    ActivePage, AppHub, AppLanguage, ChartRefreshMode, InstalledApp, ServiceAction,
+    UninstallResult, UpdateChannel, UpdateStatus,
 };
 use coolview_core::model::{
     FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
@@ -40,6 +41,9 @@ pub struct TelemetryState {
     pub startup_cache: Vec<StartupEntry>,
     pub sockets_cache: Vec<NetworkSocketEntry>,
     pub file_locks_cache: Vec<FileLockMatch>,
+    pub apps_cache: Vec<InstalledApp>,
+    pub apps_loading: bool,
+    pub last_uninstall_result: Option<UninstallResult>,
     pub update_status: UpdateStatus,
     pub status_message: Option<String>,
 }
@@ -76,6 +80,9 @@ impl TelemetryState {
             startup_cache: Vec::new(),
             sockets_cache: Vec::new(),
             file_locks_cache: Vec::new(),
+            apps_cache: Vec::new(),
+            apps_loading: false,
+            last_uninstall_result: None,
             update_status: initial_update_status,
             status_message: None,
         };
@@ -163,9 +170,26 @@ impl TelemetryState {
         }
     }
 
+    /// Returns `true` when the chart should pace frames directly to the monitor's native VSync
+    /// via `window.request_animation_frame()` (60/120/144/240Hz), automatically sleeping when
+    /// unfocused, frozen, not on Performance, or on battery.
+    pub fn chart_uses_native_vsync(&self, window_active: bool) -> bool {
+        if self.active_page != ActivePage::Performance || !window_active || self.effective_frozen()
+        {
+            return false;
+        }
+        let on_ac = self
+            .latest
+            .battery
+            .as_ref()
+            .map(|b| b.on_ac_power)
+            .unwrap_or(true);
+        on_ac && self.hub.settings().chart_refresh_mode.is_native_vsync()
+    }
+
     /// Target chart animation FPS governed by `AppSettings::chart_refresh_mode`:
-    /// Returns `None` (`1Hz` zero-idle mode) whenever `Eco1Hz` is selected,
-    /// not on Performance page, unfocused, frozen, or running on battery power.
+    /// Returns `None` (`1Hz` zero-idle mode or native VSync) whenever `Eco1Hz` or `NativeDisplay`
+    /// is selected, not on Performance page, unfocused, frozen, or running on battery power.
     pub fn chart_target_fps(&self, window_active: bool) -> Option<u32> {
         if self.active_page != ActivePage::Performance || !window_active || self.effective_frozen()
         {
@@ -200,8 +224,67 @@ impl TelemetryState {
         match page {
             ActivePage::Services => self.refresh_services(),
             ActivePage::Diagnostics => self.refresh_sockets(),
+            ActivePage::Apps if self.apps_cache.is_empty() && !self.apps_loading => {
+                self.refresh_apps_async(cx);
+            }
             _ => {}
         }
+        cx.notify();
+    }
+
+    pub fn refresh_apps_async(&mut self, cx: &mut Context<Self>) {
+        if self.apps_loading {
+            return;
+        }
+        self.apps_loading = true;
+        let hub = self.hub.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let apps = cx
+                .background_executor()
+                .spawn(async move { hub.list_installed_apps() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.apps_cache = apps;
+                state.apps_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn uninstall_app_async(
+        &mut self,
+        app: InstalledApp,
+        remove_residuals: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.apps_loading = true;
+        self.last_uninstall_result = None;
+        let hub = self.hub.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let (result, refreshed) = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = hub.uninstall_app(&app, remove_residuals);
+                    let list = if res.success {
+                        Some(hub.list_installed_apps())
+                    } else {
+                        None
+                    };
+                    (res, list)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if let Some(list) = refreshed {
+                    state.apps_cache = list;
+                }
+                state.apps_loading = false;
+                state.last_uninstall_result = Some(result);
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 

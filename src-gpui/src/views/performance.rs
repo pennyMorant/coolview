@@ -1863,6 +1863,7 @@ impl Render for PerformanceView {
             snapshot,
             static_info,
             is_frozen,
+            native_vsync,
             target_fps,
             subframe_phase,
             scrub_inspection,
@@ -1877,6 +1878,7 @@ impl Render for PerformanceView {
             let snapshot = state.latest.clone();
             let static_info = state.hub.static_info().clone();
             let is_frozen = state.effective_frozen();
+            let native_vsync = state.chart_uses_native_vsync(window_active);
             let target_fps = state.chart_target_fps(window_active);
             let subframe_phase = state.subframe_phase();
             let now_ms = snapshot.timestamp_ms;
@@ -1900,6 +1902,7 @@ impl Render for PerformanceView {
                 snapshot,
                 static_info,
                 is_frozen,
+                native_vsync,
                 target_fps,
                 subframe_phase,
                 scrub_inspection,
@@ -1911,7 +1914,7 @@ impl Render for PerformanceView {
             )
         };
 
-        let high_refresh = target_fps.is_some();
+        let high_refresh = native_vsync || target_fps.is_some();
         let can_animate = window_active && !is_frozen;
 
         if snapshot.timestamp_ms != self.last_snapshot_ts {
@@ -2487,10 +2490,13 @@ impl Render for PerformanceView {
         let bounds_for_move = self.chart_bounds.clone();
 
         let refresh_chip = Self::render_chip(
-            match target_fps {
-                Some(60) => "🚀 60Hz",
-                Some(30) => "⚡ 30Hz",
-                _ => "🍃 1Hz 零唤醒",
+            if native_vsync {
+                "🖥 VSync"
+            } else {
+                match target_fps {
+                    Some(30) => "⚡ 30Hz",
+                    _ => "🍃 1Hz 零唤醒",
+                }
             },
             if high_refresh {
                 theme.status_healthy
@@ -2645,13 +2651,17 @@ impl Render for PerformanceView {
             }
         };
 
-        // Strict Frame-Paced Zero-Idle Budget
+        // Strict Frame-Paced / Native Display VSync Zero-Idle Budget
         if can_animate {
-            if let Some(fps) = target_fps {
+            if native_vsync {
+                self.frame_pace_task = None;
+                window.request_animation_frame();
+            } else if let Some(fps) = target_fps {
                 let frame_ms = (1000 / u64::from(fps.max(1))).clamp(16, 33);
                 self.schedule_paced_frame(frame_ms, cx);
             } else if morph_in_progress {
-                self.schedule_paced_frame(33, cx);
+                self.frame_pace_task = None;
+                window.request_animation_frame();
             } else {
                 self.frame_pace_task = None;
             }

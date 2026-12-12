@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use coolview_app::{ActivePage, AppHub, AppLanguage, UpdateStatus};
-use coolview_view_logic::ProcessScopeFilter;
+use coolview_view_logic::{MetricKind, ProcessScopeFilter};
 use gpui_kit::{
     AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString,
@@ -20,25 +20,10 @@ use crate::theme::{
 use crate::tray::TrayCapabilities;
 use crate::update_popover::{UpdatePopoverAction, render_update_popover};
 use crate::views::{
-    SystemInfoView, diagnostics::DiagnosticsView, performance::PerformanceView,
+    SystemInfoView, apps::AppsView, diagnostics::DiagnosticsView, performance::PerformanceView,
     processes::ProcessesView, services::ServicesView,
 };
 use crate::widgets::brand_logo::brand_logo;
-use crate::widgets::micro_bar::full_width_bar;
-
-/// Extract the first two dot-separated kernel segments (e.g. `"6.13.4-zen"` -> `"6.13"`).
-fn short_kernel(kernel: &str) -> String {
-    let trimmed = kernel.trim();
-    if trimmed.is_empty() {
-        return "linux".to_string();
-    }
-    let mut parts = trimmed.split('.');
-    match (parts.next(), parts.next()) {
-        (Some(major), Some(minor)) => format!("{major}.{minor}"),
-        (Some(major), None) => major.to_string(),
-        _ => trimmed.to_string(),
-    }
-}
 
 /// Format sampling interval in milliseconds as a concise human label (`1s`, `0.5s`, `2s`).
 fn format_sample_pace(ms: u64) -> String {
@@ -56,15 +41,15 @@ fn format_sample_pace(ms: u64) -> String {
 }
 
 /// Root desktop workspace shell implementing Coolview's Original "Lumen Deck / 光幕舱" design:
-/// - Outer architectural shell (`theme.shell_bg`) with inset frame
+/// - Outer architectural shell (`theme.shell_bg`) with flush `42px` frameless window topbar
 /// - Left Inset Control Spine (`216px` expanded, collapsible to `68px` Icon Spine via user toggle
-///   or auto-collapse when `vw < 900px`) with MD3 full-stadium nav pills and Linux PSI Capsule
+///   or auto-collapse when `vw < 900px`) with MD3 full-stadium nav pills and Live Health Pulse capsule
 /// - Right Recessed Elevated Main Stage Sheet (`theme.stage_bg`, `SHAPE_SHEET = 18px`)
-/// - Integrated `48px` Stage Topbar with CSD drag zone, contextual search pill, and Linux CSD (`─ □ ✕`)
 pub struct WorkspaceView {
     telemetry: TelemetryEntity,
     processes_view: Entity<ProcessesView>,
     performance_view: Entity<PerformanceView>,
+    apps_view: Entity<AppsView>,
     services_view: Entity<ServicesView>,
     diagnostics_view: Entity<DiagnosticsView>,
     system_info_view: Entity<SystemInfoView>,
@@ -96,6 +81,7 @@ impl WorkspaceView {
 
         let processes_view = cx.new(|_| ProcessesView::new(telemetry.clone()));
         let performance_view = cx.new(|_| PerformanceView::new(telemetry.clone()));
+        let apps_view = cx.new(|_| AppsView::new(telemetry.clone()));
         let services_view = cx.new(|_| ServicesView::new(telemetry.clone()));
         let diagnostics_view = cx.new(|_| DiagnosticsView::new(telemetry.clone()));
         let system_info_view = cx.new(|_| SystemInfoView::new(telemetry.clone()));
@@ -165,6 +151,7 @@ impl WorkspaceView {
             telemetry,
             processes_view,
             performance_view,
+            apps_view,
             services_view,
             diagnostics_view,
             system_info_view,
@@ -186,6 +173,11 @@ impl WorkspaceView {
 
     fn search_placeholder(page: ActivePage, lang: AppLanguage) -> &'static str {
         match page {
+            ActivePage::Apps => t(
+                lang,
+                "搜索已安装应用或包名…",
+                "Search installed apps or packages…",
+            ),
             ActivePage::Services => t(lang, "搜索服务名或自启项…", "Filter services or autostart…"),
             ActivePage::Diagnostics => t(
                 lang,
@@ -314,6 +306,8 @@ impl WorkspaceView {
         let q = self.search_query.clone();
         self.processes_view
             .update(cx, |v, cx| v.set_search(q.clone(), cx));
+        self.apps_view
+            .update(cx, |v, cx| v.set_search(q.clone(), cx));
         self.services_view
             .update(cx, |v, cx| v.set_search(q.clone(), cx));
         self.diagnostics_view
@@ -336,7 +330,10 @@ impl WorkspaceView {
         if ctrl_or_cmd && key.eq_ignore_ascii_case("f") {
             let search_visible = matches!(
                 self.telemetry.read(cx).active_page,
-                ActivePage::Processes | ActivePage::Services | ActivePage::Diagnostics
+                ActivePage::Processes
+                    | ActivePage::Apps
+                    | ActivePage::Services
+                    | ActivePage::Diagnostics
             );
             if search_visible && !self.palette_open && !self.settings_open {
                 self.search_input
@@ -367,8 +364,9 @@ impl WorkspaceView {
                 "1" => Some(ActivePage::Processes),
                 "2" => Some(ActivePage::Performance),
                 "3" => Some(ActivePage::SystemInfo),
-                "4" => Some(ActivePage::Services),
-                "5" => Some(ActivePage::Diagnostics),
+                "4" => Some(ActivePage::Apps),
+                "5" => Some(ActivePage::Services),
+                "6" => Some(ActivePage::Diagnostics),
                 _ => None,
             };
             if let Some(page) = target_page {
@@ -402,7 +400,10 @@ impl WorkspaceView {
 
         let search_visible = matches!(
             self.telemetry.read(cx).active_page,
-            ActivePage::Processes | ActivePage::Services | ActivePage::Diagnostics
+            ActivePage::Processes
+                | ActivePage::Apps
+                | ActivePage::Services
+                | ActivePage::Diagnostics
         );
         let search_is_focused = self
             .search_input
@@ -428,42 +429,60 @@ impl WorkspaceView {
         }
     }
 
-    fn render_psi_bar_row(
+    #[allow(clippy::too_many_arguments)]
+    fn render_pulse_row(
+        id: &'static str,
         label: &'static str,
-        pct: f32,
-        fill_color: Hsla,
+        value: String,
+        accent: Hsla,
         theme: &ThemePalette,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
+        let hover_bg = theme.row_hover;
+        let text_primary = theme.text_primary;
         div()
+            .id(id)
+            .h(px(24.0))
+            .px(px(6.0))
+            .mx(px(-6.0))
+            .rounded(px(SHAPE_SM))
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+            .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(7.0))
+            .justify_between()
+            .gap(px(6.0))
             .child(
                 div()
-                    .w(px(28.0))
                     .flex_shrink_0()
-                    .font_family(mono_font_family())
-                    .text_size(px(10.5))
-                    .text_color(theme.text_secondary)
-                    .child(label),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(accent))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_secondary)
+                            .child(label),
+                    ),
             )
-            .child(div().flex_1().min_w_0().child(full_width_bar(
-                (pct / 100.0).clamp(0.0, 1.0),
-                fill_color,
-                theme.shell_bg,
-                4.0,
-            )))
             .child(
                 div()
-                    .w(px(36.0))
-                    .flex_shrink_0()
+                    .flex_1()
+                    .min_w_0()
                     .flex()
                     .justify_end()
                     .font_family(mono_font_family())
                     .text_size(px(10.5))
-                    .text_color(theme.text_secondary)
-                    .child(format!("{pct:.1}%")),
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .truncate()
+                    .child(SharedString::from(value)),
             )
     }
 
@@ -481,26 +500,16 @@ impl WorkspaceView {
         let sample_interval_ms = state.sample_interval_ms;
         let settings_open = self.settings_open;
         let snapshot = state.latest.clone();
-        let static_info = state.hub.static_info();
+        let apps_count = state.apps_cache.len();
         let services_count = state.services_cache.len();
         let sockets_count = state.sockets_cache.len();
 
         let collapsed = self.spine_collapsed || vw < 900.0;
 
-        let host_label = if static_info.hostname.trim().is_empty() {
-            "localhost"
-        } else {
-            static_info.hostname.trim()
-        };
-        let host_kernel = format!(
-            "{host_label} · {}",
-            short_kernel(&static_info.kernel_version)
-        );
-
         let phys_nics_count = snapshot.networks.iter().filter(|n| !n.is_virtual).count();
         let hw_device_count = 2 + snapshot.gpus.len() + snapshot.disks.len() + phys_nics_count;
 
-        let nav_items: [(ActivePage, &'static str, &'static str, Option<usize>); 5] = [
+        let nav_items: [(ActivePage, &'static str, &'static str, Option<usize>); 6] = [
             (
                 ActivePage::Processes,
                 "◉",
@@ -520,6 +529,12 @@ impl WorkspaceView {
                 None,
             ),
             (
+                ActivePage::Apps,
+                "⊞",
+                t(lang, "应用卸载", "Apps"),
+                (apps_count > 0).then_some(apps_count),
+            ),
+            (
                 ActivePage::Services,
                 "⚙",
                 t(lang, "服务与自启", "Services"),
@@ -533,18 +548,19 @@ impl WorkspaceView {
             ),
         ];
 
-        // Linux PSI pressure telemetry
+        // Live Health Pulse metrics + Silent PSI Guard
         let cpu_psi = snapshot.psi.cpu_some_avg10;
         let mem_psi = snapshot.psi.mem_some_avg10;
         let io_psi = snapshot.psi.io_some_avg10;
         let max_psi = cpu_psi.max(mem_psi).max(io_psi);
+        let psi_stalled = max_psi >= 1.0;
         let (psi_label, psi_fg, psi_bg) = if max_psi >= 15.0 {
             (
                 t(lang, "严重阻塞", "Stalled"),
                 theme.status_critical,
                 theme.status_critical_bg,
             )
-        } else if max_psi >= 3.0 {
+        } else if psi_stalled {
             (
                 t(lang, "轻度压力", "Pressure"),
                 theme.status_warning,
@@ -556,6 +572,39 @@ impl WorkspaceView {
                 theme.status_healthy,
                 theme.status_healthy_bg,
             )
+        };
+
+        let cpu_pulse_value = match (snapshot.cpu.temp_celsius, snapshot.cpu.power_watts) {
+            (Some(temp), Some(watts)) => format!("{temp:.0}°C · {watts:.0}W"),
+            (Some(temp), None) => format!("{temp:.0}°C · {:.0}%", snapshot.cpu.total_pct),
+            (None, Some(watts)) => format!("{:.0}% · {watts:.0}W", snapshot.cpu.total_pct),
+            (None, None) => format!("{:.0}%", snapshot.cpu.total_pct),
+        };
+
+        let gpu_pulse_value = match snapshot.gpus.first() {
+            Some(gpu) => match (gpu.temp_celsius, gpu.power_watts) {
+                (Some(temp), Some(watts)) => format!("{temp:.0}°C · {watts:.0}W"),
+                (Some(temp), None) => format!("{temp:.0}°C · {:.0}%", gpu.busy_pct),
+                (None, Some(watts)) => format!("{:.0}% · {watts:.0}W", gpu.busy_pct),
+                (None, None) => format!("{:.0}%", gpu.busy_pct),
+            },
+            None => "—".to_string(),
+        };
+
+        let mem_pct = if snapshot.memory.total_bytes > 0 {
+            (snapshot.memory.used_bytes as f32 / snapshot.memory.total_bytes as f32 * 100.0)
+                .clamp(0.0, 100.0)
+        } else {
+            0.0
+        };
+        let load_mem_value = format!("{:.2} · {mem_pct:.0}%", snapshot.cpu.load_avg[0]);
+
+        let collapsed_pulse_text = if psi_stalled {
+            format!("{max_psi:.0}%")
+        } else if let Some(temp) = snapshot.cpu.temp_celsius {
+            format!("{temp:.0}°")
+        } else {
+            format!("{:.0}%", snapshot.cpu.total_pct)
         };
 
         let hover_bg = theme.row_hover;
@@ -571,35 +620,21 @@ impl WorkspaceView {
                 .flex_shrink_0()
                 .h_full()
                 .px(px(8.0))
-                .pt(px(8.0))
-                .pb(px(6.0))
+                .pt(px(2.0))
+                .pb(px(2.0))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_between()
-                .gap(px(14.0))
-                // Top: clickable brand logo + compact command trigger + 5 icon pills
+                .gap(px(12.0))
+                // Top: compact command trigger + 6 icon pills
                 .child(
                     div()
                         .w_full()
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(12.0))
-                        .child(
-                            div()
-                                .id("spine-brand-toggle-collapsed")
-                                .h(px(38.0))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .cursor_pointer()
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.spine_collapsed = !this.spine_collapsed;
-                                    cx.notify();
-                                }))
-                                .child(brand_logo(28.0)),
-                        )
+                        .gap(px(10.0))
                         .child(
                             div()
                                 .id("spine-cmd-trigger-collapsed")
@@ -672,7 +707,7 @@ impl WorkspaceView {
                                 )),
                         ),
                 )
-                // Bottom compact vertical stack: PSI status dot chip, ●/⏸ circle, ☀/☾, ⚙
+                // Bottom compact vertical stack: live pulse chip, ●/⏸ circle, ☀/☾, ⚙
                 .child(
                     div()
                         .flex()
@@ -681,15 +716,27 @@ impl WorkspaceView {
                         .gap(px(6.0))
                         .child(
                             div()
-                                .id("spine-psi-dot-chip")
+                                .id("spine-pulse-dot-chip")
                                 .h(px(22.0))
                                 .px(px(6.0))
                                 .rounded(px(SHAPE_SM))
                                 .bg(psi_bg)
+                                .cursor_pointer()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(4.0))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if psi_stalled {
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.set_active_page(ActivePage::Diagnostics, cx)
+                                        });
+                                    } else {
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.open_performance_metric(MetricKind::Cpu, cx)
+                                        });
+                                    }
+                                }))
                                 .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(psi_fg))
                                 .child(
                                     div()
@@ -697,7 +744,7 @@ impl WorkspaceView {
                                         .text_size(px(9.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(psi_fg)
-                                        .child(format!("{max_psi:.0}%")),
+                                        .child(SharedString::from(collapsed_pulse_text)),
                                 ),
                         )
                         .child(
@@ -788,9 +835,19 @@ impl WorkspaceView {
         }
 
         let pace_label = if is_frozen {
-            "⏸ 已冻结".to_string()
+            t(lang, "⏸ 已冻结", "⏸ Frozen").to_string()
         } else {
-            format!("● {} 实时", format_sample_pace(sample_interval_ms))
+            format!(
+                "● {} {}",
+                format_sample_pace(sample_interval_ms),
+                t(lang, "实时", "Live")
+            )
+        };
+
+        let psi_alert_text = if lang == AppLanguage::ZhCn {
+            format!("⚠ PSI 阻塞 {max_psi:.1}% · 点击排查")
+        } else {
+            format!("⚠ PSI Stall {max_psi:.1}% · Inspect")
         };
 
         // Expanded 216px Inset Control Spine
@@ -799,93 +856,19 @@ impl WorkspaceView {
             .flex_shrink_0()
             .h_full()
             .px(px(12.0))
-            .pt(px(8.0))
-            .pb(px(6.0))
+            .pt(px(2.0))
+            .pb(px(2.0))
             .flex()
             .flex_col()
             .justify_between()
-            .gap(px(14.0))
-            // Top section: Brand bar + Raycast Quick Command Trigger + 5 MD3 Full-Stadium Nav Pills
+            .gap(px(12.0))
+            // Top section: Raycast Quick Command Trigger + 6 MD3 Full-Stadium Nav Pills
             .child(
                 div()
                     .w_full()
                     .flex()
                     .flex_col()
-                    .gap(px(14.0))
-                    // Brand bar
-                    .child(
-                        div()
-                            .h(px(38.0))
-                            .px(px(4.0))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(10.0))
-                                    .child(
-                                        div()
-                                            .id("spine-brand-toggle")
-                                            .flex_shrink_0()
-                                            .cursor_pointer()
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.spine_collapsed = !this.spine_collapsed;
-                                                cx.notify();
-                                            }))
-                                            .child(brand_logo(28.0)),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_col()
-                                            .child(
-                                                div()
-                                                    .text_size(px(14.5))
-                                                    .font_weight(FontWeight::BOLD)
-                                                    .text_color(theme.text_primary)
-                                                    .truncate()
-                                                    .child("Coolview"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_family(mono_font_family())
-                                                    .text_size(px(10.5))
-                                                    .text_color(theme.text_muted)
-                                                    .truncate()
-                                                    .child(SharedString::from(host_kernel)),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id("spine-collapse-btn")
-                                    .flex_shrink_0()
-                                    .w(px(30.0))
-                                    .h(px(30.0))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(13.0))
-                                    .text_color(theme.text_secondary)
-                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.spine_collapsed = true;
-                                        cx.notify();
-                                    }))
-                                    .child("⇤"),
-                            ),
-                    )
+                    .gap(px(10.0))
                     // Raycast-style Quick Command Trigger pill
                     .child(
                         div()
@@ -931,7 +914,7 @@ impl WorkspaceView {
                                     .child("Ctrl K"),
                             ),
                     )
-                    // 5 MD3 Full-Stadium Navigation Pills
+                    // 6 MD3 Full-Stadium Navigation Pills
                     .child(div().w_full().flex().flex_col().gap(px(4.0)).children(
                         nav_items.into_iter().enumerate().map(
                             |(idx, (page, icon, label, count))| {
@@ -943,7 +926,7 @@ impl WorkspaceView {
                                 };
                                 div()
                                     .id(("spine-nav-item", idx))
-                                    .h(px(40.0))
+                                    .h(px(38.0))
                                     .px(px(14.0))
                                     .rounded_full()
                                     .cursor_pointer()
@@ -1020,7 +1003,7 @@ impl WorkspaceView {
                         ),
                     )),
             )
-            // Bottom: Coolview Signature "Linux PSI & Thermal Capsule"
+            // Bottom: Coolview Signature "Live Health Pulse" Capsule + Silent PSI Guard
             .child(
                 div()
                     .w_full()
@@ -1029,7 +1012,7 @@ impl WorkspaceView {
                     .p(px(12.0))
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
+                    .gap(px(8.0))
                     // Capsule Header
                     .child(
                         div()
@@ -1043,7 +1026,7 @@ impl WorkspaceView {
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_secondary)
-                                    .child(t(lang, "内核 PSI 压力舱", "Kernel PSI Capsule")),
+                                    .child(t(lang, "系统脉搏", "System Pulse")),
                             )
                             .child(
                                 div()
@@ -1061,31 +1044,76 @@ impl WorkspaceView {
                                     .child(psi_label),
                             ),
                     )
-                    // 3 Compact Horizontal PSI Bars (CPU / MEM / I/O)
+                    // 3 Clickable Live Health Pulse Rows (CPU / GPU / Load & Mem)
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
-                            .child(Self::render_psi_bar_row(
+                            .gap(px(2.0))
+                            .child(Self::render_pulse_row(
+                                "pulse-row-cpu",
                                 "CPU",
-                                cpu_psi,
+                                cpu_pulse_value,
                                 theme.cpu_blue,
                                 theme,
+                                cx,
+                                |this, cx| {
+                                    this.telemetry.update(cx, |s, cx| {
+                                        s.open_performance_metric(MetricKind::Cpu, cx)
+                                    });
+                                },
                             ))
-                            .child(Self::render_psi_bar_row(
-                                "MEM",
-                                mem_psi,
+                            .child(Self::render_pulse_row(
+                                "pulse-row-gpu",
+                                "GPU",
+                                gpu_pulse_value,
+                                theme.gpu_emerald,
+                                theme,
+                                cx,
+                                |this, cx| {
+                                    this.telemetry.update(cx, |s, cx| {
+                                        s.open_performance_metric(MetricKind::Gpu, cx)
+                                    });
+                                },
+                            ))
+                            .child(Self::render_pulse_row(
+                                "pulse-row-load-mem",
+                                t(lang, "负载 / 内存", "Load / Mem"),
+                                load_mem_value,
                                 theme.mem_violet,
                                 theme,
-                            ))
-                            .child(Self::render_psi_bar_row(
-                                "I/O",
-                                io_psi,
-                                theme.disk_amber,
-                                theme,
+                                cx,
+                                |this, cx| {
+                                    this.telemetry.update(cx, |s, cx| {
+                                        s.set_active_page(ActivePage::SystemInfo, cx)
+                                    });
+                                },
                             )),
                     )
+                    // Silent PSI Guard: revealed ONLY when actual kernel stall occurs (max_psi >= 1.0%)
+                    .children(psi_stalled.then(|| {
+                        div()
+                            .id("pulse-psi-alert")
+                            .w_full()
+                            .px(px(8.0))
+                            .py(px(5.0))
+                            .rounded(px(SHAPE_SM))
+                            .bg(psi_bg)
+                            .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(psi_fg)
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.set_active_page(ActivePage::Diagnostics, cx)
+                                });
+                            }))
+                            .child(SharedString::from(psi_alert_text))
+                    }))
                     // Bottom controls row: pace_pill + ☀/☾ + ⚙
                     .child(
                         div()
@@ -1190,7 +1218,7 @@ impl WorkspaceView {
             )
     }
 
-    fn render_stage_topbar(
+    fn render_window_topbar(
         &self,
         vw: f32,
         theme: &ThemePalette,
@@ -1201,18 +1229,23 @@ impl WorkspaceView {
         let lang = state.resolved_language;
         let update_popover_open = self.update_popover_open;
         let update_status = state.update_status.clone();
+        let collapsed = self.spine_collapsed || vw < 900.0;
 
         let page_title = match active_page {
             ActivePage::Processes => t(lang, "进程矩阵", "Processes"),
             ActivePage::Performance => t(lang, "硬件透视", "Hardware Lens"),
             ActivePage::SystemInfo => t(lang, "整机拓扑与温控", "System & Thermals"),
+            ActivePage::Apps => t(lang, "应用卸载", "Apps"),
             ActivePage::Services => t(lang, "服务与自启", "Services & Autostart"),
             ActivePage::Diagnostics => t(lang, "端口与文件锁", "Ports & File Locks"),
         };
 
         let show_search = matches!(
             active_page,
-            ActivePage::Processes | ActivePage::Services | ActivePage::Diagnostics
+            ActivePage::Processes
+                | ActivePage::Apps
+                | ActivePage::Services
+                | ActivePage::Diagnostics
         );
         let search_w = if vw >= 1200.0 {
             256.0
@@ -1228,54 +1261,167 @@ impl WorkspaceView {
         let danger_bg = theme.err_container;
         let danger_fg = theme.danger;
 
+        let left_brand_zone = if collapsed {
+            div()
+                .w(px(68.0))
+                .flex_shrink_0()
+                .h_full()
+                .px(px(8.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_center()
+                .gap(px(4.0))
+                .child(
+                    div()
+                        .id("topbar-brand-collapsed")
+                        .flex_shrink_0()
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.spine_collapsed = !this.spine_collapsed;
+                            cx.notify();
+                        }))
+                        .child(brand_logo(24.0)),
+                )
+                .child(
+                    div()
+                        .id("topbar-expand-spine-btn")
+                        .flex_shrink_0()
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_secondary)
+                        .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.spine_collapsed = false;
+                            cx.notify();
+                        }))
+                        .child("⇥"),
+                )
+        } else {
+            div()
+                .w(px(216.0))
+                .flex_shrink_0()
+                .h_full()
+                .pl(px(16.0))
+                .pr(px(12.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("topbar-brand-drag")
+                        .flex_1()
+                        .min_w_0()
+                        .h_full()
+                        .window_control_area(WindowControlArea::Drag)
+                        .on_mouse_down(MouseButton::Left, |_, window, _| {
+                            window.start_window_move();
+                        })
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(div().flex_shrink_0().child(brand_logo(24.0)))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .truncate()
+                                .child("Coolview"),
+                        ),
+                )
+                .child(
+                    div()
+                        .id("topbar-collapse-spine-btn")
+                        .flex_shrink_0()
+                        .w(px(28.0))
+                        .h(px(28.0))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.5))
+                        .text_color(theme.text_secondary)
+                        .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.spine_collapsed = true;
+                            cx.notify();
+                        }))
+                        .child("⇤"),
+                )
+        };
+
         div()
-            .h(px(48.0))
+            .w_full()
+            .h(px(42.0))
             .flex_shrink_0()
-            .pl(px(20.0))
-            .pr(px(12.0))
-            .border_b_1()
-            .border_color(theme.border_subtle)
+            .bg(theme.shell_bg)
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(12.0))
-            // Left: Current workspace title
+            // Left: Brand + Spine collapse/expand aligned with Spine width (216px / 68px)
+            .child(left_brand_zone)
+            // Center: Page title + draggable Linux CSD zone
             .child(
                 div()
-                    .flex_shrink_0()
-                    .text_size(px(16.0))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.text_primary)
-                    .whitespace_nowrap()
-                    .child(page_title),
-            )
-            // Center: Guaranteed draggable Linux CSD zone
-            .child(
-                div()
-                    .id("stage-topbar-drag")
                     .flex_1()
-                    .min_w(px(48.0))
+                    .min_w_0()
                     .h_full()
-                    .window_control_area(WindowControlArea::Drag)
-                    .on_mouse_down(MouseButton::Left, |_, window, _| {
-                        window.start_window_move();
-                    }),
+                    .pl(px(6.0))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .whitespace_nowrap()
+                            .child(page_title),
+                    )
+                    .child(
+                        div()
+                            .id("window-topbar-drag")
+                            .flex_1()
+                            .min_w(px(48.0))
+                            .h_full()
+                            .window_control_area(WindowControlArea::Drag)
+                            .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                window.start_window_move();
+                            }),
+                    ),
             )
-            // Right: Contextual Search Pill + Optional Update Pill + Linux CSD Controls (─ □ ✕)
+            // Right: Contextual Search Pill + Optional Update Pill + Flush Linux CSD Controls (─ □ ✕)
             .child(
                 div()
                     .flex_shrink_0()
+                    .h_full()
+                    .pr(px(6.0))
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
-                    // Contextual Search Pill (Processes, Services, Diagnostics only)
+                    // Contextual Search Pill (Processes, Apps, Services, Diagnostics)
                     .children(show_search.then(|| {
                         let has_query = !self.search_query.is_empty();
                         div()
                             .id("stage-search-pill")
-                            .h(px(32.0))
+                            .h(px(30.0))
                             .w(px(search_w))
                             .px(px(12.0))
                             .rounded_full()
@@ -1392,7 +1538,7 @@ impl WorkspaceView {
                         pill_meta.map(|(label, fg, bg)| {
                             div()
                                 .id("stage-update-pill")
-                                .h(px(28.0))
+                                .h(px(26.0))
                                 .px(px(11.0))
                                 .rounded_full()
                                 .cursor_pointer()
@@ -1414,12 +1560,9 @@ impl WorkspaceView {
                                 .child(SharedString::from(label))
                         })
                     })
-                    // Top-Right Linux Modern CSD Window Controls ONLY (Minimize ─, Maximize □, Close ✕)
+                    // Flush Top-Right Linux CSD Window Controls (Minimize ─, Maximize □, Close ✕)
                     .child(
                         div()
-                            .pl(px(8.0))
-                            .border_l_1()
-                            .border_color(theme.border_subtle)
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1519,6 +1662,7 @@ impl Render for WorkspaceView {
         let page_body = match active_page {
             ActivePage::Processes => div().size_full().child(self.processes_view.clone()),
             ActivePage::Performance => div().size_full().child(self.performance_view.clone()),
+            ActivePage::Apps => div().size_full().child(self.apps_view.clone()),
             ActivePage::Services => div().size_full().child(self.services_view.clone()),
             ActivePage::Diagnostics => div().size_full().child(self.diagnostics_view.clone()),
             ActivePage::SystemInfo => div().size_full().child(self.system_info_view.clone()),
@@ -1538,27 +1682,34 @@ impl Render for WorkspaceView {
             .font_family(ui_font_family())
             .text_color(theme.text_primary)
             .flex()
-            .flex_row()
-            .py(px(8.0))
-            .pr(px(8.0))
+            .flex_col()
             .on_key_down(cx.listener(Self::handle_key_down))
-            // Left Inset Control Spine (216px -> 68px)
-            .child(self.render_spine(vw, &theme, cx))
-            // Right Recessed Elevated Main Stage Sheet (SHAPE_SHEET = 18px)
+            // Top: Full-width flush 42px frameless window topbar (directly on shell_bg)
+            .child(self.render_window_topbar(vw, &theme, cx))
+            // Bottom: Left Inset Control Spine + Right Elevated Stage Sheet
             .child(
                 div()
                     .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .bg(theme.stage_bg)
-                    .rounded(px(SHAPE_SHEET))
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .overflow_hidden()
+                    .min_h_0()
                     .flex()
-                    .flex_col()
-                    .child(self.render_stage_topbar(vw, &theme, cx))
-                    .child(div().flex_1().min_h_0().overflow_hidden().child(page_body)),
+                    .flex_row()
+                    .pr(px(8.0))
+                    .pb(px(8.0))
+                    // Left Inset Control Spine (216px -> 68px)
+                    .child(self.render_spine(vw, &theme, cx))
+                    // Right Recessed Elevated Main Stage Sheet (SHAPE_SHEET = 18px)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .bg(theme.stage_bg)
+                            .rounded(px(SHAPE_SHEET))
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .overflow_hidden()
+                            .child(page_body),
+                    ),
             );
 
         if self.update_popover_open {

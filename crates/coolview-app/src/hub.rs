@@ -17,6 +17,10 @@ use coolview_core::model::{
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
 
+use crate::apps::{
+    InstalledApp, UninstallResult, scan_installed_apps_with_mode,
+    uninstall_app as run_app_uninstall,
+};
 use crate::history_storage::{
     DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence, PERSISTENT_HISTORY_MIN_CAPACITY,
 };
@@ -40,6 +44,7 @@ pub enum ServiceAction {
 
 /// Central application hub shared by the GPUI frontend and the optional MCP stdio server.
 pub struct AppHub {
+    force_mock: bool,
     static_info: HostStaticInfo,
     build_info: BuildInfo,
     install_kind: InstallKind,
@@ -118,6 +123,7 @@ impl AppHub {
         };
 
         let hub = Arc::new(Self {
+            force_mock,
             static_info,
             build_info,
             install_kind,
@@ -388,6 +394,14 @@ impl AppHub {
     pub fn find_file_locks(&self, target: &Path) -> CoreResult<Vec<FileLockMatch>> {
         let guard = self.lock_backend()?;
         guard.find_file_locks(target)
+    }
+
+    pub fn list_installed_apps(&self) -> Vec<InstalledApp> {
+        scan_installed_apps_with_mode(self.force_mock)
+    }
+
+    pub fn uninstall_app(&self, app: &InstalledApp, remove_residuals: bool) -> UninstallResult {
+        run_app_uninstall(app, remove_residuals)
     }
 
     pub fn control_service(

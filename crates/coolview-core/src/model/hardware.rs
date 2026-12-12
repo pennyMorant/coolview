@@ -1,5 +1,16 @@
 use serde::{Deserialize, Serialize};
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryDimmInfo {
+    pub slot: String,
+    pub size_bytes: u64,
+    pub mem_type: Option<String>,
+    pub speed_mts: Option<u32>,
+    pub manufacturer: Option<String>,
+    pub part_number: Option<String>,
+    pub form_factor: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HostStaticInfo {
     pub hostname: String,
@@ -11,7 +22,17 @@ pub struct HostStaticInfo {
     pub total_memory_bytes: u64,
     pub display_session: String,
     #[serde(default)]
+    pub cpu_l1_cache_bytes: Option<u64>,
+    #[serde(default)]
+    pub cpu_l2_cache_bytes: Option<u64>,
+    #[serde(default)]
     pub cpu_l3_cache_bytes: Option<u64>,
+    #[serde(default)]
+    pub cpu_max_freq_mhz: Option<u32>,
+    #[serde(default)]
+    pub cpu_governor: Option<String>,
+    #[serde(default)]
+    pub cpu_features: Vec<String>,
     #[serde(default)]
     pub motherboard: Option<String>,
     #[serde(default)]
@@ -20,6 +41,10 @@ pub struct HostStaticInfo {
     pub bios_date: Option<String>,
     #[serde(default)]
     pub memory_spec: Option<String>,
+    #[serde(default)]
+    pub memory_slots_total: Option<usize>,
+    #[serde(default)]
+    pub memory_dimms: Vec<MemoryDimmInfo>,
 }
 
 /// Linux Pressure Stall Information (/proc/pressure/{cpu,memory,io}).
@@ -92,6 +117,12 @@ pub struct GpuSnapshot {
     pub vram_total_bytes: u64,
     pub temp_celsius: Option<f32>,
     pub power_watts: Option<f32>,
+    #[serde(default)]
+    pub is_discrete: Option<bool>,
+    #[serde(default)]
+    pub pcie_link: Option<String>,
+    #[serde(default)]
+    pub fan_rpm: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -107,6 +138,10 @@ pub struct DiskSnapshot {
     pub busy_pct: f32,
     pub temp_celsius: Option<f32>,
     pub smart_health_pct: Option<u8>,
+    #[serde(default)]
+    pub interface: Option<String>,
+    #[serde(default)]
+    pub firmware_rev: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -120,6 +155,12 @@ pub struct NetworkSnapshot {
     pub tx_bps: u64,
     pub is_up: bool,
     pub link_speed_mbps: Option<u32>,
+    #[serde(default)]
+    pub driver: Option<String>,
+    #[serde(default)]
+    pub ipv4: Option<String>,
+    #[serde(default)]
+    pub mac_address: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

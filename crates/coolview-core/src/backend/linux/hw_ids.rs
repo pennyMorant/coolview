@@ -2,11 +2,14 @@
 //! built-in modern GPU tables, DMI/EDAC sysfs, and one-time startup caching.
 
 #[cfg(unix)]
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::collections::{BTreeMap, HashSet};
 #[cfg(unix)]
 use std::fs;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
+
+use crate::model::{GpuSnapshot, MemoryDimmInfo};
 
 /// Normalizes a hex ID string (e.g. `"0x1002"`, `"7550"`, `"0xC0"`) into an integer.
 fn parse_hex_id(raw: &str) -> Option<u32> {
@@ -432,6 +435,8 @@ pub struct CachedDiskMeta {
     pub kind: String,
     pub total_bytes: u64,
     pub hwmon_temp_path: Option<PathBuf>,
+    pub interface: Option<String>,
+    pub firmware_rev: Option<String>,
 }
 
 /// Cached network interface hardware metadata resolved once per interface name.
@@ -440,6 +445,8 @@ pub struct CachedDiskMeta {
 pub struct CachedNetMeta {
     pub model: Option<String>,
     pub is_virtual: bool,
+    pub driver: Option<String>,
+    pub mac_address: Option<String>,
 }
 
 /// One-time resolved hardware catalog for Linux GPUs, disks, and network adapters.
@@ -687,11 +694,43 @@ fn resolve_disk_meta(name: &str) -> CachedDiskMeta {
 
     let hwmon_temp_path = find_disk_hwmon_temp_path(&block_dir.join("device"));
 
+    let (interface, firmware_rev) = if name.starts_with("nvme") {
+        let nvme_dev = block_dir.join("device");
+        let firmware = read_trimmed_path(&nvme_dev.join("firmware_rev"))
+            .map(|s| collapse_whitespace(&s))
+            .filter(|s| !s.is_empty());
+        let pcie = read_pcie_link(&nvme_dev.join("device"))
+            .or_else(|| read_pcie_link(&nvme_dev))
+            .or_else(|| {
+                fs::canonicalize(&nvme_dev)
+                    .ok()
+                    .and_then(|canon| canon.parent().and_then(read_pcie_link))
+            });
+        let iface = match pcie {
+            Some(link) => format!("NVMe · {link}"),
+            None => "NVMe".to_string(),
+        };
+        (Some(iface), firmware)
+    } else if name.starts_with("sd") {
+        let firmware = read_trimmed_path(&block_dir.join("device/rev"))
+            .map(|s| collapse_whitespace(&s))
+            .filter(|s| !s.is_empty());
+        (Some("SATA / SCSI".to_string()), firmware)
+    } else if name.starts_with("vd") {
+        (Some("VirtIO".to_string()), None)
+    } else if name.starts_with("mmcblk") {
+        (Some("eMMC / SD".to_string()), None)
+    } else {
+        (None, None)
+    };
+
     CachedDiskMeta {
         model,
         kind,
         total_bytes,
         hwmon_temp_path,
+        interface,
+        firmware_rev,
     }
 }
 
@@ -721,13 +760,23 @@ fn find_disk_hwmon_temp_path(device_dir: &Path) -> Option<PathBuf> {
 
 #[cfg(unix)]
 fn resolve_net_meta(iface: &str, pci_ids: Option<&str>, usb_ids: Option<&str>) -> CachedNetMeta {
-    let dev_dir = PathBuf::from(format!("/sys/class/net/{iface}/device"));
+    let net_dir = PathBuf::from(format!("/sys/class/net/{iface}"));
+    let mac_address =
+        read_trimmed_path(&net_dir.join("address")).filter(|mac| mac != "00:00:00:00:00:00");
+    let dev_dir = net_dir.join("device");
     if !dev_dir.exists() {
         return CachedNetMeta {
             model: Some(virtual_iface_label(iface).to_string()),
             is_virtual: true,
+            driver: None,
+            mac_address,
         };
     }
+
+    let driver = fs::read_link(dev_dir.join("driver"))
+        .ok()
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter(|s| !s.is_empty());
 
     // Try PCI IDs directly under `/sys/class/net/<iface>/device`.
     let pci_model = read_trimmed_path(&dev_dir.join("vendor"))
@@ -742,6 +791,8 @@ fn resolve_net_meta(iface: &str, pci_ids: Option<&str>, usb_ids: Option<&str>) -
         return CachedNetMeta {
             model: pci_model,
             is_virtual: false,
+            driver,
+            mac_address,
         };
     }
 
@@ -760,6 +811,8 @@ fn resolve_net_meta(iface: &str, pci_ids: Option<&str>, usb_ids: Option<&str>) -
             return CachedNetMeta {
                 model: Some(model),
                 is_virtual: false,
+                driver,
+                mac_address,
             };
         }
         cur = dir.parent();
@@ -768,6 +821,8 @@ fn resolve_net_meta(iface: &str, pci_ids: Option<&str>, usb_ids: Option<&str>) -
     CachedNetMeta {
         model: None,
         is_virtual: false,
+        driver,
+        mac_address,
     }
 }
 
@@ -797,6 +852,137 @@ pub fn read_gpu_hwmon_power(hwmon_dir: &Path) -> Option<f32> {
     None
 }
 
+/// Reads fan speed in RPM from a GPU's own `hwmon` directory (`fan1_input`).
+#[cfg(unix)]
+pub fn read_gpu_hwmon_fan_rpm(hwmon_dir: &Path) -> Option<u32> {
+    read_trimmed_path(&hwmon_dir.join("fan1_input"))?
+        .parse::<u32>()
+        .ok()
+}
+
+/// Formats sysfs PCIe `current_link_speed` and `current_link_width` into e.g. `"PCIe 5.0 x16"`.
+pub fn format_pcie_link(speed_raw: Option<&str>, width_raw: Option<&str>) -> Option<String> {
+    let pcie_gen = speed_raw.and_then(|raw| {
+        let token = raw.split_whitespace().next()?;
+        let gt = token.parse::<f32>().ok()?;
+        if (gt - 2.5).abs() < 0.2 {
+            Some("1.0")
+        } else if (gt - 5.0).abs() < 0.2 {
+            Some("2.0")
+        } else if (gt - 8.0).abs() < 0.2 {
+            Some("3.0")
+        } else if (gt - 16.0).abs() < 0.3 {
+            Some("4.0")
+        } else if (gt - 32.0).abs() < 0.5 {
+            Some("5.0")
+        } else if (gt - 64.0).abs() < 1.0 {
+            Some("6.0")
+        } else {
+            None
+        }
+    });
+
+    let width = width_raw.and_then(|raw| {
+        let trimmed = raw.trim();
+        let digits = trimmed
+            .strip_prefix('x')
+            .or_else(|| trimmed.strip_prefix('X'))
+            .unwrap_or(trimmed);
+        digits.parse::<u32>().ok().filter(|&w| w > 0)
+    });
+
+    match (pcie_gen, width) {
+        (Some(g), Some(w)) => Some(format!("PCIe {g} x{w}")),
+        (Some(g), None) => Some(format!("PCIe {g}")),
+        (None, Some(w)) => Some(format!("PCIe x{w}")),
+        (None, None) => None,
+    }
+}
+
+/// Reads PCIe link speed and width from a PCI sysfs device directory.
+#[cfg(unix)]
+pub fn read_pcie_link(dev_path: &Path) -> Option<String> {
+    let speed = read_trimmed_path(&dev_path.join("current_link_speed"));
+    let width = read_trimmed_path(&dev_path.join("current_link_width"));
+    format_pcie_link(speed.as_deref(), width.as_deref())
+}
+
+/// Returns `true` if a GPU's name indicates integrated graphics (iGPU).
+pub fn is_integrated_gpu_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.contains("radeon graphics")
+        || lower.contains("raphael")
+        || lower.contains("granite ridge")
+        || lower.contains("phoenix")
+        || lower.contains("uhd")
+        || lower.contains("iris")
+        || lower.contains("radeon 780m")
+        || lower.contains("radeon 890m")
+        || lower.contains("radeon 680m")
+        || lower.contains("radeon 610m")
+}
+
+/// Classifies `is_discrete` for GPUs (when unset) and sorts discrete GPUs before integrated GPUs,
+/// breaking ties by `vram_total_bytes` descending and then `id` ascending.
+pub fn classify_and_sort_gpus(gpus: &mut [GpuSnapshot]) {
+    const TWO_GIB: u64 = 2 * 1024 * 1024 * 1024;
+    const FOUR_GIB: u64 = 4 * 1024 * 1024 * 1024;
+
+    let has_large_vram_gpu = gpus.iter().any(|g| g.vram_total_bytes >= FOUR_GIB);
+
+    for gpu in gpus.iter_mut() {
+        if gpu.is_discrete.is_none() {
+            let integrated = is_integrated_gpu_name(&gpu.name)
+                || (has_large_vram_gpu && gpu.vram_total_bytes < TWO_GIB);
+            gpu.is_discrete = Some(!integrated);
+        }
+    }
+
+    gpus.sort_by(|a, b| {
+        let rank = |d: Option<bool>| match d {
+            Some(true) => 0u8,
+            None => 1u8,
+            Some(false) => 2u8,
+        };
+        rank(a.is_discrete)
+            .cmp(&rank(b.is_discrete))
+            .then_with(|| b.vram_total_bytes.cmp(&a.vram_total_bytes))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// Reads active IPv4 addresses per network interface using POSIX `getifaddrs`.
+#[cfg(unix)]
+pub fn read_interface_ipv4_map() -> HashMap<String, String> {
+    let mut result = HashMap::new();
+    let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
+    if unsafe { libc::getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
+        return result;
+    }
+
+    let mut cur = ifap;
+    while !cur.is_null() {
+        let ifa = unsafe { &*cur };
+        if !ifa.ifa_name.is_null() && !ifa.ifa_addr.is_null() {
+            let family = unsafe { (*ifa.ifa_addr).sa_family } as i32;
+            if family == libc::AF_INET {
+                let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
+                    .to_string_lossy()
+                    .into_owned();
+                let sin = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
+                let ip = std::net::Ipv4Addr::from(sin.sin_addr.s_addr.to_ne_bytes());
+                result.entry(name).or_insert_with(|| ip.to_string());
+            }
+        }
+        cur = ifa.ifa_next;
+    }
+
+    unsafe {
+        libc::freeifaddrs(ifap);
+    }
+    result
+}
+
 /// Reads temperature in °C from a block device's cached `hwmon` `temp1_input` file.
 #[cfg(unix)]
 pub fn read_disk_hwmon_temp(temp_path: &Path) -> Option<f32> {
@@ -806,14 +992,18 @@ pub fn read_disk_hwmon_temp(temp_path: &Path) -> Option<f32> {
         .map(|millideg| millideg / 1000.0)
 }
 
-/// Sums unique L3 cache slices across `/sys/devices/system/cpu/cpu*/cache/index*`,
-/// deduplicated by `shared_cpu_list` so multi-CCD CPUs (e.g. Ryzen 9 9950X) report total L3.
+/// Sums unique L1, L2, and L3 cache slices across `/sys/devices/system/cpu/cpu*/cache/index*`,
+/// deduplicated by `(level, type, shared_cpu_list)` so multi-CCD CPUs report accurate totals.
 #[cfg(unix)]
-pub fn read_cpu_l3_cache_bytes() -> Option<u64> {
+pub fn read_cpu_cache_levels() -> (Option<u64>, Option<u64>, Option<u64>) {
     let cpu_root = Path::new("/sys/devices/system/cpu");
-    let entries = fs::read_dir(cpu_root).ok()?;
-    let mut seen_shared: HashSet<String> = HashSet::new();
-    let mut total_bytes: u64 = 0;
+    let Ok(entries) = fs::read_dir(cpu_root) else {
+        return (None, None, None);
+    };
+    let mut seen: HashSet<(u8, String, String)> = HashSet::new();
+    let mut l1_bytes: u64 = 0;
+    let mut l2_bytes: u64 = 0;
+    let mut l3_bytes: u64 = 0;
 
     for entry in entries.flatten() {
         let fname = entry.file_name();
@@ -832,24 +1022,105 @@ pub fn read_cpu_l3_cache_bytes() -> Option<u64> {
         };
         for idx_entry in indices.flatten() {
             let idx_path = idx_entry.path();
-            if read_trimmed_path(&idx_path.join("level")).as_deref() != Some("3") {
+            let Some(level) = read_trimmed_path(&idx_path.join("level"))
+                .and_then(|s| s.parse::<u8>().ok())
+                .filter(|&lvl| matches!(lvl, 1..=3))
+            else {
                 continue;
-            }
+            };
             let Some(size_str) = read_trimmed_path(&idx_path.join("size")) else {
                 continue;
             };
             let Some(bytes) = parse_cache_size_bytes(&size_str) else {
                 continue;
             };
+            let cache_type = read_trimmed_path(&idx_path.join("type")).unwrap_or_default();
             let shared_key = read_trimmed_path(&idx_path.join("shared_cpu_list"))
-                .unwrap_or_else(|| "cpu0".to_string());
-            if seen_shared.insert(shared_key) {
-                total_bytes = total_bytes.saturating_add(bytes);
+                .unwrap_or_else(|| name_str.to_string());
+            if seen.insert((level, cache_type, shared_key)) {
+                match level {
+                    1 => l1_bytes = l1_bytes.saturating_add(bytes),
+                    2 => l2_bytes = l2_bytes.saturating_add(bytes),
+                    3 => l3_bytes = l3_bytes.saturating_add(bytes),
+                    _ => {}
+                }
             }
         }
     }
 
-    (total_bytes > 0).then_some(total_bytes)
+    (
+        (l1_bytes > 0).then_some(l1_bytes),
+        (l2_bytes > 0).then_some(l2_bytes),
+        (l3_bytes > 0).then_some(l3_bytes),
+    )
+}
+
+/// Sums unique L3 cache slices across `/sys/devices/system/cpu/cpu*/cache/index*`,
+/// deduplicated by `shared_cpu_list` so multi-CCD CPUs (e.g. Ryzen 9 9950X) report total L3.
+#[cfg(unix)]
+pub fn read_cpu_l3_cache_bytes() -> Option<u64> {
+    read_cpu_cache_levels().2
+}
+
+/// Reads CPU maximum boost frequency in MHz from `cpu0/cpufreq/cpuinfo_max_freq`.
+#[cfg(unix)]
+pub fn read_cpu_max_freq_mhz() -> Option<u32> {
+    let khz = read_trimmed_path(Path::new(
+        "/sys/devices/system/cpu/cpu0/cpufreq/cpuinfo_max_freq",
+    ))?
+    .parse::<u64>()
+    .ok()?;
+    (khz > 0).then_some((khz / 1000) as u32)
+}
+
+/// Reads the active CPU frequency scaling governor from `cpu0/cpufreq/scaling_governor`.
+#[cfg(unix)]
+pub fn read_cpu_governor() -> Option<String> {
+    read_trimmed_path(Path::new(
+        "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
+    ))
+}
+
+/// Extracts curated notable ISA feature tags from `/proc/cpuinfo` `flags` lines.
+pub fn parse_cpuinfo_features(content: &str) -> Vec<String> {
+    let mut flags: HashSet<&str> = HashSet::new();
+    for line in content.lines() {
+        let Some((key, val)) = line.split_once(':') else {
+            continue;
+        };
+        let key_trimmed = key.trim();
+        if key_trimmed == "flags" || key_trimmed == "Features" {
+            for tok in val.split_whitespace() {
+                flags.insert(tok);
+            }
+            break;
+        }
+    }
+
+    const CURATED: &[(&str, &str)] = &[
+        ("avx512f", "AVX-512"),
+        ("avx2", "AVX2"),
+        ("aes", "AES-NI"),
+        ("sha_ni", "SHA"),
+        ("svm", "AMD-V"),
+        ("vmx", "VT-x"),
+    ];
+
+    let mut out = Vec::new();
+    for &(flag, label) in CURATED {
+        if flags.contains(flag) {
+            out.push(label.to_string());
+        }
+    }
+    out
+}
+
+/// Reads curated notable CPU ISA features from `/proc/cpuinfo`.
+#[cfg(unix)]
+pub fn read_cpu_features() -> Vec<String> {
+    fs::read_to_string("/proc/cpuinfo")
+        .map(|s| parse_cpuinfo_features(&s))
+        .unwrap_or_default()
 }
 
 /// Reads motherboard vendor & model from `/sys/devices/virtual/dmi/id` without root privileges.
@@ -947,13 +1218,45 @@ pub fn read_edac_memory_spec() -> Option<String> {
     }
 }
 
+/// Reads memory summary, total slot count, and populated per-DIMM specs without root
+/// by parsing systemd's world-readable `/run/udev/data/+dmi:id` first, then falling
+/// back to EDAC sysfs for the summary string.
+#[cfg(unix)]
+pub fn read_memory_details() -> (Option<String>, Option<usize>, Vec<MemoryDimmInfo>) {
+    if let Ok(content) = fs::read_to_string("/run/udev/data/+dmi:id") {
+        let (summary, slots_total, dimms) = parse_udev_dmi_memory_details(&content);
+        if summary.is_some() || slots_total.is_some() || !dimms.is_empty() {
+            return (summary.or_else(read_edac_memory_spec), slots_total, dimms);
+        }
+    }
+    (read_edac_memory_spec(), None, Vec::new())
+}
+
 /// Parses systemd's world-readable `/run/udev/data/+dmi:id` for real consumer & server
 /// RAM specs (e.g. `"DDR5 · 6000 MT/s (2 DIMMs)"`) without requiring root privileges.
 pub fn parse_udev_dmi_memory(content: &str) -> Option<String> {
-    let mut mem_type: Option<&'static str> = None;
-    let mut configured_mts: Option<u32> = None;
-    let mut rated_mts: Option<u32> = None;
-    let mut populated_dimms: usize = 0;
+    parse_udev_dmi_memory_details(content).0
+}
+
+#[derive(Default)]
+struct RawUdevDimm {
+    size_bytes: u64,
+    mem_type: Option<String>,
+    edac_type: Option<&'static str>,
+    configured_speed_mts: Option<u32>,
+    rated_speed_mts: Option<u32>,
+    manufacturer: Option<String>,
+    part_number: Option<String>,
+    form_factor: Option<String>,
+    locator: Option<String>,
+}
+
+/// Parses `/run/udev/data/+dmi:id` into `(memory_spec, memory_slots_total, populated_dimms)`.
+pub fn parse_udev_dmi_memory_details(
+    content: &str,
+) -> (Option<String>, Option<usize>, Vec<MemoryDimmInfo>) {
+    let mut slots_total: Option<usize> = None;
+    let mut raw_dimms: BTreeMap<usize, RawUdevDimm> = BTreeMap::new();
 
     for line in content.lines() {
         let Some(kv) = line.strip_prefix("E:") else {
@@ -962,47 +1265,115 @@ pub fn parse_udev_dmi_memory(content: &str) -> Option<String> {
         let Some((key, val)) = kv.split_once('=') else {
             continue;
         };
-        if !key.starts_with("MEMORY_DEVICE_") {
+        if key == "MEMORY_ARRAY_NUM_DEVICES" {
+            if let Ok(n) = val.trim().parse::<usize>()
+                && n > 0
+            {
+                slots_total = Some(n);
+            }
             continue;
         }
-        if key.ends_with("_SIZE") {
-            if val.trim().parse::<u64>().is_ok_and(|bytes| bytes > 0) {
-                populated_dimms += 1;
+        let Some(rest) = key.strip_prefix("MEMORY_DEVICE_") else {
+            continue;
+        };
+        let Some((idx_str, field)) = rest.split_once('_') else {
+            continue;
+        };
+        let Ok(idx) = idx_str.parse::<usize>() else {
+            continue;
+        };
+        let entry = raw_dimms.entry(idx).or_default();
+        match field {
+            "SIZE" => {
+                if let Ok(bytes) = val.trim().parse::<u64>() {
+                    entry.size_bytes = bytes;
+                }
             }
-        } else if key.ends_with("_TYPE") {
-            if let Some(norm) = normalize_edac_mem_type(val) {
-                mem_type.get_or_insert(norm);
+            "TYPE" => {
+                if let Some(norm) = normalize_edac_mem_type(val) {
+                    entry.edac_type = Some(norm);
+                    entry.mem_type = Some(norm.to_string());
+                } else if let Some(clean) = clean_dmi_string(val) {
+                    entry.mem_type = Some(clean);
+                }
             }
-        } else if key.ends_with("_CONFIGURED_SPEED_MTS") {
-            if let Ok(mts) = val.trim().parse::<u32>()
-                && mts > 0
-            {
-                configured_mts = Some(configured_mts.map_or(mts, |prev| prev.max(mts)));
+            "CONFIGURED_SPEED_MTS" => {
+                if let Ok(mts) = val.trim().parse::<u32>()
+                    && mts > 0
+                {
+                    entry.configured_speed_mts = Some(mts);
+                }
             }
-        } else if key.ends_with("_SPEED_MTS")
-            && let Ok(mts) = val.trim().parse::<u32>()
-            && mts > 0
-        {
+            "SPEED_MTS" => {
+                if let Ok(mts) = val.trim().parse::<u32>()
+                    && mts > 0
+                {
+                    entry.rated_speed_mts = Some(mts);
+                }
+            }
+            "MANUFACTURER" => {
+                entry.manufacturer = clean_dmi_string(val);
+            }
+            "PART_NUMBER" => {
+                entry.part_number = clean_dmi_string(val);
+            }
+            "FORM_FACTOR" => {
+                entry.form_factor = clean_dmi_string(val);
+            }
+            "LOCATOR" => {
+                entry.locator = clean_dmi_string(val);
+            }
+            _ => {}
+        }
+    }
+
+    let mut summary_type: Option<&'static str> = None;
+    let mut configured_mts: Option<u32> = None;
+    let mut rated_mts: Option<u32> = None;
+    let mut populated_dimms = Vec::new();
+
+    for (idx, raw) in raw_dimms {
+        if let Some(t) = raw.edac_type {
+            summary_type.get_or_insert(t);
+        }
+        if let Some(mts) = raw.configured_speed_mts {
+            configured_mts = Some(configured_mts.map_or(mts, |prev| prev.max(mts)));
+        }
+        if let Some(mts) = raw.rated_speed_mts {
             rated_mts = Some(rated_mts.map_or(mts, |prev| prev.max(mts)));
+        }
+        if raw.size_bytes > 0 {
+            populated_dimms.push(MemoryDimmInfo {
+                slot: raw.locator.unwrap_or_else(|| format!("DIMM {idx}")),
+                size_bytes: raw.size_bytes,
+                mem_type: raw.mem_type,
+                speed_mts: raw.configured_speed_mts.or(raw.rated_speed_mts),
+                manufacturer: raw.manufacturer,
+                part_number: raw.part_number,
+                form_factor: raw.form_factor,
+            });
         }
     }
 
     let mut parts: Vec<String> = Vec::new();
-    if let Some(t) = mem_type {
+    if let Some(t) = summary_type {
         parts.push(t.to_string());
     }
     if let Some(mts) = configured_mts.or(rated_mts) {
         parts.push(format!("{mts} MT/s"));
     }
-    if parts.is_empty() {
-        return None;
-    }
-    let base = parts.join(" · ");
-    if populated_dimms > 0 {
-        Some(format!("{base} ({populated_dimms} DIMMs)"))
+    let summary = if parts.is_empty() {
+        None
     } else {
-        Some(base)
-    }
+        let base = parts.join(" · ");
+        if !populated_dimms.is_empty() {
+            Some(format!("{base} ({} DIMMs)", populated_dimms.len()))
+        } else {
+            Some(base)
+        }
+    };
+
+    (summary, slots_total, populated_dimms)
 }
 
 #[cfg(test)]
@@ -1126,5 +1497,141 @@ C 00  (Defined at Interface level)
         assert_eq!(virtual_iface_label("lo"), "Loopback");
         assert_eq!(virtual_iface_label("tailscale0"), "Tailscale VPN");
         assert_eq!(virtual_iface_label("docker0"), "Docker Bridge");
+    }
+
+    #[test]
+    fn parses_udev_dmi_memory_details_per_dimm() {
+        let udev = "\
+E:MEMORY_ARRAY_NUM_DEVICES=4
+E:MEMORY_DEVICE_0_SIZE=0
+E:MEMORY_DEVICE_0_LOCATOR=DIMM_A1
+E:MEMORY_DEVICE_1_SIZE=34359738368
+E:MEMORY_DEVICE_1_TYPE=DDR5
+E:MEMORY_DEVICE_1_SPEED_MTS=4800
+E:MEMORY_DEVICE_1_CONFIGURED_SPEED_MTS=6000
+E:MEMORY_DEVICE_1_MANUFACTURER=G.Skill
+E:MEMORY_DEVICE_1_PART_NUMBER=F5-6000J3038F16GX2-TZ5N
+E:MEMORY_DEVICE_1_FORM_FACTOR=DIMM
+E:MEMORY_DEVICE_1_LOCATOR=DIMM_A2
+E:MEMORY_DEVICE_2_SIZE=0
+E:MEMORY_DEVICE_3_SIZE=34359738368
+E:MEMORY_DEVICE_3_TYPE=DDR5
+E:MEMORY_DEVICE_3_SPEED_MTS=4800
+E:MEMORY_DEVICE_3_MANUFACTURER=Unknown
+E:MEMORY_DEVICE_3_PART_NUMBER=F5-6000J3038F16GX2-TZ5N
+E:MEMORY_DEVICE_3_FORM_FACTOR=DIMM
+";
+        let (summary, slots_total, dimms) = parse_udev_dmi_memory_details(udev);
+        assert_eq!(summary.as_deref(), Some("DDR5 · 6000 MT/s (2 DIMMs)"));
+        assert_eq!(slots_total, Some(4));
+        assert_eq!(dimms.len(), 2);
+        assert_eq!(
+            dimms[0],
+            MemoryDimmInfo {
+                slot: "DIMM_A2".to_string(),
+                size_bytes: 34_359_738_368,
+                mem_type: Some("DDR5".to_string()),
+                speed_mts: Some(6000),
+                manufacturer: Some("G.Skill".to_string()),
+                part_number: Some("F5-6000J3038F16GX2-TZ5N".to_string()),
+                form_factor: Some("DIMM".to_string()),
+            }
+        );
+        // Device 3 has no LOCATOR (falls back to "DIMM 3"), Unknown manufacturer filtered out,
+        // and no CONFIGURED_SPEED_MTS (falls back to SPEED_MTS = 4800).
+        assert_eq!(dimms[1].slot, "DIMM 3");
+        assert_eq!(dimms[1].speed_mts, Some(4800));
+        assert_eq!(dimms[1].manufacturer, None);
+    }
+
+    #[test]
+    fn formats_pcie_link_generations_and_widths() {
+        assert_eq!(
+            format_pcie_link(Some("32.0 GT/s PCIe"), Some("16")).as_deref(),
+            Some("PCIe 5.0 x16")
+        );
+        assert_eq!(
+            format_pcie_link(Some("16.0 GT/s PCIe"), Some("4")).as_deref(),
+            Some("PCIe 4.0 x4")
+        );
+        assert_eq!(
+            format_pcie_link(Some("8.0 GT/s PCIe"), Some("x8")).as_deref(),
+            Some("PCIe 3.0 x8")
+        );
+        assert_eq!(
+            format_pcie_link(Some("5.0 GT/s PCIe"), Some("1")).as_deref(),
+            Some("PCIe 2.0 x1")
+        );
+        assert_eq!(
+            format_pcie_link(Some("2.5 GT/s PCIe"), Some("4")).as_deref(),
+            Some("PCIe 1.0 x4")
+        );
+        assert_eq!(
+            format_pcie_link(Some("64.0 GT/s PCIe"), Some("16")).as_deref(),
+            Some("PCIe 6.0 x16")
+        );
+        assert_eq!(format_pcie_link(Some("Unknown"), Some("0")), None);
+        assert_eq!(format_pcie_link(None, None), None);
+    }
+
+    #[test]
+    fn extracts_curated_cpu_isa_features() {
+        let amd_cpuinfo = "\
+processor\t: 0
+model name\t: AMD Ryzen 9 9950X 16-Core Processor
+flags\t\t: fpu vme de pse tsc msr pae avx2 aes sha_ni avx512f svm sse4_2
+";
+        assert_eq!(
+            parse_cpuinfo_features(amd_cpuinfo),
+            vec!["AVX-512", "AVX2", "AES-NI", "SHA", "AMD-V"]
+        );
+
+        let intel_cpuinfo = "\
+processor\t: 0
+flags\t\t: fpu vme vmx aes avx2
+";
+        assert_eq!(
+            parse_cpuinfo_features(intel_cpuinfo),
+            vec!["AVX2", "AES-NI", "VT-x"]
+        );
+        assert!(parse_cpuinfo_features("processor\t: 0\n").is_empty());
+    }
+
+    #[test]
+    fn classifies_and_sorts_discrete_gpus_before_integrated() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let make_gpu = |id: &str, name: &str, vram_gib: u64| GpuSnapshot {
+            id: id.to_string(),
+            name: name.to_string(),
+            vendor: "AMD".to_string(),
+            driver: "amdgpu".to_string(),
+            busy_pct: 0.0,
+            vram_used_bytes: 0,
+            vram_total_bytes: vram_gib * GIB,
+            temp_celsius: None,
+            power_watts: None,
+            is_discrete: None,
+            pcie_link: None,
+            fan_rpm: None,
+        };
+
+        let mut gpus = vec![
+            make_gpu("card0", "AMD Radeon Graphics (Granite Ridge)", 4),
+            make_gpu("card1", "Intel Arc A770", 16),
+            make_gpu("card2", "AMD Radeon RX 9070 XT", 16),
+            make_gpu("card3", "NVIDIA GeForce RTX 4090", 24),
+        ];
+
+        classify_and_sort_gpus(&mut gpus);
+
+        // Discrete GPUs sorted by VRAM descending, then id ascending; iGPU last even with 4 GiB VRAM.
+        assert_eq!(gpus[0].name, "NVIDIA GeForce RTX 4090");
+        assert_eq!(gpus[0].is_discrete, Some(true));
+        assert_eq!(gpus[1].name, "Intel Arc A770");
+        assert_eq!(gpus[1].is_discrete, Some(true));
+        assert_eq!(gpus[2].name, "AMD Radeon RX 9070 XT");
+        assert_eq!(gpus[2].is_discrete, Some(true));
+        assert_eq!(gpus[3].name, "AMD Radeon Graphics (Granite Ridge)");
+        assert_eq!(gpus[3].is_discrete, Some(false));
     }
 }

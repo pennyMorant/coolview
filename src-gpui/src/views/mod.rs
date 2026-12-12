@@ -1,3 +1,4 @@
+pub mod apps;
 pub mod diagnostics;
 pub mod performance;
 pub mod processes;

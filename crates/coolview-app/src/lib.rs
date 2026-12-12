@@ -5,6 +5,7 @@
 use coolview_core::error::CoreError;
 use thiserror::Error;
 
+pub mod apps;
 pub mod history_storage;
 pub mod hub;
 pub mod mcp;
@@ -30,6 +31,11 @@ pub enum AppError {
     Config(String),
 }
 
+pub use apps::{
+    AppSource, InstalledApp, ResidualPath, UninstallResult, is_protected_package,
+    preview_uninstall_command, scan_installed_apps, scan_installed_apps_with_mode,
+    scan_residual_paths, uninstall_app,
+};
 pub use history_storage::{DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence};
 pub use hub::{AppHub, ServiceAction};
 pub use mcp::{handle_mcp_request, run_mcp_stdio_server};

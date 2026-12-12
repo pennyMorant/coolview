@@ -14,10 +14,11 @@ use crate::{
             gpu_fdinfo::DrmFdinfoTracker,
             gpu_nvml::NvmlProbe,
             hw_ids::{
-                LinuxHardwareCatalog, collapse_whitespace, read_cpu_l3_cache_bytes,
+                LinuxHardwareCatalog, classify_and_sort_gpus, collapse_whitespace,
+                read_cpu_cache_levels, read_cpu_features, read_cpu_governor, read_cpu_max_freq_mhz,
                 read_disk_hwmon_temp, read_dmi_bios_date, read_dmi_bios_version,
-                read_dmi_motherboard, read_edac_memory_spec, read_gpu_hwmon_power,
-                read_gpu_hwmon_temp,
+                read_dmi_motherboard, read_gpu_hwmon_fan_rpm, read_gpu_hwmon_power,
+                read_gpu_hwmon_temp, read_interface_ipv4_map, read_memory_details, read_pcie_link,
             },
             parsers::{
                 parse_cgroup_v2_origin, parse_desktop_entry, parse_proc_diskstats,
@@ -136,6 +137,9 @@ impl LinuxBackend {
             format!("{session_type} ({desktop})")
         };
 
+        let (cpu_l1_cache_bytes, cpu_l2_cache_bytes, cpu_l3_cache_bytes) = read_cpu_cache_levels();
+        let (memory_spec, memory_slots_total, memory_dimms) = read_memory_details();
+
         Ok(HostStaticInfo {
             hostname,
             os_name,
@@ -145,11 +149,18 @@ impl LinuxBackend {
             logical_cores,
             total_memory_bytes,
             display_session,
-            cpu_l3_cache_bytes: read_cpu_l3_cache_bytes(),
+            cpu_l1_cache_bytes,
+            cpu_l2_cache_bytes,
+            cpu_l3_cache_bytes,
+            cpu_max_freq_mhz: read_cpu_max_freq_mhz(),
+            cpu_governor: read_cpu_governor(),
+            cpu_features: read_cpu_features(),
             motherboard: read_dmi_motherboard(),
             bios_version: read_dmi_bios_version(),
             bios_date: read_dmi_bios_date(),
-            memory_spec: read_edac_memory_spec(),
+            memory_spec,
+            memory_slots_total,
+            memory_dimms,
         })
     }
 
@@ -451,6 +462,8 @@ impl LinuxBackend {
                 let model = meta.model.clone();
                 let kind = meta.kind.clone();
                 let total_bytes = meta.total_bytes;
+                let interface = meta.interface.clone();
+                let firmware_rev = meta.firmware_rev.clone();
                 let temp_celsius = meta
                     .hwmon_temp_path
                     .as_deref()
@@ -465,6 +478,8 @@ impl LinuxBackend {
                     busy_pct,
                     temp_celsius,
                     smart_health_pct: None,
+                    interface,
+                    firmware_rev,
                 }
             })
             .collect()
@@ -474,6 +489,7 @@ impl LinuxBackend {
         let Ok(content) = fs::read_to_string("/proc/net/dev") else {
             return Vec::new();
         };
+        let ipv4_map = read_interface_ipv4_map();
         parse_proc_net_dev(&content)
             .into_iter()
             .map(|(interface, counters)| {
@@ -485,6 +501,7 @@ impl LinuxBackend {
                     .and_then(|s| s.parse::<i32>().ok())
                     .filter(|&v| v > 0)
                     .map(|v| v as u32);
+                let ipv4 = ipv4_map.get(&interface).cloned();
                 let meta = self.hw_catalog.net_meta(&interface);
                 NetworkSnapshot {
                     interface,
@@ -494,6 +511,9 @@ impl LinuxBackend {
                     tx_bps,
                     is_up,
                     link_speed_mbps,
+                    driver: meta.driver.clone(),
+                    ipv4,
+                    mac_address: meta.mac_address.clone(),
                 }
             })
             .collect()
@@ -558,6 +578,9 @@ impl LinuxBackend {
                         .flatten()
                 });
 
+            let fan_rpm = card.hwmon_dir.as_deref().and_then(read_gpu_hwmon_fan_rpm);
+            let pcie_link = read_pcie_link(&card.dev_path);
+
             gpus.push(GpuSnapshot {
                 id: card.id.clone(),
                 name: card.resolved_name.clone(),
@@ -568,6 +591,9 @@ impl LinuxBackend {
                 vram_total_bytes,
                 temp_celsius,
                 power_watts,
+                is_discrete: None,
+                pcie_link,
+                fan_rpm,
             });
         }
         gpus
@@ -617,15 +643,8 @@ impl SystemBackend for LinuxBackend {
                     gpus.extend(nvml_gpus);
                 }
             }
-            // Deterministic discrete-first GPU ordering: dGPUs (>= 2 GiB VRAM) before iGPUs.
-            gpus.sort_by(|a, b| {
-                let a_discrete = a.vram_total_bytes >= 2 * 1024 * 1024 * 1024;
-                let b_discrete = b.vram_total_bytes >= 2 * 1024 * 1024 * 1024;
-                b_discrete
-                    .cmp(&a_discrete)
-                    .then_with(|| b.vram_total_bytes.cmp(&a.vram_total_bytes))
-                    .then_with(|| a.id.cmp(&b.id))
-            });
+            // Classify discrete vs integrated GPUs and sort discrete GPUs first.
+            classify_and_sort_gpus(&mut gpus);
             self.last_gpus = gpus.clone();
             (gpus, proc_vram)
         } else {

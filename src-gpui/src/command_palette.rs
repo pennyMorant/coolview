@@ -57,6 +57,28 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
             command: PaletteCommand::Navigate(ActivePage::Performance),
         },
         PaletteActionItem {
+            id: "cmd-nav-system-info",
+            title: t(lang, "跳转到：整机与温控", "Go to: System & Thermals"),
+            subtitle: t(
+                lang,
+                "查看整机软硬件全景档案（CPU / 主板 / 内存 / GPU / 存储 / 网卡）",
+                "Inspect full hardware & firmware inventory",
+            ),
+            shortcut: "3",
+            command: PaletteCommand::Navigate(ActivePage::SystemInfo),
+        },
+        PaletteActionItem {
+            id: "cmd-nav-apps",
+            title: t(lang, "跳转到：应用卸载", "Go to: Apps"),
+            subtitle: t(
+                lang,
+                "浏览已安装应用、一键卸载并清理残留配置与缓存",
+                "Browse installed apps, uninstall cleanly, and remove residuals",
+            ),
+            shortcut: "4",
+            command: PaletteCommand::Navigate(ActivePage::Apps),
+        },
+        PaletteActionItem {
             id: "cmd-nav-services",
             title: t(lang, "跳转到：系统服务", "Go to: Services"),
             subtitle: t(
@@ -64,7 +86,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
                 "管理 systemd 系统/用户服务与 XDG 开机自启",
                 "Manage systemd units and XDG autostart entries",
             ),
-            shortcut: "3",
+            shortcut: "5",
             command: PaletteCommand::Navigate(ActivePage::Services),
         },
         PaletteActionItem {
@@ -75,19 +97,8 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
                 "Netlink 活跃端口反查与文件句柄占用定位",
                 "Inspect active sockets, ports, and file lock holders",
             ),
-            shortcut: "4",
+            shortcut: "6",
             command: PaletteCommand::Navigate(ActivePage::Diagnostics),
-        },
-        PaletteActionItem {
-            id: "cmd-nav-system-info",
-            title: t(lang, "跳转到：系统档案", "Go to: System Dossier"),
-            subtitle: t(
-                lang,
-                "查看整机软硬件全景档案（CPU / 主板 / 内存 / GPU / 存储 / 网卡）",
-                "Inspect full hardware & firmware inventory",
-            ),
-            shortcut: "5",
-            command: PaletteCommand::Navigate(ActivePage::SystemInfo),
         },
         PaletteActionItem {
             id: "cmd-toggle-freeze",

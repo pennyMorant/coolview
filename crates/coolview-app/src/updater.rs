@@ -355,8 +355,12 @@ impl ReleaseTransport for SystemHttpTransport {
                 "10",
                 "--max-time",
                 "300",
+                "--retry",
+                "3",
+                "--retry-delay",
+                "2",
                 "-H",
-                "Accept: application/vnd.github+json",
+                "Accept: application/octet-stream",
                 "-H",
                 "User-Agent: Coolview-Updater",
                 "-o",
@@ -420,6 +424,7 @@ fn wget_download_to_file(url: &str, dest_str: &str) -> Result<(), TransportError
             "-qO",
             dest_str,
             "--timeout=300",
+            "--tries=3",
             "--header=User-Agent: Coolview-Updater",
             url,
         ])
@@ -864,12 +869,14 @@ fn install_appimage_atomic(
     target_appimage: &Path,
     candidate: &UpdateCandidate,
 ) -> UpdateStatus {
-    let Some(parent_dir) = target_appimage.parent() else {
+    let real_target =
+        std::fs::canonicalize(target_appimage).unwrap_or_else(|_| target_appimage.to_path_buf());
+    let Some(parent_dir) = real_target.parent() else {
         return UpdateStatus::Failed {
-            message: format!("Invalid AppImage target path {}", target_appimage.display()),
+            message: format!("Invalid AppImage target path {}", real_target.display()),
         };
     };
-    let file_name = target_appimage
+    let file_name = real_target
         .file_name()
         .and_then(|n| n.to_str())
         .unwrap_or("Coolview.AppImage");
@@ -877,6 +884,52 @@ fn install_appimage_atomic(
 
     if let Err(err) = std::fs::copy(verified_cache_path, &sibling_temp) {
         let _ = std::fs::remove_file(&sibling_temp);
+        if err.kind() == std::io::ErrorKind::PermissionDenied {
+            let manual_cmd = format!(
+                "sudo install -m 0755 {} {}",
+                verified_cache_path.display(),
+                real_target.display()
+            );
+            if !command_exists_on_path("pkexec") {
+                return UpdateStatus::ManualUpdateRequired {
+                    candidate: candidate.clone(),
+                    instruction: manual_cmd,
+                };
+            }
+            let pkexec_res = Command::new("pkexec")
+                .args(["install", "-m", "0755"])
+                .arg(verified_cache_path)
+                .arg(&real_target)
+                .output();
+            return match pkexec_res {
+                Ok(output) if output.status.success() => {
+                    let _ = std::fs::remove_file(verified_cache_path);
+                    UpdateStatus::ReadyToRestart {
+                        candidate: candidate.clone(),
+                        target_exe: target_appimage.to_path_buf(),
+                    }
+                }
+                Ok(output) if matches!(output.status.code(), Some(126 | 127)) => {
+                    UpdateStatus::ManualUpdateRequired {
+                        candidate: candidate.clone(),
+                        instruction: manual_cmd,
+                    }
+                }
+                Ok(output) => {
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    UpdateStatus::Failed {
+                        message: format!(
+                            "Privileged AppImage install failed ({stderr}). Install manually with: {manual_cmd}"
+                        ),
+                    }
+                }
+                Err(pkexec_err) => UpdateStatus::Failed {
+                    message: format!(
+                        "Failed to execute pkexec ({pkexec_err}). Install manually with: {manual_cmd}"
+                    ),
+                },
+            };
+        }
         return UpdateStatus::Failed {
             message: format!(
                 "Failed to write new AppImage into {}: {err}",
@@ -892,12 +945,12 @@ fn install_appimage_atomic(
         };
     }
 
-    if let Err(err) = std::fs::rename(&sibling_temp, target_appimage) {
+    if let Err(err) = std::fs::rename(&sibling_temp, &real_target) {
         let _ = std::fs::remove_file(&sibling_temp);
         return UpdateStatus::Failed {
             message: format!(
                 "Failed to atomically replace AppImage {}: {err}",
-                target_appimage.display()
+                real_target.display()
             ),
         };
     }
@@ -1029,6 +1082,17 @@ fn locate_extracted_coolview_binary(staging_dir: &Path) -> Option<PathBuf> {
     None
 }
 
+fn stage_world_readable_temp_package(verified_path: &Path, ext: &str) -> std::io::Result<PathBuf> {
+    let tmp_path = Path::new("/tmp").join(format!("coolview-update-{}.{ext}", unique_nonce()));
+    std::fs::copy(verified_path, &tmp_path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tmp_path, std::fs::Permissions::from_mode(0o644))?;
+    }
+    Ok(tmp_path)
+}
+
 fn install_deb_package<F>(
     verified_deb_path: &Path,
     exe_path: &Path,
@@ -1054,8 +1118,19 @@ where
         candidate: candidate.clone(),
     });
 
-    if command_exists_on_path("apt-get") {
-        let apt_res = Command::new("pkexec")
+    let tmp_deb = match stage_world_readable_temp_package(verified_deb_path, "deb") {
+        Ok(path) => path,
+        Err(err) => {
+            return UpdateStatus::Failed {
+                message: format!(
+                    "Failed to stage Debian package in /tmp ({err}). Install manually with: {manual_cmd}"
+                ),
+            };
+        }
+    };
+
+    let pkg_res = if command_exists_on_path("apt-get") {
+        Command::new("pkexec")
             .args([
                 "apt-get",
                 "install",
@@ -1063,33 +1138,18 @@ where
                 "--reinstall",
                 "--allow-downgrades",
             ])
-            .arg(verified_deb_path)
-            .output();
+            .arg(&tmp_deb)
+            .output()
+    } else {
+        Command::new("pkexec")
+            .args(["dpkg", "-i"])
+            .arg(&tmp_deb)
+            .output()
+    };
 
-        if let Ok(output) = apt_res {
-            if output.status.success() {
-                let _ = std::fs::remove_file(verified_deb_path);
-                return UpdateStatus::ReadyToRestart {
-                    candidate: candidate.clone(),
-                    target_exe: exe_path.to_path_buf(),
-                };
-            }
-            // Exit code 126/127 indicates Polkit authorization was dismissed or denied.
-            if matches!(output.status.code(), Some(126 | 127)) {
-                return UpdateStatus::ManualUpdateRequired {
-                    candidate: candidate.clone(),
-                    instruction: manual_cmd,
-                };
-            }
-        }
-    }
+    let _ = std::fs::remove_file(&tmp_deb);
 
-    let dpkg_res = Command::new("pkexec")
-        .args(["dpkg", "-i"])
-        .arg(verified_deb_path)
-        .output();
-
-    match dpkg_res {
+    match pkg_res {
         Ok(output) if output.status.success() => {
             let _ = std::fs::remove_file(verified_deb_path);
             UpdateStatus::ReadyToRestart {
@@ -1097,6 +1157,7 @@ where
                 target_exe: exe_path.to_path_buf(),
             }
         }
+        // Exit code 126/127 indicates Polkit authorization was dismissed or denied.
         Ok(output) if matches!(output.status.code(), Some(126 | 127)) => {
             UpdateStatus::ManualUpdateRequired {
                 candidate: candidate.clone(),
@@ -1144,17 +1205,30 @@ where
         candidate: candidate.clone(),
     });
 
+    let tmp_rpm = match stage_world_readable_temp_package(verified_rpm_path, "rpm") {
+        Ok(path) => path,
+        Err(err) => {
+            return UpdateStatus::Failed {
+                message: format!(
+                    "Failed to stage RPM package in /tmp ({err}). Install manually with: {manual_cmd}"
+                ),
+            };
+        }
+    };
+
     let rpm_output = if command_exists_on_path("rpm") {
         Command::new("pkexec")
             .args(["rpm", "-Uvh", "--replacepkgs", "--replacefiles"])
-            .arg(verified_rpm_path)
+            .arg(&tmp_rpm)
             .output()
     } else {
         Command::new("pkexec")
             .args(["dnf", "reinstall", "-y"])
-            .arg(verified_rpm_path)
+            .arg(&tmp_rpm)
             .output()
     };
+
+    let _ = std::fs::remove_file(&tmp_rpm);
 
     match rpm_output {
         Ok(output) if output.status.success() => {
@@ -1192,10 +1266,11 @@ pub fn relaunch_process(target_exe: &Path) -> AppResult<()> {
     let _ = std::fs::remove_file(crate::single_instance::socket_path());
 
     Command::new(target_exe)
-        .env_remove("APPDIR")
         .env_remove("APPIMAGE")
-        .env_remove("ARGV0")
+        .env_remove("APPDIR")
         .env_remove("OWD")
+        .env_remove("ARGV0")
+        .env_remove("LD_LIBRARY_PATH")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -2207,6 +2282,94 @@ mod tests {
         assert_eq!(
             std::fs::read(&target_exe).expect("read replaced binary"),
             new_exe_bytes
+        );
+
+        let _ = std::fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn stage_world_readable_temp_package_copies_to_tmp_with_0644() {
+        let src_dir = std::env::temp_dir().join(format!("coolview-stage-src-{}", unique_nonce()));
+        std::fs::create_dir_all(&src_dir).expect("create src dir");
+        let src_pkg = src_dir.join("coolview.deb");
+        let payload = b"fake-deb-package-bytes";
+        std::fs::write(&src_pkg, payload).expect("write src pkg");
+
+        let staged = stage_world_readable_temp_package(&src_pkg, "deb").expect("stage deb to /tmp");
+        assert!(staged.starts_with(Path::new("/tmp")));
+        assert_eq!(staged.extension().and_then(|e| e.to_str()), Some("deb"));
+        assert_eq!(std::fs::read(&staged).expect("read staged"), payload);
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&staged)
+                .expect("stat staged")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o644);
+        }
+
+        let _ = std::fs::remove_file(&staged);
+        let _ = std::fs::remove_dir_all(&src_dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn appimage_atomic_replacement_follows_symlink_to_real_target() {
+        use std::os::unix::fs::symlink;
+
+        let test_dir =
+            std::env::temp_dir().join(format!("coolview-updater-symlink-test-{}", unique_nonce()));
+        let cache_dir = test_dir.join("cache");
+        let real_dir = test_dir.join("real");
+        let link_dir = test_dir.join("links");
+        std::fs::create_dir_all(&cache_dir).expect("create cache");
+        std::fs::create_dir_all(&real_dir).expect("create real");
+        std::fs::create_dir_all(&link_dir).expect("create links");
+
+        let real_appimage = real_dir.join("Coolview-0.1.0.AppImage");
+        std::fs::write(&real_appimage, b"old-appimage").expect("seed real appimage");
+
+        let link_appimage = link_dir.join("coolview.AppImage");
+        symlink(&real_appimage, &link_appimage).expect("create symlink");
+
+        let verified_cache = cache_dir.join("Coolview-0.2.0.AppImage");
+        let new_bytes = b"#!/bin/sh\necho new-symlinked-appimage\n";
+        std::fs::write(&verified_cache, new_bytes).expect("seed verified cache");
+
+        let candidate = UpdateCandidate {
+            channel: UpdateChannel::Stable,
+            version_label: "v0.2.0".to_string(),
+            remote_sha: Some("8b91c2a".to_string()),
+            release_url: "https://github.com/pennyMorant/coolview/releases/tag/v0.2.0".to_string(),
+            notes_summary: "v0.2.0".to_string(),
+            asset_name: "Coolview-0.2.0.AppImage".to_string(),
+            asset_url: "https://example.invalid/Coolview-0.2.0.AppImage".to_string(),
+            asset_size_bytes: new_bytes.len() as u64,
+            sha256_url: Some("https://example.invalid/SHA256SUMS.txt".to_string()),
+        };
+
+        let status = install_appimage_atomic(&verified_cache, &link_appimage, &candidate);
+        assert_eq!(
+            status,
+            UpdateStatus::ReadyToRestart {
+                candidate,
+                target_exe: link_appimage.clone(),
+            }
+        );
+
+        // Symlink itself must remain a symlink, while the real target file has the new bytes.
+        assert!(
+            std::fs::symlink_metadata(&link_appimage)
+                .expect("lstat symlink")
+                .file_type()
+                .is_symlink()
+        );
+        assert_eq!(
+            std::fs::read(&real_appimage).expect("read real target"),
+            new_bytes
         );
 
         let _ = std::fs::remove_dir_all(&test_dir);

@@ -124,8 +124,8 @@ where
             t(lang, "⚡ 丝滑 30Hz", "⚡ Smooth 30Hz"),
         ),
         (
-            ChartRefreshMode::Smooth60Hz,
-            t(lang, "🚀 高刷 60Hz", "🚀 Crisp 60Hz"),
+            ChartRefreshMode::NativeDisplay,
+            t(lang, "🖥 跟随显示器", "🖥 Display VSync"),
         ),
     ];
 
