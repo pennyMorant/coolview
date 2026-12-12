@@ -9,7 +9,9 @@
     <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
   </p>
   <p>
-    <a href="https://github.com/pennyMorant/coolview/releases"><img src="https://img.shields.io/github/v/release/pennyMorant/coolview?style=flat-square&color=22d3ee" alt="Release" /></a>
+    <a href="https://github.com/pennyMorant/coolview/actions/workflows/release.yml"><img src="https://github.com/pennyMorant/coolview/actions/workflows/release.yml/badge.svg" alt="Build &amp; Release" /></a>
+    <a href="https://github.com/pennyMorant/coolview/releases/tag/preview"><img src="https://img.shields.io/badge/preview-rolling%20build-38bdf8?style=flat-square" alt="Preview Build" /></a>
+    <a href="https://github.com/pennyMorant/coolview/releases"><img src="https://img.shields.io/github/v/release/pennyMorant/coolview?include_prereleases&amp;style=flat-square&amp;color=22d3ee" alt="Release" /></a>
     <a href="./LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3b82f6?style=flat-square" alt="License: MIT OR Apache-2.0" /></a>
     <img src="https://img.shields.io/badge/platform-Linux%20(Wayland%20%2F%20X11%20%2B%20Vulkan)-0f172a?style=flat-square" alt="Platform: Linux Wayland/X11 + Vulkan" />
   </p>
@@ -42,26 +44,46 @@
 
 ## Installation
 
-Prebuilt Linux packages are published on [GitHub Releases](https://github.com/pennyMorant/coolview/releases).
+Coolview publishes two automated channels on [GitHub Releases](https://github.com/pennyMorant/coolview/releases):
+- **Preview Channel ([`preview`](https://github.com/pennyMorant/coolview/releases/tag/preview))**: automatically built and updated on every push to `main` (and `v*-preview*` / `v*-rc*` tags).
+- **Stable Release Channel (`Latest`)**: published whenever an official `vX.Y.Z` tag is pushed.
 
-### Debian / Ubuntu (`.deb`)
+### Quick Try — Rolling Preview (`AppImage` / `.deb` / `.rpm`)
 
 ```bash
-curl -LO https://github.com/pennyMorant/coolview/releases/latest/download/coolview_0.1.0-1_amd64.deb
-sudo apt install ./coolview_0.1.0-1_amd64.deb
+# Universal AppImage (no installation required)
+curl -LO https://github.com/pennyMorant/coolview/releases/download/preview/Coolview-preview-x86_64.AppImage
+chmod +x Coolview-preview-x86_64.AppImage
+./Coolview-preview-x86_64.AppImage
+
+# Debian / Ubuntu (.deb)
+curl -LO https://github.com/pennyMorant/coolview/releases/download/preview/coolview_preview_amd64.deb
+sudo apt install ./coolview_preview_amd64.deb
+
+# Fedora / RHEL / openSUSE (.rpm)
+sudo dnf install https://github.com/pennyMorant/coolview/releases/download/preview/coolview-preview.x86_64.rpm
 ```
 
-### Fedora / RHEL / openSUSE (`.rpm`)
+### Official Stable Releases (`vX.Y.Z`)
+
+#### Debian / Ubuntu (`.deb`)
+
+```bash
+curl -LO https://github.com/pennyMorant/coolview/releases/latest/download/coolview_0.1.0_amd64.deb
+sudo apt install ./coolview_0.1.0_amd64.deb
+```
+
+#### Fedora / RHEL / openSUSE (`.rpm`)
 
 ```bash
 # Fedora / RHEL
-sudo dnf install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0-1.x86_64.rpm
+sudo dnf install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0.x86_64.rpm
 
 # openSUSE Tumbleweed / Leap
-sudo zypper install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0-1.x86_64.rpm
+sudo zypper install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0.x86_64.rpm
 ```
 
-### Universal Linux (`AppImage`)
+#### Universal Linux (`AppImage`)
 
 ```bash
 curl -LO https://github.com/pennyMorant/coolview/releases/latest/download/Coolview-0.1.0-x86_64.AppImage

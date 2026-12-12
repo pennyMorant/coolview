@@ -9,7 +9,9 @@
     <a href="./README.md">English</a> | <strong>简体中文</strong>
   </p>
   <p>
-    <a href="https://github.com/pennyMorant/coolview/releases"><img src="https://img.shields.io/github/v/release/pennyMorant/coolview?style=flat-square&color=22d3ee" alt="Release" /></a>
+    <a href="https://github.com/pennyMorant/coolview/actions/workflows/release.yml"><img src="https://github.com/pennyMorant/coolview/actions/workflows/release.yml/badge.svg" alt="Build &amp; Release" /></a>
+    <a href="https://github.com/pennyMorant/coolview/releases/tag/preview"><img src="https://img.shields.io/badge/preview-rolling%20build-38bdf8?style=flat-square" alt="Preview Build" /></a>
+    <a href="https://github.com/pennyMorant/coolview/releases"><img src="https://img.shields.io/github/v/release/pennyMorant/coolview?include_prereleases&amp;style=flat-square&amp;color=22d3ee" alt="Release" /></a>
     <a href="./LICENSE-MIT"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-3b82f6?style=flat-square" alt="License: MIT OR Apache-2.0" /></a>
     <img src="https://img.shields.io/badge/platform-Linux%20(Wayland%20%2F%20X11%20%2B%20Vulkan)-0f172a?style=flat-square" alt="Platform: Linux Wayland/X11 + Vulkan" />
   </p>
@@ -42,26 +44,46 @@
 
 ## 安装指南
 
-预编译的多发行版 Linux 安装包可在 [GitHub Releases](https://github.com/pennyMorant/coolview/releases) 页面下载。
+Coolview 在 [GitHub Releases](https://github.com/pennyMorant/coolview/releases) 提供双通道自动构建安装包：
+- **Preview 抢先预览版（[`preview`](https://github.com/pennyMorant/coolview/releases/tag/preview)）**：每次推送到 `main` 分支（或推送 `v*-preview*` / `v*-rc*` 标签）时全自动构建更新。
+- **Stable 正式发行版（`Latest`）**：每当推送正式语义化版本标签（如 `v0.1.0`）时自动发布。
 
-### Debian / Ubuntu (`.deb`)
+### 一键体验最新 Preview 预览版（`AppImage` / `.deb` / `.rpm`）
 
 ```bash
-curl -LO https://github.com/pennyMorant/coolview/releases/latest/download/coolview_0.1.0-1_amd64.deb
-sudo apt install ./coolview_0.1.0-1_amd64.deb
+# 通用免安装 AppImage（任意主流发行版直接运行）
+curl -LO https://github.com/pennyMorant/coolview/releases/download/preview/Coolview-preview-x86_64.AppImage
+chmod +x Coolview-preview-x86_64.AppImage
+./Coolview-preview-x86_64.AppImage
+
+# Debian / Ubuntu (.deb)
+curl -LO https://github.com/pennyMorant/coolview/releases/download/preview/coolview_preview_amd64.deb
+sudo apt install ./coolview_preview_amd64.deb
+
+# Fedora / RHEL / openSUSE (.rpm)
+sudo dnf install https://github.com/pennyMorant/coolview/releases/download/preview/coolview-preview.x86_64.rpm
 ```
 
-### Fedora / RHEL / openSUSE (`.rpm`)
+### 安装 Stable 正式版（`vX.Y.Z`）
+
+#### Debian / Ubuntu (`.deb`)
+
+```bash
+curl -LO https://github.com/pennyMorant/coolview/releases/latest/download/coolview_0.1.0_amd64.deb
+sudo apt install ./coolview_0.1.0_amd64.deb
+```
+
+#### Fedora / RHEL / openSUSE (`.rpm`)
 
 ```bash
 # Fedora / RHEL
-sudo dnf install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0-1.x86_64.rpm
+sudo dnf install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0.x86_64.rpm
 
 # openSUSE Tumbleweed / Leap
-sudo zypper install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0-1.x86_64.rpm
+sudo zypper install https://github.com/pennyMorant/coolview/releases/latest/download/coolview-0.1.0.x86_64.rpm
 ```
 
-### 通用免安装包 (`AppImage`)
+#### 通用免安装包 (`AppImage`)
 
 ```bash
 curl -LO https://github.com/pennyMorant/coolview/releases/latest/download/Coolview-0.1.0-x86_64.AppImage

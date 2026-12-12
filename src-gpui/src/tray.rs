@@ -38,11 +38,10 @@ fn probe_status_notifier_watcher() -> bool {
             "IsStatusNotifierHostRegistered",
         ])
         .output()
+        && output.status.success()
     {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            return stdout.contains("true");
-        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return stdout.contains("true");
     }
 
     if let Ok(output) = Command::new("dbus-send")
@@ -56,11 +55,10 @@ fn probe_status_notifier_watcher() -> bool {
             "string:org.kde.StatusNotifierWatcher",
         ])
         .output()
+        && output.status.success()
     {
-        if output.status.success() {
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            return stdout.contains("boolean true");
-        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        return stdout.contains("boolean true");
     }
 
     false
