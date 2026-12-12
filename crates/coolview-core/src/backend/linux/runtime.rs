@@ -268,11 +268,12 @@ impl LinuxBackend {
             };
             alive.insert(id);
 
+            let page_size = self.page_size;
             let statm_path = proc_path.join("statm");
             let (mem_rss_bytes, mem_private_bytes) = self
                 .read_into_scratch(&statm_path)
                 .ok()
-                .and_then(|txt| parse_proc_pid_statm(txt, self.page_size).ok())
+                .and_then(|txt| parse_proc_pid_statm(txt, page_size).ok())
                 .unwrap_or((0, 0));
 
             let cpu_pct = self.delta.update_process_cpu(
@@ -718,7 +719,7 @@ impl ProcessController for LinuxProcessController {
     fn set_nice(&self, id: ProcessIdentity, nice: i32) -> CoreResult<()> {
         verify_linux_process_identity(id)?;
         let clamped = nice.clamp(-20, 19);
-        let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, id.pid, clamped) };
+        let rc = unsafe { libc::setpriority(libc::PRIO_PROCESS, id.pid as libc::id_t, clamped) };
         if rc == 0 {
             Ok(())
         } else {
@@ -743,33 +744,43 @@ impl ProcessController for LinuxProcessController {
             ));
         }
         verify_linux_process_identity(id)?;
-        let rc = unsafe {
-            let mut set: libc::cpu_set_t = std::mem::zeroed();
-            libc::CPU_ZERO(&mut set);
-            for &core in cores {
-                libc::CPU_SET(core, &mut set);
+        #[cfg(target_os = "linux")]
+        {
+            let rc = unsafe {
+                let mut set: libc::cpu_set_t = std::mem::zeroed();
+                libc::CPU_ZERO(&mut set);
+                for &core in cores {
+                    libc::CPU_SET(core, &mut set);
+                }
+                libc::sched_setaffinity(
+                    id.pid as libc::pid_t,
+                    std::mem::size_of::<libc::cpu_set_t>(),
+                    &set,
+                )
+            };
+            if rc == 0 {
+                Ok(())
+            } else {
+                let err = std::io::Error::last_os_error();
+                match err.raw_os_error() {
+                    Some(libc::ESRCH) => Err(CoreError::ProcessNotFound(id.pid)),
+                    Some(libc::EPERM) => Err(CoreError::PermissionDenied(format!(
+                        "insufficient privileges to set CPU affinity for PID {}",
+                        id.pid
+                    ))),
+                    _ => Err(CoreError::Io {
+                        context: format!("sched_setaffinity({})", id.pid),
+                        source: err,
+                    }),
+                }
             }
-            libc::sched_setaffinity(
-                id.pid as libc::pid_t,
-                std::mem::size_of::<libc::cpu_set_t>(),
-                &set,
-            )
-        };
-        if rc == 0 {
-            Ok(())
-        } else {
-            let err = std::io::Error::last_os_error();
-            match err.raw_os_error() {
-                Some(libc::ESRCH) => Err(CoreError::ProcessNotFound(id.pid)),
-                Some(libc::EPERM) => Err(CoreError::PermissionDenied(format!(
-                    "insufficient privileges to set CPU affinity for PID {}",
-                    id.pid
-                ))),
-                _ => Err(CoreError::Io {
-                    context: format!("sched_setaffinity({})", id.pid),
-                    source: err,
-                }),
-            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = cores;
+            Err(CoreError::Unsupported(
+                "sched_setaffinity is only supported on Linux".into(),
+            ))
         }
     }
 }

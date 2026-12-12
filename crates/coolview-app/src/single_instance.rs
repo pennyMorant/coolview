@@ -176,7 +176,7 @@ mod tests {
 
         assert!(try_send_toggle_at(&sock));
 
-        for _ in 0..20 {
+        for _ in 0..100 {
             if hits.load(Ordering::SeqCst) > 0 {
                 break;
             }

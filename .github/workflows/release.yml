@@ -144,7 +144,7 @@ jobs:
         run: cargo deb -p coolview --no-build
 
       - name: Package Fedora/RHEL/openSUSE (.rpm)
-        run: cargo generate-rpm -p src-gpui
+        run: cargo generate-rpm -p coolview
 
       - name: Package Universal AppImage (.AppImage)
         run: |

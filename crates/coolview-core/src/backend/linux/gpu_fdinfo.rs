@@ -1,11 +1,11 @@
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::collections::HashMap;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::fs;
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use std::time::Instant;
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 use crate::model::ProcessIdentity;
 
 /// Parsed Linux DRM fdinfo metrics from a single `/proc/<pid>/fdinfo/<fd>` entry.
@@ -142,14 +142,14 @@ fn split_number_and_unit(raw: &str) -> Option<(&str, &str)> {
 }
 
 /// Tracks per-process DRM engine busy time deltas across sampling ticks on Linux.
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 #[derive(Debug, Default)]
 pub struct DrmFdinfoTracker {
     prev_engine_ns: HashMap<(ProcessIdentity, u64), u64>,
     prev_sample_time: Option<Instant>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(unix)]
 impl DrmFdinfoTracker {
     pub fn new() -> Self {
         Self::default()

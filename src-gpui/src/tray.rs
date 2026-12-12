@@ -22,8 +22,13 @@ impl TrayCapabilities {
     }
 }
 
-#[cfg(target_os = "linux")]
 fn probe_status_notifier_watcher() -> bool {
+    if !cfg!(target_os = "linux") {
+        // Safe stub on non-Linux development platforms (macOS / Windows):
+        // always close cleanly rather than hiding into a missing Linux tray.
+        return false;
+    }
+
     use std::process::Command;
 
     // Fast, dependency-free runtime check using `busctl` or `dbus-send` if available.
@@ -61,12 +66,5 @@ fn probe_status_notifier_watcher() -> bool {
         return stdout.contains("boolean true");
     }
 
-    false
-}
-
-#[cfg(not(target_os = "linux"))]
-fn probe_status_notifier_watcher() -> bool {
-    // Safe stub on non-Linux development platforms (macOS / Windows):
-    // always close cleanly rather than hiding into a missing Linux tray.
     false
 }
