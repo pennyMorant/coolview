@@ -59,12 +59,52 @@ impl fmt::Display for UpdateChannel {
     }
 }
 
+/// Chart rendering frame-rate governance mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ChartRefreshMode {
+    /// 1 Hz steady-state updates matching telemetry ticks (near-0% idle GPU).
+    #[default]
+    Eco1Hz,
+    /// Smooth 30 FPS oscilloscope streaming with ~5x lower GPU cost than 144Hz.
+    Balanced30Hz,
+    /// Ultra-smooth 60 FPS oscilloscope streaming, capped for high-Hz monitors.
+    Smooth60Hz,
+}
+
+impl ChartRefreshMode {
+    /// Target animation frame rate, or `None` when charts only redraw on telemetry ticks.
+    pub const fn target_fps(self) -> Option<u32> {
+        match self {
+            Self::Eco1Hz => None,
+            Self::Balanced30Hz => Some(30),
+            Self::Smooth60Hz => Some(60),
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Eco1Hz => "eco1hz",
+            Self::Balanced30Hz => "balanced30hz",
+            Self::Smooth60Hz => "smooth60hz",
+        }
+    }
+}
+
+impl fmt::Display for ChartRefreshMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
     pub sample_interval_ms: u64,
     pub dark_mode: bool,
     pub adaptive_high_refresh: bool,
+    #[serde(default)]
+    pub chart_refresh_mode: ChartRefreshMode,
     pub close_to_tray: bool,
     pub history_capacity: usize,
     pub mcp_enabled: bool,
@@ -78,6 +118,7 @@ impl Default for AppSettings {
             sample_interval_ms: 1000,
             dark_mode: true,
             adaptive_high_refresh: true,
+            chart_refresh_mode: ChartRefreshMode::default(),
             close_to_tray: false,
             history_capacity: 3600,
             mcp_enabled: true,
@@ -163,11 +204,16 @@ mod tests {
             std::env::temp_dir().join(format!("coolview-settings-test-{}", std::process::id()));
         let file = dir.join("settings.toml");
 
-        for channel in [UpdateChannel::Stable, UpdateChannel::Preview] {
+        for (channel, refresh_mode) in [
+            (UpdateChannel::Stable, ChartRefreshMode::Eco1Hz),
+            (UpdateChannel::Preview, ChartRefreshMode::Balanced30Hz),
+            (UpdateChannel::Stable, ChartRefreshMode::Smooth60Hz),
+        ] {
             let original = AppSettings {
                 sample_interval_ms: 500,
                 dark_mode: false,
                 adaptive_high_refresh: true,
+                chart_refresh_mode: refresh_mode,
                 close_to_tray: true,
                 history_capacity: 7200,
                 mcp_enabled: false,
@@ -178,6 +224,10 @@ mod tests {
             original.save_to(&file).expect("save should succeed");
             let raw = std::fs::read_to_string(&file).expect("settings file should exist");
             assert!(raw.contains(&format!("update_channel = \"{}\"", channel.as_str())));
+            assert!(raw.contains(&format!(
+                "chart_refresh_mode = \"{}\"",
+                refresh_mode.as_str()
+            )));
 
             let loaded = AppSettings::load_from(&file);
             assert_eq!(loaded, original);
@@ -208,6 +258,15 @@ mcp_enabled = true
         assert!(parsed.mcp_enabled);
         assert!(parsed.auto_check_updates);
         assert_eq!(parsed.update_channel, UpdateChannel::default_for_build());
+        assert_eq!(parsed.chart_refresh_mode, ChartRefreshMode::Eco1Hz);
+    }
+
+    #[test]
+    fn chart_refresh_mode_target_fps_and_default() {
+        assert_eq!(ChartRefreshMode::default(), ChartRefreshMode::Eco1Hz);
+        assert_eq!(ChartRefreshMode::Eco1Hz.target_fps(), None);
+        assert_eq!(ChartRefreshMode::Balanced30Hz.target_fps(), Some(30));
+        assert_eq!(ChartRefreshMode::Smooth60Hz.target_fps(), Some(60));
     }
 
     #[test]

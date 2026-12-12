@@ -1,6 +1,8 @@
 use std::time::Duration;
 
-use coolview_app::{AppSettings, BuildInfo, InstallKind, UpdateChannel, UpdateStatus};
+use coolview_app::{
+    AppSettings, BuildInfo, ChartRefreshMode, InstallKind, UpdateChannel, UpdateStatus,
+};
 use gpui_kit::{
     Animation, AnimationExt, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, px,
@@ -14,7 +16,7 @@ use crate::widgets::anim::cubic_ease_out;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsAction {
     SampleIntervalMs(u64),
-    AdaptiveHighRefresh(bool),
+    ChartRefreshMode(ChartRefreshMode),
     DarkMode(bool),
     CloseToTray(bool),
     McpEnabled(bool),
@@ -92,7 +94,7 @@ where
 {
     let theme = *theme;
     let current_interval = settings.sample_interval_ms;
-    let adaptive_high_refresh = settings.adaptive_high_refresh;
+    let chart_refresh_mode = settings.chart_refresh_mode;
     let dark_mode = settings.dark_mode;
     let close_to_tray = settings.close_to_tray;
     let mcp_enabled = settings.mcp_enabled;
@@ -105,6 +107,12 @@ where
 
     let interval_options: [(u64, &'static str); 4] =
         [(500, "500ms"), (1000, "1s"), (2000, "2s"), (5000, "5s")];
+
+    let refresh_mode_options: [(ChartRefreshMode, &'static str); 3] = [
+        (ChartRefreshMode::Eco1Hz, "🍃 省电 1Hz"),
+        (ChartRefreshMode::Balanced30Hz, "⚡ 丝滑 30Hz"),
+        (ChartRefreshMode::Smooth60Hz, "🚀 高刷 60Hz"),
+    ];
 
     let appearance_options: [(bool, &'static str); 2] = [(true, "☾ 深色"), (false, "☀ 浅色")];
     let channel_options: [(UpdateChannel, &'static str); 2] = [
@@ -126,7 +134,6 @@ where
         )
     };
 
-    let action_high_refresh = on_action.clone();
     let action_close_tray = on_action.clone();
     let action_mcp = on_action.clone();
     let action_auto_update = on_action.clone();
@@ -413,7 +420,7 @@ where
                                 )),
                         ),
                 )
-                // 2. Adaptive 120Hz High-Refresh
+                // 2. Chart Refresh Mode (Eco 1Hz / Balanced 30Hz / Smooth 60Hz)
                 .child(
                     div()
                         .p(px(12.0))
@@ -437,27 +444,76 @@ where
                                         .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
-                                        .child("自适应 120Hz 高刷曲线"),
+                                        .child("实时曲线刷新模式"),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(11.0))
                                         .text_color(theme.text_muted)
-                                        .child("在性能页且接入交流电源时启用子帧平滑平移，电池供电或失焦时自动降频省电"),
+                                        .child("默认 1Hz 零独显唤醒；按需开启 30Hz / 60Hz 示波器平滑卷动，电池或失焦自动回落 1Hz"),
                                 ),
                         )
-                        .child(render_toggle_switch(
-                            "settings-toggle-high-refresh",
-                            adaptive_high_refresh,
-                            theme,
-                            move |window, cx| {
-                                action_high_refresh(
-                                    SettingsAction::AdaptiveHighRefresh(!adaptive_high_refresh),
-                                    window,
-                                    cx,
-                                );
-                            },
-                        )),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(2.0))
+                                .p(px(3.0))
+                                .rounded(px(9.0))
+                                .bg(theme.pill_track_bg)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .children(refresh_mode_options.into_iter().enumerate().map(
+                                    |(idx, (mode_opt, label))| {
+                                        let active = chart_refresh_mode == mode_opt;
+                                        let action_cb = on_action.clone();
+                                        div()
+                                            .id(("settings-refresh-mode-pill", idx))
+                                            .px(px(9.0))
+                                            .py(px(4.0))
+                                            .rounded(px(6.0))
+                                            .cursor_pointer()
+                                            .text_size(px(11.0))
+                                            .font_weight(if active {
+                                                FontWeight::SEMIBOLD
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .bg(if active {
+                                                theme.pill_active_bg
+                                            } else {
+                                                hsla(0.0, 0.0, 0.0, 0.0)
+                                            })
+                                            .border_1()
+                                            .border_color(if active {
+                                                theme.row_selected_border
+                                            } else {
+                                                hsla(0.0, 0.0, 0.0, 0.0)
+                                            })
+                                            .text_color(if active {
+                                                theme.accent
+                                            } else {
+                                                theme.text_secondary
+                                            })
+                                            .hover(move |s| {
+                                                if active {
+                                                    s
+                                                } else {
+                                                    s.bg(hover_bg)
+                                                }
+                                            })
+                                            .on_click(move |_ev, window, cx| {
+                                                action_cb(
+                                                    SettingsAction::ChartRefreshMode(mode_opt),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })
+                                            .child(label)
+                                    },
+                                )),
+                        ),
                 )
                 // 3. Appearance (Dark / Light)
                 .child(

@@ -131,6 +131,10 @@ impl SystemBackend for MockBackend {
             logical_cores: 16,
             total_memory_bytes: 32 * GIB,
             display_session: "Wayland (KDE Plasma 6)".to_string(),
+            cpu_l3_cache_bytes: Some(16 * MIB),
+            motherboard: Some("Lenovo ThinkPad Z16 Gen 2".to_string()),
+            bios_version: Some("N3GET64W (1.64)".to_string()),
+            memory_spec: Some("LPDDR5X".to_string()),
         })
     }
 
@@ -338,6 +342,8 @@ impl SystemBackend for MockBackend {
             let disks = vec![DiskSnapshot {
                 name: "nvme0n1".to_string(),
                 model: "Samsung SSD 990 PRO 2TB".to_string(),
+                kind: "NVMe".to_string(),
+                total_bytes: 2000 * GIB,
                 read_bps,
                 write_bps,
                 busy_pct: disk_busy,
@@ -350,6 +356,8 @@ impl SystemBackend for MockBackend {
             let networks = vec![
                 NetworkSnapshot {
                     interface: "wlan0".to_string(),
+                    model: Some("Qualcomm WCN685x Wi-Fi 6E".to_string()),
+                    is_virtual: false,
                     rx_bps,
                     tx_bps,
                     is_up: true,
@@ -357,6 +365,8 @@ impl SystemBackend for MockBackend {
                 },
                 NetworkSnapshot {
                     interface: "lo".to_string(),
+                    model: Some("Loopback".to_string()),
+                    is_virtual: true,
                     rx_bps: 18_400,
                     tx_bps: 18_400,
                     is_up: true,

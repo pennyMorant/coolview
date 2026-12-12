@@ -63,13 +63,18 @@ pub fn brand_logo(size_px: f32) -> impl IntoElement {
                         )
                     };
 
+                    // Adaptive segment budget proportional to rendered pixel size `w`
+                    let arc_steps: usize = ((w * 0.45).round() as usize).clamp(10, 28);
+                    let bezier_steps: usize = ((w * 0.22).round() as usize).clamp(5, 14);
+
                     // 1. Sheer holographic ice-blue curtain beneath the pulse wave (segments 1..=3)
                     let mut curtain = PathBuilder::fill();
                     curtain.move_to(map(94.5, 192.0));
                     curtain.line_to(map(94.5, 187.0));
                     for &(p0, p1, p2, p3) in beziers.iter().skip(1) {
-                        for step in 1..=14 {
-                            let (vx, vy) = eval_cubic(p0, p1, p2, p3, step as f32 / 14.0);
+                        for step in 1..=bezier_steps {
+                            let (vx, vy) =
+                                eval_cubic(p0, p1, p2, p3, step as f32 / bezier_steps as f32);
                             curtain.line_to(map(vx, vy));
                         }
                     }
@@ -84,7 +89,6 @@ pub fn brand_logo(size_px: f32) -> impl IntoElement {
                     let mut c_stroke = PathBuilder::stroke(px(stroke_w));
                     let start_deg = -42.0_f32;
                     let end_deg = -218.0_f32;
-                    let arc_steps = 28;
                     for i in 0..=arc_steps {
                         let deg = start_deg + (end_deg - start_deg) * (i as f32 / arc_steps as f32);
                         let rad = deg * (PI / 180.0);
@@ -98,8 +102,9 @@ pub fn brand_logo(size_px: f32) -> impl IntoElement {
                     }
                     // Continue seamlessly through the 4 tangent-matched pulse Bezier segments
                     for &(p0, p1, p2, p3) in &beziers {
-                        for step in 1..=14 {
-                            let (vx, vy) = eval_cubic(p0, p1, p2, p3, step as f32 / 14.0);
+                        for step in 1..=bezier_steps {
+                            let (vx, vy) =
+                                eval_cubic(p0, p1, p2, p3, step as f32 / bezier_steps as f32);
                             c_stroke.line_to(map(vx, vy));
                         }
                     }
@@ -111,8 +116,9 @@ pub fn brand_logo(size_px: f32) -> impl IntoElement {
                     let mut crest = PathBuilder::stroke(px((stroke_w * 0.88).max(1.5)));
                     crest.move_to(map(94.5, 187.0));
                     for &(p0, p1, p2, p3) in beziers.iter().skip(1) {
-                        for step in 1..=14 {
-                            let (vx, vy) = eval_cubic(p0, p1, p2, p3, step as f32 / 14.0);
+                        for step in 1..=bezier_steps {
+                            let (vx, vy) =
+                                eval_cubic(p0, p1, p2, p3, step as f32 / bezier_steps as f32);
                             crest.line_to(map(vx, vy));
                         }
                     }

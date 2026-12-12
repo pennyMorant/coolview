@@ -34,7 +34,7 @@ pub use history_storage::{DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence};
 pub use hub::{AppHub, ServiceAction};
 pub use mcp::{handle_mcp_request, run_mcp_stdio_server};
 pub use scheduler::ActivePage;
-pub use settings::{AppSettings, UpdateChannel};
+pub use settings::{AppSettings, ChartRefreshMode, UpdateChannel};
 pub use single_instance::{socket_path, spawn_toggle_listener, try_send_toggle};
 pub use updater::{
     BuildInfo, GITHUB_REPO_SLUG, InstallKind, ReleaseTransport, SystemHttpTransport,

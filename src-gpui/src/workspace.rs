@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use coolview_app::{ActivePage, AppHub, UpdateStatus};
+use coolview_app::{ActivePage, AppHub, ChartRefreshMode, UpdateStatus};
 use coolview_view_logic::{
     ProcessScopeFilter, format_bytes, format_freq_mhz, format_pct, format_uptime,
 };
 use gpui_kit::{
-    Animation, AnimationExt, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px,
+    AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Task, Window, WindowControlArea, div, px,
 };
 
 use crate::command_palette::{PaletteCommand, render_command_palette};
@@ -46,7 +46,7 @@ pub struct WorkspaceView {
     update_popover_open: bool,
     tray_caps: TrayCapabilities,
 
-    // Zero-idle 220ms damped sidebar Hardware Pulse animation state
+    // Zero-idle 30fps damped sidebar Hardware Pulse animation state
     smoothed_cpu_pct: f32,
     smoothed_mem_ratio: f32,
     smoothed_zram_ratio: f32,
@@ -54,6 +54,7 @@ pub struct WorkspaceView {
     last_sidebar_snapshot_ts: u64,
     sidebar_settling_since: Option<Instant>,
     last_sidebar_frame: Instant,
+    sidebar_settle_task: Option<Task<()>>,
 }
 
 impl WorkspaceView {
@@ -103,6 +104,7 @@ impl WorkspaceView {
             last_sidebar_snapshot_ts: init_snap.timestamp_ms,
             sidebar_settling_since: None,
             last_sidebar_frame: Instant::now(),
+            sidebar_settle_task: None,
         }
     }
 
@@ -149,8 +151,8 @@ impl WorkspaceView {
     fn apply_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
         self.telemetry.update(cx, |state, cx| match action {
             SettingsAction::SampleIntervalMs(ms) => state.set_sample_interval_ms(ms, cx),
-            SettingsAction::AdaptiveHighRefresh(enabled) => {
-                state.set_adaptive_high_refresh(enabled, cx);
+            SettingsAction::ChartRefreshMode(mode) => {
+                state.set_chart_refresh_mode(mode, cx);
             }
             SettingsAction::DarkMode(dark) => state.set_dark_mode(dark, cx),
             SettingsAction::CloseToTray(enabled) => state.set_close_to_tray(enabled, cx),
@@ -275,12 +277,7 @@ impl WorkspaceView {
         }
     }
 
-    fn render_sidebar(
-        &self,
-        animate_ambient: bool,
-        theme: &ThemePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_sidebar(&self, theme: &ThemePalette, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.telemetry.read(cx);
         let active_page = state.active_page;
         let snapshot = state.latest.clone();
@@ -618,9 +615,9 @@ impl WorkspaceView {
                                 ),
                         ),
                 )
-                // Bottom Linux PSI Health Pill (pulses subtly at 24fps under elevated pressure)
-                .child({
-                    let psi_pill = div()
+                // Bottom Linux PSI Health Pill (zero-idle static pill to keep idle GPU at 0%)
+                .child(
+                    div()
                         .id("sidebar-psi-health-pill")
                         .px(px(10.0))
                         .py(px(8.0))
@@ -644,34 +641,12 @@ impl WorkspaceView {
                                 .text_size(px(10.0))
                                 .text_color(psi_fg)
                                 .child(format!("{max_psi:.1}%")),
-                        );
-                    if animate_ambient && max_psi >= 10.0 {
-                        psi_pill
-                            .with_animation(
-                                "psi-elevated-pulse",
-                                Animation::new(Duration::from_millis(1800))
-                                    .repeat_synced()
-                                    .with_max_fps(24.0),
-                                |el, phase| {
-                                    let wave =
-                                        0.72 + 0.28 * (phase * std::f32::consts::TAU).cos().abs();
-                                    el.opacity(wave)
-                                },
-                            )
-                            .into_any_element()
-                    } else {
-                        psi_pill.into_any_element()
-                    }
-                }),
+                        ),
+                ),
         )
     }
 
-    fn render_header(
-        &self,
-        animate_ambient: bool,
-        theme: &ThemePalette,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_header(&self, theme: &ThemePalette, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.telemetry.read(cx);
         let is_frozen = state.is_frozen;
         let is_dark = state.dark_mode;
@@ -802,8 +777,8 @@ impl WorkspaceView {
                             _ => None,
                         };
 
-                        pill_meta.map(|(label, fg, bg, pulse)| {
-                            let pill = div()
+                        pill_meta.map(|(label, fg, bg, _pulse)| {
+                            div()
                                 .id("header-update-pill")
                                 .px(px(10.0))
                                 .py(px(5.0))
@@ -823,27 +798,10 @@ impl WorkspaceView {
                                     }
                                     cx.notify();
                                 }))
-                                .child(SharedString::from(label));
-
-                            if animate_ambient && pulse {
-                                pill.with_animation(
-                                    "header-update-pill-glow",
-                                    Animation::new(Duration::from_millis(2200))
-                                        .repeat_synced()
-                                        .with_max_fps(24.0),
-                                    |el, phase| {
-                                        let wave = 0.78
-                                            + 0.22 * (phase * std::f32::consts::TAU).sin().abs();
-                                        el.opacity(wave)
-                                    },
-                                )
-                                .into_any_element()
-                            } else {
-                                pill.into_any_element()
-                            }
+                                .child(SharedString::from(label))
                         })
                     })
-                    // LIVE / FROZEN dynamic pill (phase-locked 24fps breathing dot in LIVE mode)
+                    // LIVE / FROZEN dynamic pill (static crisp indicator — zero idle GPU wakeups)
                     .child(
                         div()
                             .id("header-freeze-pill")
@@ -876,28 +834,7 @@ impl WorkspaceView {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
                             }))
-                            .child(if is_frozen {
-                                div().child("⏸").into_any_element()
-                            } else if animate_ambient {
-                                div()
-                                    .id("live-breathing-dot")
-                                    .child("●")
-                                    .with_animation(
-                                        "live-dot-pulse",
-                                        Animation::new(Duration::from_millis(2000))
-                                            .repeat_synced()
-                                            .with_max_fps(24.0),
-                                        |dot, phase| {
-                                            let alpha = 0.42
-                                                + 0.58
-                                                    * (phase * std::f32::consts::TAU).sin().abs();
-                                            dot.opacity(alpha)
-                                        },
-                                    )
-                                    .into_any_element()
-                            } else {
-                                div().child("●").into_any_element()
-                            })
+                            .child(if is_frozen { "⏸" } else { "●" })
                             .child(if is_frozen { "FROZEN" } else { "LIVE" }),
                     )
                     // Theme toggle
@@ -1082,7 +1019,7 @@ impl Render for WorkspaceView {
             active_page,
             effective_frozen,
             on_ac_power,
-            adaptive_high_refresh,
+            refresh_mode,
             snap_ts,
             target_cpu,
             target_mem_ratio,
@@ -1107,7 +1044,7 @@ impl Render for WorkspaceView {
                 state.active_page,
                 state.effective_frozen(),
                 on_ac,
-                state.hub.settings().adaptive_high_refresh,
+                state.hub.settings().chart_refresh_mode,
                 snap.timestamp_ms,
                 snap.cpu.total_pct,
                 mem_r,
@@ -1116,17 +1053,39 @@ impl Render for WorkspaceView {
             )
         };
 
+        let allow_sidebar_damping = window_active
+            && !effective_frozen
+            && on_ac_power
+            && refresh_mode != ChartRefreshMode::Eco1Hz;
+
         if snap_ts != self.last_sidebar_snapshot_ts {
             self.last_sidebar_snapshot_ts = snap_ts;
-            self.sidebar_settling_since = Some(now);
+            let delta_exceeds_deadband = (target_cpu - self.smoothed_cpu_pct).abs() >= 2.0
+                || (target_gpu - self.smoothed_gpu_pct).abs() >= 2.0
+                || (target_mem_ratio - self.smoothed_mem_ratio).abs() >= 0.015
+                || (target_zram_ratio - self.smoothed_zram_ratio).abs() >= 0.015;
+            if allow_sidebar_damping && delta_exceeds_deadband {
+                self.sidebar_settling_since = Some(now);
+                self.sidebar_settle_task = Some(cx.spawn(async move |this, cx| {
+                    for _ in 0..6 {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(33))
+                            .await;
+                        if this.update(cx, |_, cx| cx.notify()).is_err() {
+                            break;
+                        }
+                    }
+                }));
+            } else {
+                self.sidebar_settling_since = None;
+                self.sidebar_settle_task = None;
+            }
         }
 
-        let animate_ambient =
-            window_active && !effective_frozen && on_ac_power && adaptive_high_refresh;
-        let sidebar_settling = animate_ambient
+        let sidebar_settling = allow_sidebar_damping
             && self
                 .sidebar_settling_since
-                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(240));
+                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_millis(220));
 
         if sidebar_settling {
             let tau = 0.085;
@@ -1136,12 +1095,13 @@ impl Render for WorkspaceView {
             self.smoothed_zram_ratio =
                 exp_smooth(self.smoothed_zram_ratio, target_zram_ratio, dt_secs, tau);
             self.smoothed_gpu_pct = exp_smooth(self.smoothed_gpu_pct, target_gpu, dt_secs, tau);
-            window.request_animation_frame();
         } else {
             self.smoothed_cpu_pct = target_cpu;
             self.smoothed_mem_ratio = target_mem_ratio;
             self.smoothed_zram_ratio = target_zram_ratio;
             self.smoothed_gpu_pct = target_gpu;
+            self.sidebar_settling_since = None;
+            self.sidebar_settle_task = None;
         }
 
         let theme = ThemePalette::from_dark(dark_mode);
@@ -1169,7 +1129,7 @@ impl Render for WorkspaceView {
             .flex()
             .flex_row()
             .on_key_down(cx.listener(Self::handle_key_down))
-            .child(self.render_sidebar(animate_ambient, &theme, cx))
+            .child(self.render_sidebar(&theme, cx))
             .child(
                 div()
                     .flex_1()
@@ -1180,7 +1140,7 @@ impl Render for WorkspaceView {
                     .flex()
                     .flex_col()
                     .gap(px(8.0))
-                    .child(self.render_header(animate_ambient, &theme, cx))
+                    .child(self.render_header(&theme, cx))
                     .child(div().flex_1().min_h_0().child(page_body))
                     .child(self.render_status_bar(&theme, cx)),
             );

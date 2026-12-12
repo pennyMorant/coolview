@@ -1,6 +1,6 @@
 use gpui_kit::{Hsla, IntoElement, PathBuilder, Point, Styled, canvas, hsla, px};
 
-use crate::widgets::anim::{clip_polyline_x, paint_filled_circle};
+use crate::widgets::anim::{clip_polyline_x, downsample_for_width, paint_filled_circle};
 
 /// Compact GPU-accelerated smooth curve with a crisp live leading-edge endpoint dot,
 /// used in sidebar Hardware Pulse Cards and the Floating Inspector's 30s per-process trend.
@@ -28,8 +28,12 @@ pub fn mini_sparkline(
             let usable_w = (width - pad_right).max(1.0);
             let usable_h = (height - pad_y * 2.0).max(1.0);
 
-            let n = values.len();
-            let raw_pts: Vec<(f32, f32)> = values
+            let sampled = downsample_for_width(&values, 48);
+            let n = sampled.len();
+            if n < 2 {
+                return;
+            }
+            let raw_pts: Vec<(f32, f32)> = sampled
                 .iter()
                 .enumerate()
                 .map(|(i, v)| {
@@ -41,7 +45,7 @@ pub fn mini_sparkline(
                 })
                 .collect();
 
-            let subdivided = catmull_rom_subdivide(&raw_pts, 4);
+            let subdivided = catmull_rom_subdivide(&raw_pts, 2);
             let smooth_pts = clip_polyline_x(&subdivided, left, left + usable_w);
             if smooth_pts.len() < 2 {
                 return;

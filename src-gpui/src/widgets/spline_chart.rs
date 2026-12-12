@@ -1,10 +1,13 @@
 use std::f32::consts::TAU;
 use std::sync::{Arc, Mutex};
 
-use gpui_kit::{Hsla, IntoElement, PathBuilder, Point, Styled, canvas, hsla, px};
+use gpui_kit::{
+    Bounds, Hsla, IntoElement, PathBuilder, Point, Size, Styled, canvas, fill, hsla, px,
+};
 
 use crate::widgets::anim::{
-    clip_polyline_x, paint_filled_circle, paint_stroked_circle, sample_polyline_y_at_x,
+    clip_polyline_x, downsample_for_width, paint_filled_circle, paint_stroked_circle,
+    sample_polyline_y_at_x,
 };
 use crate::widgets::mini_sparkline::catmull_rom_subdivide;
 
@@ -76,16 +79,14 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             let pad_bottom = 8.0_f32;
             let usable_h = (height - pad_top - pad_bottom).max(1.0);
 
-            // 1. Hairline horizontal guides (25%, 50%, 75%)
+            // 1. Hairline horizontal guides (25%, 50%, 75%) batched as zero-cost instanced quads
             for step in 1..=3 {
                 let frac = step as f32 / 4.0;
                 let y = top + pad_top + frac * usable_h;
-                let mut guide = PathBuilder::stroke(px(1.0));
-                guide.move_to(Point::new(px(left), px(y)));
-                guide.line_to(Point::new(px(left + width), px(y)));
-                if let Ok(path) = guide.build() {
-                    window.paint_path(path, cfg.grid_color);
-                }
+                window.paint_quad(fill(
+                    Bounds::new(Point::new(px(left), px(y)), Size::new(px(width), px(1.0))),
+                    cfg.grid_color,
+                ));
             }
 
             if cfg.values.len() < 2 {
@@ -93,8 +94,16 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             }
 
             let max_val = cfg.max_value.max(1e-3);
-            let n = cfg.values.len();
-            let streaming_n_plus_1 = cfg.high_refresh && cfg.hover_ratio.is_none() && n >= 3;
+            let max_points = ((width / 4.5).round() as usize).clamp(48, 180);
+            let sampled = downsample_for_width(&cfg.values, max_points);
+            let n = sampled.len();
+            if n < 2 {
+                return;
+            }
+            let streaming_n_plus_1 = cfg.high_refresh
+                && cfg.hover_ratio.is_none()
+                && n >= 3
+                && cfg.values.len() <= max_points;
 
             let raw_pts: Vec<(f32, f32)> = if streaming_n_plus_1 {
                 // Seamless N + 1 sliding window:
@@ -103,7 +112,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 // while sample 0 glides off left -> left - step_x without edge bunching.
                 let step_x = width / (n - 2) as f32;
                 let phase = cfg.subframe_phase.clamp(0.0, 1.0);
-                cfg.values
+                sampled
                     .iter()
                     .enumerate()
                     .map(|(i, v)| {
@@ -115,7 +124,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     .collect()
             } else {
                 let step_x = width / (n - 1) as f32;
-                cfg.values
+                sampled
                     .iter()
                     .enumerate()
                     .map(|(i, v)| {
@@ -127,7 +136,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     .collect()
             };
 
-            let subdivided = catmull_rom_subdivide(&raw_pts, 6);
+            let subdivided = catmull_rom_subdivide(&raw_pts, 3);
             let smooth_pts = clip_polyline_x(&subdivided, left, left + width);
             if smooth_pts.len() < 2 {
                 return;

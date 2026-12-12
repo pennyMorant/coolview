@@ -63,6 +63,10 @@ impl MacosBackend {
             logical_cores,
             total_memory_bytes,
             display_session: "Quartz Compositor (macOS Dev)".into(),
+            cpu_l3_cache_bytes: None,
+            motherboard: None,
+            bios_version: None,
+            memory_spec: None,
         }
     }
 

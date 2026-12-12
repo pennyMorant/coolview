@@ -3,7 +3,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
-use coolview_app::{ActivePage, AppHub, ServiceAction, UpdateChannel, UpdateStatus};
+use coolview_app::{
+    ActivePage, AppHub, ChartRefreshMode, ServiceAction, UpdateChannel, UpdateStatus,
+};
 use coolview_core::model::{
     FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
     ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
@@ -154,22 +156,24 @@ impl TelemetryState {
         }
     }
 
-    /// Adaptive high-refresh rule:
-    /// True ONLY when enabled in preferences, Performance page is active, window is focused,
-    /// not frozen, and running on AC power (or desktop with no battery).
-    pub fn should_use_high_refresh(&self, window_active: bool) -> bool {
-        if !self.hub.settings().adaptive_high_refresh
-            || self.active_page != ActivePage::Performance
-            || !window_active
-            || self.effective_frozen()
+    /// Target chart animation FPS governed by `AppSettings::chart_refresh_mode`:
+    /// Returns `None` (`1Hz` zero-idle mode) whenever `Eco1Hz` is selected,
+    /// not on Performance page, unfocused, frozen, or running on battery power.
+    pub fn chart_target_fps(&self, window_active: bool) -> Option<u32> {
+        if self.active_page != ActivePage::Performance || !window_active || self.effective_frozen()
         {
-            return false;
+            return None;
         }
-        self.latest
+        let on_ac = self
+            .latest
             .battery
             .as_ref()
             .map(|b| b.on_ac_power)
-            .unwrap_or(true)
+            .unwrap_or(true);
+        if !on_ac {
+            return None;
+        }
+        self.hub.settings().chart_refresh_mode.target_fps()
     }
 
     /// Fractional phase `[0.0, 0.99]` elapsed since the last telemetry tick for smooth
@@ -226,11 +230,12 @@ impl TelemetryState {
         cx.notify();
     }
 
-    pub fn set_adaptive_high_refresh(&mut self, enabled: bool, cx: &mut Context<Self>) {
+    pub fn set_chart_refresh_mode(&mut self, mode: ChartRefreshMode, cx: &mut Context<Self>) {
         if let Err(err) = self.hub.update_settings(|s| {
-            s.adaptive_high_refresh = enabled;
+            s.chart_refresh_mode = mode;
+            s.adaptive_high_refresh = mode != ChartRefreshMode::Eco1Hz;
         }) {
-            tracing::warn!("failed to persist adaptive_high_refresh setting: {err}");
+            tracing::warn!("failed to persist chart_refresh_mode setting: {err}");
         }
         cx.notify();
     }

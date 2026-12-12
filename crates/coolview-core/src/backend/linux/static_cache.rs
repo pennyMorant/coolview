@@ -16,6 +16,8 @@ pub struct ProcessStaticMeta {
     pub cmdline: String,
     pub cgroup_path: Option<String>,
     pub origin: ProcessOrigin,
+    /// Cached `EACCES` flag for `/proc/<pid>/io` so root daemons are not retried every tick.
+    pub io_denied: bool,
 }
 
 /// Cache of [`ProcessStaticMeta`] keyed by [`ProcessIdentity`] `(pid, start_time_ticks)`.
@@ -76,6 +78,7 @@ mod tests {
                 cmdline: "old-proc".into(),
                 cgroup_path: None,
                 origin: ProcessOrigin::CliProcess,
+                io_denied: false,
             }),
         );
 

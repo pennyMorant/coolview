@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use coolview_core::model::SystemSnapshot;
 use coolview_view_logic::{
@@ -9,7 +9,7 @@ use coolview_view_logic::{
 };
 use gpui_kit::{
     Context, FontWeight, Hsla, InteractiveElement, IntoElement, MouseMoveEvent, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, px,
+    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, div, hsla, px,
 };
 
 use crate::state::TelemetryEntity;
@@ -40,12 +40,15 @@ pub struct PerformanceView {
     prev_colors: Option<(Hsla, Hsla)>,
     morph_started_at: Option<Instant>,
 
-    // Damped auto-scale & 220ms zero-idle damped bars
+    // Damped auto-scale, memoized series & frame-paced streaming state
     smoothed_max_value: Option<f32>,
     last_anim_frame: Instant,
     damped_bars: HashMap<String, f32>,
     last_snapshot_ts: u64,
     snapshot_changed_at: Option<Instant>,
+    cached_series_key: Option<(u64, MetricKind, TimeRange)>,
+    cached_raw_values: Vec<f32>,
+    frame_pace_task: Option<Task<()>>,
 }
 
 impl PerformanceView {
@@ -66,7 +69,19 @@ impl PerformanceView {
             damped_bars: HashMap::new(),
             last_snapshot_ts: 0,
             snapshot_changed_at: None,
+            cached_series_key: None,
+            cached_raw_values: Vec::new(),
+            frame_pace_task: None,
         }
+    }
+
+    fn schedule_paced_frame(&mut self, interval_ms: u64, cx: &mut Context<Self>) {
+        self.frame_pace_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(interval_ms))
+                .await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        }));
     }
 
     fn metric_colors(metric: MetricKind, theme: &ThemePalette) -> (Hsla, Hsla) {
@@ -1349,6 +1364,31 @@ impl PerformanceView {
             let busy_r = self.damp_bar(&b_key, disk.busy_pct / 100.0, dt, animate_bars);
 
             let mut pills = div().flex().flex_row().items_center().gap(px(6.0));
+            if !disk.kind.is_empty() {
+                pills = pills.child(
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(theme.accent_soft)
+                        .text_size(px(10.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.accent)
+                        .child(SharedString::from(disk.kind.clone())),
+                );
+            }
+            if disk.total_bytes > 0 {
+                pills = pills.child(
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(theme.pill_track_bg)
+                        .text_size(px(10.0))
+                        .text_color(theme.text_secondary)
+                        .child(format_bytes(disk.total_bytes)),
+                );
+            }
             if let Some(temp) = disk.temp_celsius {
                 pills = pills.child(
                     div()
@@ -1543,6 +1583,29 @@ impl PerformanceView {
             };
 
             let mut pills = div().flex().flex_row().items_center().gap(px(6.0));
+            pills = pills.child(
+                div()
+                    .px(px(7.0))
+                    .py(px(2.0))
+                    .rounded_full()
+                    .bg(if net.is_virtual {
+                        theme.pill_track_bg
+                    } else {
+                        theme.accent_soft
+                    })
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if net.is_virtual {
+                        theme.text_muted
+                    } else {
+                        theme.accent
+                    })
+                    .child(if net.is_virtual {
+                        "虚拟接口"
+                    } else {
+                        "物理网卡"
+                    }),
+            );
             if let Some(mbps) = net.link_speed_mbps
                 && mbps > 0
             {
@@ -1590,11 +1653,26 @@ impl PerformanceView {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .truncate()
-                                    .child(SharedString::from(net.interface.clone())),
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text_primary)
+                                            .truncate()
+                                            .child(SharedString::from(net.interface.clone())),
+                                    )
+                                    .children(net.model.as_ref().map(|model_name| {
+                                        div()
+                                            .text_size(px(10.0))
+                                            .text_color(theme.text_muted)
+                                            .truncate()
+                                            .child(SharedString::from(model_name.clone()))
+                                    })),
                             )
                             .child(pills),
                     )
@@ -1636,39 +1714,48 @@ impl Render for PerformanceView {
         self.last_anim_frame = now;
 
         let window_active = window.is_window_active();
-        let (theme, snapshot, is_frozen, high_refresh, subframe_phase, series, scrub_inspection) = {
+        let (theme, snapshot, static_info, is_frozen, target_fps, subframe_phase, scrub_inspection) = {
             let state = self.telemetry.read(cx);
             let theme = ThemePalette::from_dark(state.dark_mode);
             let snapshot = state.latest.clone();
+            let static_info = state.hub.static_info().clone();
             let is_frozen = state.effective_frozen();
-            let high_refresh = state.should_use_high_refresh(window_active);
+            let target_fps = state.chart_target_fps(window_active);
             let subframe_phase = state.subframe_phase();
             let now_ms = snapshot.timestamp_ms;
-            let series = build_metric_series(&state.history_cache, self.metric, self.range, now_ms);
+            let series_key = (now_ms, self.metric, self.range);
+            if self.cached_series_key != Some(series_key) {
+                let series =
+                    build_metric_series(&state.history_cache, self.metric, self.range, now_ms);
+                self.cached_raw_values = series.iter().map(|s| s.raw_value).collect();
+                self.cached_series_key = Some(series_key);
+            }
             let scrub_inspection = self.hover_ratio.and_then(|ratio| {
                 scrub_history_at_ratio(&state.history_cache, self.metric, self.range, now_ms, ratio)
             });
             (
                 theme,
                 snapshot,
+                static_info,
                 is_frozen,
-                high_refresh,
+                target_fps,
                 subframe_phase,
-                series,
                 scrub_inspection,
             )
         };
 
+        let high_refresh = target_fps.is_some();
         let can_animate = window_active && !is_frozen;
 
         if snapshot.timestamp_ms != self.last_snapshot_ts {
-            if self.last_snapshot_ts != 0 && can_animate {
+            if self.last_snapshot_ts != 0 && can_animate && high_refresh {
                 self.snapshot_changed_at = Some(now);
             }
             self.last_snapshot_ts = snapshot.timestamp_ms;
         }
 
         let bars_settling = can_animate
+            && high_refresh
             && self
                 .snapshot_changed_at
                 .is_some_and(|t| now.duration_since(t).as_secs_f32() < BAR_SETTLE_SECS);
@@ -1676,7 +1763,7 @@ impl Render for PerformanceView {
             self.snapshot_changed_at = None;
         }
 
-        let raw_values: Vec<f32> = series.iter().map(|s| s.raw_value).collect();
+        let raw_values = &self.cached_raw_values;
         let target_max_value = match self.metric {
             MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => 100.0,
             MetricKind::Disk | MetricKind::Network => {
@@ -1746,7 +1833,7 @@ impl Render for PerformanceView {
 
         let chart_values: Vec<f32> = display_norm.iter().map(|n| *n * denom).collect();
 
-        // Hero metric headline & subtitle
+        // Hero metric headline & subtitle (featuring real discovered hardware models)
         let (hero_title, hero_value, hero_meta) = match self.metric {
             MetricKind::Cpu => {
                 let temp = snapshot
@@ -1759,11 +1846,32 @@ impl Render for PerformanceView {
                     .power_watts
                     .map(|w| format!(" · {w:.1}W"))
                     .unwrap_or_default();
+                let l3_str = static_info
+                    .cpu_l3_cache_bytes
+                    .filter(|&b| b > 0)
+                    .map(|b| format!(" · L3 {}", format_bytes(b)))
+                    .unwrap_or_default();
+                let board_str = static_info
+                    .motherboard
+                    .as_deref()
+                    .map(|b| {
+                        if let Some(bios) = static_info.bios_version.as_deref() {
+                            format!(" · {b} (BIOS {bios})")
+                        } else {
+                            format!(" · {b}")
+                        }
+                    })
+                    .unwrap_or_default();
                 (
-                    "处理器总负载 (CPU)",
+                    format!(
+                        "{} · {}C/{}T{l3_str}",
+                        static_info.cpu_model,
+                        static_info.physical_cores,
+                        static_info.logical_cores
+                    ),
                     format_pct(snapshot.cpu.total_pct),
                     format!(
-                        "{}{temp}{power} · Load {:.2} {:.2} {:.2}",
+                        "{}{temp}{power} · Load {:.2} {:.2} {:.2}{board_str}",
                         format_freq_mhz(snapshot.cpu.avg_freq_mhz),
                         snapshot.cpu.load_avg[0],
                         snapshot.cpu.load_avg[1],
@@ -1785,13 +1893,18 @@ impl Render for PerformanceView {
                         )
                     })
                     .unwrap_or_default();
+                let spec_str = static_info
+                    .memory_spec
+                    .as_deref()
+                    .map(|s| format!(" · {s}"))
+                    .unwrap_or_default();
                 let pct = if snapshot.memory.total_bytes > 0 {
                     (snapshot.memory.used_bytes as f32 / snapshot.memory.total_bytes as f32) * 100.0
                 } else {
                     0.0
                 };
                 (
-                    "内存与 ZRAM 压缩池",
+                    format!("内存与 ZRAM 压缩池{spec_str}"),
                     format_pct(pct),
                     format!(
                         "{} / {} · 缓存 {}{zram_str}",
@@ -1812,29 +1925,60 @@ impl Render for PerformanceView {
                     } else {
                         format!("{} (共享)", format_bytes(gpu.vram_used_bytes))
                     };
+                    let temp = gpu
+                        .temp_celsius
+                        .map(|t| format!(" · {t:.0}°C"))
+                        .unwrap_or_default();
+                    let power = gpu
+                        .power_watts
+                        .map(|w| format!(" · {w:.0}W"))
+                        .unwrap_or_default();
                     (
-                        "图形处理器 (GPU)",
+                        gpu.name.clone(),
                         format_pct(gpu.busy_pct),
-                        format!("{} · VRAM {vram_meta}", gpu.name),
+                        format!(
+                            "{} ({}) · VRAM {vram_meta}{temp}{power}",
+                            gpu.vendor, gpu.driver
+                        ),
                     )
                 } else {
-                    ("图形处理器 (GPU)", "N/A".into(), "未检测到活跃 GPU".into())
+                    (
+                        "图形处理器 (GPU)".to_string(),
+                        "N/A".into(),
+                        "未检测到活跃 GPU".into(),
+                    )
                 }
             }
-            MetricKind::Disk => (
-                "磁盘吞吐速率 (Disk I/O)",
-                format_bps(snapshot.total_disk_bps()),
-                format!("活跃块设备数: {}", snapshot.disks.len()),
-            ),
-            MetricKind::Network => (
-                "网络总吞吐 (RX + TX)",
-                format_bps(snapshot.total_net_rx_bps() + snapshot.total_net_tx_bps()),
-                format!(
-                    "下行 {} · 上行 {}",
-                    format_bps(snapshot.total_net_rx_bps()),
-                    format_bps(snapshot.total_net_tx_bps())
-                ),
-            ),
+            MetricKind::Disk => {
+                let primary_disk = snapshot
+                    .disks
+                    .first()
+                    .map(|d| format!(" · {}", d.model))
+                    .unwrap_or_default();
+                (
+                    format!("磁盘吞吐速率 (Disk I/O){primary_disk}"),
+                    format_bps(snapshot.total_disk_bps()),
+                    format!("活跃块设备数: {}", snapshot.disks.len()),
+                )
+            }
+            MetricKind::Network => {
+                let primary_nic = snapshot
+                    .networks
+                    .iter()
+                    .find(|n| !n.is_virtual && n.is_up)
+                    .and_then(|n| n.model.as_deref())
+                    .map(|m| format!(" · {m}"))
+                    .unwrap_or_default();
+                (
+                    format!("网络总吞吐 (RX + TX){primary_nic}"),
+                    format_bps(snapshot.total_net_rx_bps() + snapshot.total_net_tx_bps()),
+                    format!(
+                        "下行 {} · 上行 {}",
+                        format_bps(snapshot.total_net_rx_bps()),
+                        format_bps(snapshot.total_net_tx_bps())
+                    ),
+                )
+            }
         };
 
         let bounds_for_move = self.chart_bounds.clone();
@@ -1897,10 +2041,10 @@ impl Render for PerformanceView {
                             } else {
                                 theme.text_muted
                             })
-                            .child(if high_refresh {
-                                "⚡ 自适应高刷 (AC)"
-                            } else {
-                                "🍃 1Hz 省电驱动"
+                            .child(match target_fps {
+                                Some(60) => "🚀 60Hz 高刷模式",
+                                Some(30) => "⚡ 30Hz 丝滑模式",
+                                _ => "🍃 1Hz 零唤醒省电",
                             }),
                     ),
             )
@@ -1978,10 +2122,20 @@ impl Render for PerformanceView {
             )),
         };
 
-        // Strict Zero-Idle Frame Budget:
-        // Request next animation frame ONLY when focused, unfrozen, and actively animating.
-        if can_animate && (high_refresh || morph_in_progress || bars_settling) {
-            window.request_animation_frame();
+        // Strict Frame-Paced Zero-Idle Budget:
+        // Never spin uncapped at 144Hz/240Hz Mailbox; pace streaming strictly to 30Hz/60Hz
+        // (or 30Hz for the 180ms metric morph only), and request ZERO frames in Eco1Hz steady state!
+        if can_animate {
+            if let Some(fps) = target_fps {
+                let frame_ms = (1000 / u64::from(fps.max(1))).clamp(16, 33);
+                self.schedule_paced_frame(frame_ms, cx);
+            } else if morph_in_progress {
+                self.schedule_paced_frame(33, cx);
+            } else {
+                self.frame_pace_task = None;
+            }
+        } else {
+            self.frame_pace_task = None;
         }
 
         root

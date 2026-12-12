@@ -13,6 +13,11 @@ use crate::{
         linux::{
             gpu_fdinfo::DrmFdinfoTracker,
             gpu_nvml::NvmlProbe,
+            hw_ids::{
+                LinuxHardwareCatalog, collapse_whitespace, read_cpu_l3_cache_bytes,
+                read_disk_hwmon_temp, read_dmi_bios_version, read_dmi_motherboard,
+                read_edac_memory_spec, read_gpu_hwmon_power, read_gpu_hwmon_temp,
+            },
             parsers::{
                 parse_cgroup_v2_origin, parse_desktop_entry, parse_proc_diskstats,
                 parse_proc_loadavg, parse_proc_locks, parse_proc_meminfo, parse_proc_net_dev,
@@ -43,6 +48,8 @@ pub struct LinuxBackend {
     page_size: u64,
     scratch: String,
     cached_static: Option<HostStaticInfo>,
+    hw_catalog: LinuxHardwareCatalog,
+    last_core_freqs: Vec<u32>,
     nvml: Option<NvmlProbe>,
     fdinfo_tracker: DrmFdinfoTracker,
 }
@@ -76,7 +83,9 @@ impl LinuxBackend {
             uid_cache: load_uid_table(),
             page_size,
             scratch: String::with_capacity(4096),
-            cached_static: None,
+            cached_static: Self::collect_static_info().ok(),
+            hw_catalog: LinuxHardwareCatalog::discover(),
+            last_core_freqs: Vec::new(),
             nvml: NvmlProbe::try_load(),
             fdinfo_tracker: DrmFdinfoTracker::new(),
         }
@@ -120,15 +129,23 @@ impl LinuxBackend {
             hostname,
             os_name,
             kernel_version,
-            cpu_model,
+            cpu_model: collapse_whitespace(&cpu_model),
             physical_cores,
             logical_cores,
             total_memory_bytes,
             display_session,
+            cpu_l3_cache_bytes: read_cpu_l3_cache_bytes(),
+            motherboard: read_dmi_motherboard(),
+            bios_version: read_dmi_bios_version(),
+            memory_spec: read_edac_memory_spec(),
         })
     }
 
-    fn sample_cpu(&mut self, sensors: &[SensorReading]) -> CoreResult<(CpuSnapshot, u64)> {
+    fn sample_cpu(
+        &mut self,
+        sensors: &[SensorReading],
+        refresh_freqs: bool,
+    ) -> CoreResult<(CpuSnapshot, u64)> {
         let stat_text = fs::read_to_string("/proc/stat").map_err(|source| CoreError::Io {
             context: "/proc/stat".into(),
             source,
@@ -141,11 +158,29 @@ impl LinuxBackend {
             .map(|s| parse_proc_loadavg(&s))
             .unwrap_or([0.0; 3]);
 
+        let core_count = core_pcts.len();
+        if refresh_freqs || self.last_core_freqs.len() != core_count {
+            self.last_core_freqs.clear();
+            self.last_core_freqs.reserve(core_count);
+            for idx in 0..core_count {
+                let freq_path = PathBuf::from(format!(
+                    "/sys/devices/system/cpu/cpu{idx}/cpufreq/scaling_cur_freq"
+                ));
+                let freq_mhz = self
+                    .read_into_scratch(&freq_path)
+                    .ok()
+                    .and_then(|s| s.trim().parse::<u64>().ok())
+                    .map(|khz| (khz / 1000) as u32)
+                    .unwrap_or(0);
+                self.last_core_freqs.push(freq_mhz);
+            }
+        }
+
         let cores: Vec<CpuCoreMetric> = core_pcts
             .into_iter()
             .enumerate()
             .map(|(idx, usage_pct)| {
-                let freq_mhz = read_cpu_freq_mhz(idx).unwrap_or(0);
+                let freq_mhz = self.last_core_freqs.get(idx).copied().unwrap_or(0);
                 CpuCoreMetric {
                     index: idx,
                     usage_pct,
@@ -268,13 +303,18 @@ impl LinuxBackend {
             };
             alive.insert(id);
 
-            let page_size = self.page_size;
-            let statm_path = proc_path.join("statm");
-            let (mem_rss_bytes, mem_private_bytes) = self
-                .read_into_scratch(&statm_path)
-                .ok()
-                .and_then(|txt| parse_proc_pid_statm(txt, page_size).ok())
-                .unwrap_or((0, 0));
+            let is_kernel_thread = stat.ppid == 2 || pid == 2;
+
+            let (mem_rss_bytes, mem_private_bytes) = if is_kernel_thread {
+                (0, 0)
+            } else {
+                let page_size = self.page_size;
+                let statm_path = proc_path.join("statm");
+                self.read_into_scratch(&statm_path)
+                    .ok()
+                    .and_then(|txt| parse_proc_pid_statm(txt, page_size).ok())
+                    .unwrap_or((0, 0))
+            };
 
             let cpu_pct = self.delta.update_process_cpu(
                 id,
@@ -282,18 +322,27 @@ impl LinuxBackend {
                 total_cpu_delta_ticks,
             );
 
-            let io_path = proc_path.join("io");
-            let io_snap = self.read_into_scratch(&io_path).ok().map(parse_proc_pid_io);
-            let (disk_read_bps, disk_write_bps) = io_snap
-                .map(|io| self.delta.update_process_io(id, io, elapsed_ms))
-                .unwrap_or((0, 0));
-
             let meta = if let Some(cached) = self.static_cache.get(&id) {
                 Arc::clone(cached)
             } else {
-                let built = Arc::new(self.load_process_static_meta(&proc_path, &stat.comm));
+                let built = Arc::new(self.load_process_static_meta(
+                    &proc_path,
+                    &stat.comm,
+                    is_kernel_thread,
+                ));
                 self.static_cache.insert(id, Arc::clone(&built));
                 built
+            };
+
+            let (disk_read_bps, disk_write_bps) = if is_kernel_thread || meta.io_denied {
+                (0, 0)
+            } else {
+                let io_path = proc_path.join("io");
+                self.read_into_scratch(&io_path)
+                    .ok()
+                    .map(parse_proc_pid_io)
+                    .map(|io| self.delta.update_process_io(id, io, elapsed_ms))
+                    .unwrap_or((0, 0))
             };
 
             entries.push(ProcessEntry {
@@ -325,7 +374,12 @@ impl LinuxBackend {
         entries
     }
 
-    fn load_process_static_meta(&self, proc_path: &Path, comm: &str) -> ProcessStaticMeta {
+    fn load_process_static_meta(
+        &self,
+        proc_path: &Path,
+        comm: &str,
+        is_kernel_thread: bool,
+    ) -> ProcessStaticMeta {
         let uid = fs::metadata(proc_path).map(|m| m.uid()).unwrap_or(0);
         let user = self
             .uid_cache
@@ -354,6 +408,11 @@ impl LinuxBackend {
             .unwrap_or((None, ProcessOrigin::CliProcess));
 
         let display_name = derive_display_name(comm, &origin);
+        let io_denied = is_kernel_thread
+            || matches!(
+                File::open(proc_path.join("io")),
+                Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied
+            );
 
         ProcessStaticMeta {
             uid,
@@ -363,6 +422,7 @@ impl LinuxBackend {
             cmdline,
             cgroup_path,
             origin,
+            io_denied,
         }
     }
 
@@ -375,15 +435,23 @@ impl LinuxBackend {
             .map(|(name, counters)| {
                 let (read_bps, write_bps, busy_pct) =
                     self.delta.update_disk(&name, counters, elapsed_ms);
-                let model = read_trimmed(&format!("/sys/block/{name}/device/model"))
-                    .unwrap_or_else(|| name.clone());
+                let meta = self.hw_catalog.disk_meta(&name);
+                let model = meta.model.clone();
+                let kind = meta.kind.clone();
+                let total_bytes = meta.total_bytes;
+                let temp_celsius = meta
+                    .hwmon_temp_path
+                    .as_deref()
+                    .and_then(read_disk_hwmon_temp);
                 DiskSnapshot {
                     name,
                     model,
+                    kind,
+                    total_bytes,
                     read_bps,
                     write_bps,
                     busy_pct,
-                    temp_celsius: None,
+                    temp_celsius,
                     smart_health_pct: None,
                 }
             })
@@ -405,8 +473,11 @@ impl LinuxBackend {
                     .and_then(|s| s.parse::<i32>().ok())
                     .filter(|&v| v > 0)
                     .map(|v| v as u32);
+                let meta = self.hw_catalog.net_meta(&interface);
                 NetworkSnapshot {
                     interface,
+                    model: meta.model.clone(),
+                    is_virtual: meta.is_virtual,
                     rx_bps,
                     tx_bps,
                     is_up,
@@ -414,6 +485,80 @@ impl LinuxBackend {
                 }
             })
             .collect()
+    }
+
+    fn sample_drm_gpus(&self, sensors: &[SensorReading]) -> Vec<GpuSnapshot> {
+        let mut gpus = Vec::with_capacity(self.hw_catalog.gpus.len());
+        for card in &self.hw_catalog.gpus {
+            let busy_pct = read_trimmed(&card.dev_path.join("gpu_busy_percent").to_string_lossy())
+                .and_then(|s| s.parse::<f32>().ok())
+                .unwrap_or(0.0);
+            let vram_used_bytes =
+                read_trimmed(&card.dev_path.join("mem_info_vram_used").to_string_lossy())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+            let vram_total_bytes =
+                read_trimmed(&card.dev_path.join("mem_info_vram_total").to_string_lossy())
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .unwrap_or(0);
+
+            let same_driver_count = self
+                .hw_catalog
+                .gpus
+                .iter()
+                .filter(|other| other.driver == card.driver)
+                .count();
+
+            // Read per-card temperature & power directly from this card's own hwmon directory
+            // so dual-GPU setups (e.g. Ryzen iGPU + Radeon dGPU) never mix sensor readings.
+            let temp_celsius = card
+                .hwmon_dir
+                .as_deref()
+                .and_then(read_gpu_hwmon_temp)
+                .or_else(|| {
+                    (same_driver_count == 1)
+                        .then(|| {
+                            sensors
+                                .iter()
+                                .find(|s| {
+                                    s.kind == SensorKind::Temperature
+                                        && s.chip.contains(&card.driver)
+                                })
+                                .map(|s| s.value)
+                        })
+                        .flatten()
+                });
+            let power_watts = card
+                .hwmon_dir
+                .as_deref()
+                .and_then(read_gpu_hwmon_power)
+                .or_else(|| {
+                    (same_driver_count == 1)
+                        .then(|| {
+                            sensors
+                                .iter()
+                                .find(|s| {
+                                    s.kind == SensorKind::PowerWatts
+                                        && s.chip.contains(&card.driver)
+                                })
+                                .map(|s| s.value)
+                        })
+                        .flatten()
+                });
+
+            gpus.push(GpuSnapshot {
+                id: card.id.clone(),
+                name: card.resolved_name.clone(),
+                vendor: card.vendor.clone(),
+                driver: card.driver.clone(),
+                busy_pct,
+                vram_used_bytes,
+                vram_total_bytes,
+                temp_celsius,
+                power_watts,
+            });
+        }
+        gpus
     }
 }
 
@@ -439,7 +584,8 @@ impl SystemBackend for LinuxBackend {
         };
         let battery = if mask.sensors { sample_battery() } else { None };
 
-        let (cpu, total_cpu_delta_ticks) = self.sample_cpu(&sensors)?;
+        let (cpu, total_cpu_delta_ticks) =
+            self.sample_cpu(&sensors, mask.sensors || mask.disks_and_net)?;
         let memory = Self::sample_memory()?;
         let psi = Self::sample_psi();
         let uptime_secs = fs::read_to_string("/proc/uptime")
@@ -447,7 +593,7 @@ impl SystemBackend for LinuxBackend {
             .unwrap_or(0);
 
         let (gpus, nvml_proc_vram) = if mask.gpu {
-            let mut gpus = sample_drm_gpus(&sensors);
+            let mut gpus = self.sample_drm_gpus(&sensors);
             let mut proc_vram = HashMap::new();
             if let Some(nvml) = &self.nvml {
                 let (nvml_gpus, nvml_vram) = nvml.sample();
@@ -459,6 +605,15 @@ impl SystemBackend for LinuxBackend {
                     gpus.extend(nvml_gpus);
                 }
             }
+            // Deterministic discrete-first GPU ordering: dGPUs (>= 2 GiB VRAM) before iGPUs.
+            gpus.sort_by(|a, b| {
+                let a_discrete = a.vram_total_bytes >= 2 * 1024 * 1024 * 1024;
+                let b_discrete = b.vram_total_bytes >= 2 * 1024 * 1024 * 1024;
+                b_discrete
+                    .cmp(&a_discrete)
+                    .then_with(|| b.vram_total_bytes.cmp(&a.vram_total_bytes))
+                    .then_with(|| a.id.cmp(&b.id))
+            });
             (gpus, proc_vram)
         } else {
             (Vec::new(), HashMap::new())
@@ -477,8 +632,17 @@ impl SystemBackend for LinuxBackend {
             Vec::new()
         };
         if mask.gpu && !processes.is_empty() {
-            let pids: Vec<ProcessIdentity> = processes.iter().map(|p| p.id).collect();
-            let fdinfo_gpu = self.fdinfo_tracker.sample_process_gpu(&pids);
+            let scan_fdinfo = gpus
+                .iter()
+                .any(|g| g.vendor != "NVIDIA" && g.driver != "nvidia")
+                || self.nvml.is_none();
+            let fdinfo_gpu = if scan_fdinfo {
+                let proc_specs: Vec<(ProcessIdentity, u64)> =
+                    processes.iter().map(|p| (p.id, p.mem_rss_bytes)).collect();
+                self.fdinfo_tracker.sample_process_gpu(&proc_specs)
+            } else {
+                HashMap::new()
+            };
             for proc in &mut processes {
                 if let Some(&(gpu_pct, vram_bytes)) = fdinfo_gpu.get(&proc.id) {
                     proc.gpu_pct = gpu_pct;
@@ -874,15 +1038,6 @@ fn read_cpu_topology() -> (String, usize, usize) {
     (model, physical, logical)
 }
 
-fn read_cpu_freq_mhz(core_idx: usize) -> Option<u32> {
-    let khz = read_trimmed(&format!(
-        "/sys/devices/system/cpu/cpu{core_idx}/cpufreq/scaling_cur_freq"
-    ))?
-    .parse::<u64>()
-    .ok()?;
-    Some((khz / 1000) as u32)
-}
-
 fn read_zram_aggregate() -> Option<ZramInfo> {
     let Ok(entries) = fs::read_dir("/sys/block") else {
         return None;
@@ -1061,72 +1216,6 @@ fn sample_battery() -> Option<BatteryInfo> {
         power_watts,
         time_remaining_mins,
     })
-}
-
-fn sample_drm_gpus(sensors: &[SensorReading]) -> Vec<GpuSnapshot> {
-    let Ok(dir) = fs::read_dir("/sys/class/drm") else {
-        return Vec::new();
-    };
-    let mut gpus = Vec::new();
-    for entry in dir.flatten() {
-        let name = entry.file_name();
-        let Some(id) = name.to_str() else {
-            continue;
-        };
-        if !id.starts_with("card") || id.contains('-') {
-            continue;
-        }
-        let dev = entry.path().join("device");
-        let busy_pct = read_trimmed(&dev.join("gpu_busy_percent").to_string_lossy())
-            .and_then(|s| s.parse::<f32>().ok())
-            .unwrap_or(0.0);
-        let vram_used_bytes = read_trimmed(&dev.join("mem_info_vram_used").to_string_lossy())
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-        let vram_total_bytes = read_trimmed(&dev.join("mem_info_vram_total").to_string_lossy())
-            .and_then(|s| s.parse::<u64>().ok())
-            .unwrap_or(0);
-
-        let vendor_hex = read_trimmed(&dev.join("vendor").to_string_lossy()).unwrap_or_default();
-        let vendor = match vendor_hex.as_str() {
-            "0x1002" => "AMD",
-            "0x8086" => "Intel",
-            "0x10de" => "NVIDIA",
-            _ => "GPU",
-        }
-        .to_string();
-
-        let driver = fs::read_to_string(dev.join("uevent"))
-            .ok()
-            .and_then(|s| {
-                s.lines()
-                    .find_map(|l| l.strip_prefix("DRIVER="))
-                    .map(ToString::to_string)
-            })
-            .unwrap_or_else(|| "drm".into());
-
-        let temp_celsius = sensors
-            .iter()
-            .find(|s| s.kind == SensorKind::Temperature && s.chip.contains(&driver))
-            .map(|s| s.value);
-        let power_watts = sensors
-            .iter()
-            .find(|s| s.kind == SensorKind::PowerWatts && s.chip.contains(&driver))
-            .map(|s| s.value);
-
-        gpus.push(GpuSnapshot {
-            id: id.to_string(),
-            name: format!("{vendor} Graphics ({id})"),
-            vendor,
-            driver,
-            busy_pct,
-            vram_used_bytes,
-            vram_total_bytes,
-            temp_celsius,
-            power_watts,
-        });
-    }
-    gpus
 }
 
 fn build_socket_inode_map() -> HashMap<u64, (u32, String)> {

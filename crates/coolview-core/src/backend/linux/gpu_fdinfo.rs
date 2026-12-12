@@ -1,7 +1,9 @@
 #[cfg(unix)]
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(unix)]
-use std::fs;
+use std::fs::{self, File};
+#[cfg(unix)]
+use std::io::Read;
 #[cfg(unix)]
 use std::time::Instant;
 
@@ -141,25 +143,53 @@ fn split_number_and_unit(raw: &str) -> Option<(&str, &str)> {
     Some((&first[..split_idx], &first[split_idx..]))
 }
 
+#[cfg(unix)]
+const DRM_FD_RESCAN_ACTIVE_TICKS: u64 = 3;
+#[cfg(unix)]
+const DRM_FD_RESCAN_IDLE_TICKS: u64 = 6;
+
+#[cfg(unix)]
+#[derive(Debug, Default)]
+struct CachedProcDrmFds {
+    drm_fd_names: Vec<String>,
+    last_scan_tick: u64,
+}
+
 /// Tracks per-process DRM engine busy time deltas across sampling ticks on Linux.
+///
+/// Caches each process's `/dev/dri/*` file descriptor numbers via `readlink(/proc/<pid>/fd/*)`
+/// so steady-state ticks only open ~10-30 `/proc/<pid>/fdinfo/<fd>` files system-wide instead
+/// of scanning tens of thousands of non-DRM file descriptors every second.
 #[cfg(unix)]
 #[derive(Debug, Default)]
 pub struct DrmFdinfoTracker {
     prev_engine_ns: HashMap<(ProcessIdentity, u64), u64>,
     prev_sample_time: Option<Instant>,
+    cached_drm_fds: HashMap<ProcessIdentity, CachedProcDrmFds>,
+    tick_counter: u64,
+    scratch: String,
 }
 
 #[cfg(unix)]
 impl DrmFdinfoTracker {
     pub fn new() -> Self {
-        Self::default()
+        Self {
+            prev_engine_ns: HashMap::new(),
+            prev_sample_time: None,
+            cached_drm_fds: HashMap::new(),
+            tick_counter: 0,
+            scratch: String::with_capacity(2048),
+        }
     }
 
-    /// Scans `/proc/<pid>/fdinfo` for each process, deduplicating DRM clients by `drm-client-id`,
-    /// and returns `(gpu_pct, vram_bytes)` for processes with DRM GPU activity or VRAM usage.
+    /// Scans cached DRM FDs in `/proc/<pid>/fdinfo/<fd>` for user-space processes,
+    /// deduplicating DRM clients by `drm-client-id`, and returns `(gpu_pct, vram_bytes)`.
+    ///
+    /// Each input tuple is `(ProcessIdentity, mem_rss_bytes)`. Kernel threads
+    /// (`mem_rss_bytes == 0`) are skipped immediately.
     pub fn sample_process_gpu(
         &mut self,
-        pids: &[ProcessIdentity],
+        procs: &[(ProcessIdentity, u64)],
     ) -> HashMap<ProcessIdentity, (f32, u64)> {
         let now = Instant::now();
         let elapsed_ns = self
@@ -167,21 +197,61 @@ impl DrmFdinfoTracker {
             .map(|prev| now.saturating_duration_since(prev).as_nanos() as u64)
             .unwrap_or(0);
         self.prev_sample_time = Some(now);
+        self.tick_counter = self.tick_counter.wrapping_add(1);
+        let tick = self.tick_counter;
 
+        let mut alive: HashSet<ProcessIdentity> = HashSet::with_capacity(procs.len());
         let mut next_engine_ns: HashMap<(ProcessIdentity, u64), u64> = HashMap::new();
         let mut results: HashMap<ProcessIdentity, (f32, u64)> = HashMap::new();
 
-        for &id in pids {
-            let Ok(fdinfo_dir) = fs::read_dir(format!("/proc/{}/fdinfo", id.pid)) else {
+        for &(id, mem_rss_bytes) in procs {
+            // Kernel threads have 0 RSS and never hold DRM render nodes.
+            if mem_rss_bytes == 0 {
                 continue;
+            }
+            alive.insert(id);
+
+            let needs_scan = match self.cached_drm_fds.get(&id) {
+                None => true,
+                Some(cached) => {
+                    let rescan_interval = if cached.drm_fd_names.is_empty() {
+                        DRM_FD_RESCAN_IDLE_TICKS
+                    } else {
+                        DRM_FD_RESCAN_ACTIVE_TICKS
+                    };
+                    tick.saturating_sub(cached.last_scan_tick) >= rescan_interval
+                }
             };
 
+            if needs_scan {
+                let drm_fd_names = discover_process_drm_fds(id.pid);
+                self.cached_drm_fds.insert(
+                    id,
+                    CachedProcDrmFds {
+                        drm_fd_names,
+                        last_scan_tick: tick,
+                    },
+                );
+            }
+
+            let Some(cached) = self.cached_drm_fds.get(&id) else {
+                continue;
+            };
+            if cached.drm_fd_names.is_empty() {
+                continue;
+            }
+
             let mut clients: HashMap<u64, DrmFdinfoSample> = HashMap::new();
-            for entry in fdinfo_dir.flatten() {
-                let Ok(content) = fs::read_to_string(entry.path()) else {
+            for fd_name in &cached.drm_fd_names {
+                self.scratch.clear();
+                let fdinfo_path = format!("/proc/{}/fdinfo/{fd_name}", id.pid);
+                let Ok(mut file) = File::open(&fdinfo_path) else {
                     continue;
                 };
-                if let Some(sample) = parse_drm_fdinfo(&content) {
+                if file.read_to_string(&mut self.scratch).is_err() {
+                    continue;
+                }
+                if let Some(sample) = parse_drm_fdinfo(&self.scratch) {
                     // Multiple fds can reference the same DRM client; deduplicate by client_id.
                     clients.entry(sample.client_id).or_insert(sample);
                 }
@@ -215,9 +285,27 @@ impl DrmFdinfoTracker {
             }
         }
 
+        self.cached_drm_fds.retain(|id, _| alive.contains(id));
         self.prev_engine_ns = next_engine_ns;
         results
     }
+}
+
+#[cfg(unix)]
+fn discover_process_drm_fds(pid: u32) -> Vec<String> {
+    let Ok(fd_dir) = fs::read_dir(format!("/proc/{pid}/fd")) else {
+        return Vec::new();
+    };
+    let mut drm_fds = Vec::new();
+    for entry in fd_dir.flatten() {
+        if let Ok(target) = fs::read_link(entry.path())
+            && target.to_str().is_some_and(|s| s.starts_with("/dev/dri/"))
+            && let Some(fd_name) = entry.file_name().to_str()
+        {
+            drm_fds.push(fd_name.to_string());
+        }
+    }
+    drm_fds
 }
 
 #[cfg(test)]

@@ -21,6 +21,19 @@ use crate::widgets::mini_sparkline::mini_sparkline;
 
 const PROC_BAR_SETTLE_SECS: f32 = 0.240;
 const PROC_BAR_TAU_SECS: f32 = 0.075;
+const PROC_BAR_DEADBAND: f32 = 0.02;
+const PROC_SETTLE_FRAME_MS: u64 = 33;
+const PROC_SETTLE_MAX_FRAMES: usize = 6;
+
+type ProcessCacheKey = (
+    u64,
+    ProcessViewMode,
+    ProcessScopeFilter,
+    ProcessSortColumn,
+    SortDirection,
+    String,
+    bool,
+);
 
 #[derive(Debug, Clone)]
 struct ProcessContextMenu {
@@ -41,6 +54,10 @@ pub struct ProcessesView {
     last_snapshot_ts: u64,
     snapshot_changed_at: Option<Instant>,
     last_anim_frame: Instant,
+    cached_rows: Vec<ProcessRowViewModel>,
+    cached_proc_meta: HashMap<ProcessIdentity, (i32, Option<String>)>,
+    cached_key: Option<ProcessCacheKey>,
+    settle_task: Option<gpui_kit::Task<()>>,
 }
 
 impl ProcessesView {
@@ -54,6 +71,10 @@ impl ProcessesView {
             last_snapshot_ts: 0,
             snapshot_changed_at: None,
             last_anim_frame: Instant::now(),
+            cached_rows: Vec::new(),
+            cached_proc_meta: HashMap::new(),
+            cached_key: None,
+            settle_task: None,
         }
     }
 
@@ -1128,7 +1149,7 @@ impl Render for ProcessesView {
         let dt = now
             .duration_since(self.last_anim_frame)
             .as_secs_f32()
-            .clamp(0.001, 0.033);
+            .clamp(0.001, 0.050);
         self.last_anim_frame = now;
 
         let state = self.telemetry.read(cx);
@@ -1141,42 +1162,97 @@ impl Render for ProcessesView {
             .map(|id| state.process_sparkline(id))
             .unwrap_or_default();
 
+        // Memoize row sorting/grouping and metadata map so animation or hover frames
+        // never re-run `build_process_rows` or rebuild the 500-entry metadata HashMap.
+        let cache_key: ProcessCacheKey = (
+            snapshot.timestamp_ms,
+            self.query.mode,
+            self.query.scope,
+            self.query.sort_by,
+            self.query.sort_dir,
+            self.query.search.clone(),
+            is_frozen,
+        );
+        if self.cached_key.as_ref() != Some(&cache_key) {
+            self.freeze_state.set_frozen(is_frozen);
+            self.cached_rows = build_process_rows(
+                &snapshot.processes,
+                snapshot.memory.total_bytes,
+                &self.query,
+                &mut self.freeze_state,
+            );
+            self.cached_proc_meta = snapshot
+                .processes
+                .iter()
+                .map(|p| (p.id, (p.nice, p.cgroup_path.clone())))
+                .collect();
+            self.cached_key = Some(cache_key);
+        }
+
         let can_animate = window.is_window_active() && !is_frozen;
         if snapshot.timestamp_ms != self.last_snapshot_ts {
-            if self.last_snapshot_ts != 0 && can_animate {
-                self.snapshot_changed_at = Some(now);
-            }
+            let had_previous = self.last_snapshot_ts != 0;
             self.last_snapshot_ts = snapshot.timestamp_ms;
+
+            // 2% delta deadband: only start a 30fps settling burst when a visible CPU bar
+            // actually moved by >= 2%, keeping calm idle ticks strictly at 1 FPS.
+            let has_significant_delta = had_previous
+                && can_animate
+                && self.cached_rows.iter().take(120).any(|row| {
+                    let target = row.cpu_bar_ratio.clamp(0.0, 1.0);
+                    self.damped_cpu_bars
+                        .get(&row.primary_id)
+                        .is_some_and(|&cur| (target - cur).abs() >= PROC_BAR_DEADBAND)
+                });
+
+            if has_significant_delta {
+                self.snapshot_changed_at = Some(now);
+                self.settle_task =
+                    Some(cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+                        for frame in 0..PROC_SETTLE_MAX_FRAMES {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(PROC_SETTLE_FRAME_MS))
+                                .await;
+                            let is_last = frame + 1 == PROC_SETTLE_MAX_FRAMES;
+                            let should_continue = this
+                                .update(cx, |view, cx| {
+                                    if view.snapshot_changed_at.is_none() {
+                                        return false;
+                                    }
+                                    if is_last {
+                                        view.snapshot_changed_at = None;
+                                    }
+                                    cx.notify();
+                                    !is_last
+                                })
+                                .unwrap_or(false);
+                            if !should_continue {
+                                break;
+                            }
+                        }
+                    }));
+            } else {
+                self.snapshot_changed_at = None;
+                self.settle_task = None;
+            }
         }
+
         let bars_settling = can_animate
             && self
                 .snapshot_changed_at
                 .is_some_and(|t| now.duration_since(t).as_secs_f32() < PROC_BAR_SETTLE_SECS);
         if !bars_settling {
             self.snapshot_changed_at = None;
+            self.settle_task = None;
         }
-
-        self.freeze_state.set_frozen(is_frozen);
-        let rows = build_process_rows(
-            &snapshot.processes,
-            snapshot.memory.total_bytes,
-            &self.query,
-            &mut self.freeze_state,
-        );
 
         let selected_entry =
             selected_id.and_then(|id| snapshot.processes.iter().find(|p| p.id == id).cloned());
 
-        let proc_meta: HashMap<ProcessIdentity, (i32, Option<String>)> = snapshot
-            .processes
-            .iter()
-            .map(|p| (p.id, (p.nice, p.cgroup_path.clone())))
-            .collect();
-
-        let visible_cap = rows.len().min(120);
+        let visible_cap = self.cached_rows.len().min(120);
         let mut next_damped_bars = HashMap::with_capacity(visible_cap);
         let mut row_elements = Vec::with_capacity(visible_cap);
-        for (idx, row) in rows.iter().take(120).enumerate() {
+        for (idx, row) in self.cached_rows.iter().take(120).enumerate() {
             let target_ratio = row.cpu_bar_ratio.clamp(0.0, 1.0);
             let damped_cpu_ratio = if bars_settling {
                 match self.damped_cpu_bars.get(&row.primary_id).copied() {
@@ -1189,7 +1265,11 @@ impl Render for ProcessesView {
             next_damped_bars.insert(row.primary_id, damped_cpu_ratio);
 
             let is_sel = selected_id == Some(row.primary_id);
-            let (nice, cgroup) = proc_meta.get(&row.primary_id).cloned().unwrap_or((0, None));
+            let (nice, cgroup) = self
+                .cached_proc_meta
+                .get(&row.primary_id)
+                .cloned()
+                .unwrap_or((0, None));
             row_elements.push(self.render_process_row(
                 idx,
                 row,
@@ -1258,10 +1338,6 @@ impl Render for ProcessesView {
 
         if let Some(menu) = self.context_menu.clone() {
             root = root.child(self.render_context_menu(&menu, window, &theme, cx));
-        }
-
-        if can_animate && bars_settling {
-            window.request_animation_frame();
         }
 
         root

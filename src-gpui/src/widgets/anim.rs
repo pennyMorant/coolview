@@ -40,6 +40,88 @@ pub fn lerp_hsla(a: Hsla, b: Hsla, t: f32) -> Hsla {
     hsla(h, s, l, alpha)
 }
 
+/// Peak-preserving bucket downsampling that caps a series to at most `max_points` samples
+/// while keeping the exact first and last points and preserving each bucket's local minimum
+/// and maximum in chronological order so spikes and troughs are never lost.
+///
+/// When `values.len() <= max_points`, returns `values.to_vec()` untouched so short live
+/// series (e.g. `Live60s`) retain exact 1:1 sub-frame streaming.
+pub fn downsample_for_width(values: &[f32], max_points: usize) -> Vec<f32> {
+    if max_points == 0 || values.is_empty() {
+        return Vec::new();
+    }
+    if values.len() <= max_points {
+        return values.to_vec();
+    }
+    if max_points == 1 {
+        return vec![values[0]];
+    }
+    let n = values.len();
+    if max_points == 2 {
+        return vec![values[0], values[n - 1]];
+    }
+
+    let interior_len = n - 2;
+    let interior_budget = max_points - 2;
+
+    let mut out = Vec::with_capacity(max_points);
+    out.push(values[0]);
+
+    if interior_budget == 1 {
+        // Single interior slot: preserve the peak sample furthest from the baseline.
+        let baseline = 0.5 * (values[0] + values[n - 1]);
+        let mut best_idx = 1;
+        let mut best_dist = (values[1] - baseline).abs();
+        for (offset, &v) in values[2..n - 1].iter().enumerate() {
+            let dist = (v - baseline).abs();
+            if dist > best_dist {
+                best_dist = dist;
+                best_idx = 2 + offset;
+            }
+        }
+        out.push(values[best_idx]);
+        out.push(values[n - 1]);
+        return out;
+    }
+
+    let num_buckets = (interior_budget / 2).max(1);
+    for b in 0..num_buckets {
+        let start = 1 + (b * interior_len) / num_buckets;
+        let end = 1 + ((b + 1) * interior_len) / num_buckets;
+        if start >= end {
+            continue;
+        }
+        let mut min_idx = start;
+        let mut max_idx = start;
+        let mut min_val = values[start];
+        let mut max_val = values[start];
+
+        for (idx, &v) in values.iter().enumerate().take(end).skip(start + 1) {
+            if v < min_val {
+                min_val = v;
+                min_idx = idx;
+            }
+            if v > max_val {
+                max_val = v;
+                max_idx = idx;
+            }
+        }
+
+        if min_idx == max_idx {
+            out.push(values[min_idx]);
+        } else if min_idx < max_idx {
+            out.push(min_val);
+            out.push(max_val);
+        } else {
+            out.push(max_val);
+            out.push(min_val);
+        }
+    }
+
+    out.push(values[n - 1]);
+    out
+}
+
 /// Resamples `from` to `to.len()` via linear index interpolation and blends each point
 /// toward `to[i]` by `eased_t`, enabling smooth curve morphing across differing buffer lengths.
 pub fn morph_series(from: &[f32], to: &[f32], eased_t: f32) -> Vec<f32> {
@@ -341,5 +423,71 @@ mod tests {
 
         // Completely outside returns empty
         assert!(clip_polyline_x(&[(0.0, 1.0), (4.0, 2.0)], 5.0, 10.0).is_empty());
+    }
+
+    #[test]
+    fn test_downsample_for_width_passthrough_when_within_budget() {
+        let live_60s: Vec<f32> = (0..61).map(|i| i as f32 * 1.5).collect();
+        let out = downsample_for_width(&live_60s, 61);
+        assert_eq!(out, live_60s);
+
+        let out_larger = downsample_for_width(&live_60s, 180);
+        assert_eq!(out_larger, live_60s);
+
+        assert!(downsample_for_width(&[], 64).is_empty());
+        assert!(downsample_for_width(&live_60s, 0).is_empty());
+    }
+
+    #[test]
+    fn test_downsample_for_width_preserves_endpoints_and_spikes() {
+        // 3600 points (1h history) with a sharp isolated spike and trough
+        let mut series = vec![20.0_f32; 3600];
+        series[0] = 5.0;
+        series[777] = 99.5; // isolated peak
+        series[2100] = 1.25; // isolated trough
+        series[3599] = 42.0;
+
+        let out = downsample_for_width(&series, 180);
+        assert!(
+            out.len() <= 180,
+            "expected <= 180 points, got {}",
+            out.len()
+        );
+        assert!((out[0] - 5.0).abs() < 1e-6, "first endpoint must be exact");
+        assert!(
+            (*out.last().unwrap() - 42.0).abs() < 1e-6,
+            "last endpoint must be exact"
+        );
+        assert!(
+            out.iter().any(|&v| (v - 99.5).abs() < 1e-6),
+            "isolated 99.5 peak must be preserved"
+        );
+        assert!(
+            out.iter().any(|&v| (v - 1.25).abs() < 1e-6),
+            "isolated 1.25 trough must be preserved"
+        );
+
+        // Peak must appear before trough (chronological order preserved)
+        let peak_pos = out.iter().position(|&v| (v - 99.5).abs() < 1e-6).unwrap();
+        let trough_pos = out.iter().position(|&v| (v - 1.25).abs() < 1e-6).unwrap();
+        assert!(peak_pos < trough_pos);
+    }
+
+    #[test]
+    fn test_downsample_for_width_preserves_chronological_min_max_in_bucket() {
+        // Bucket 1: max before min; Bucket 2: min before max
+        let series = vec![10.0, 50.0, 90.0, 5.0, 40.0, 2.0, 88.0, 30.0, 15.0];
+        let out = downsample_for_width(&series, 6);
+        assert!(out.len() <= 6);
+        assert_eq!(out[0], 10.0);
+        assert_eq!(*out.last().unwrap(), 15.0);
+        // Inside first interior bucket [50, 90, 5], 90 occurs before 5
+        let p90 = out.iter().position(|&v| v == 90.0).unwrap();
+        let p5 = out.iter().position(|&v| v == 5.0).unwrap();
+        assert!(p90 < p5);
+        // Inside second interior bucket [40, 2, 88, 30], 2 occurs before 88
+        let p2 = out.iter().position(|&v| v == 2.0).unwrap();
+        let p88 = out.iter().position(|&v| v == 88.0).unwrap();
+        assert!(p2 < p88);
     }
 }

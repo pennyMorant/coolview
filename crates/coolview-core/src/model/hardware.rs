@@ -10,6 +10,14 @@ pub struct HostStaticInfo {
     pub logical_cores: usize,
     pub total_memory_bytes: u64,
     pub display_session: String,
+    #[serde(default)]
+    pub cpu_l3_cache_bytes: Option<u64>,
+    #[serde(default)]
+    pub motherboard: Option<String>,
+    #[serde(default)]
+    pub bios_version: Option<String>,
+    #[serde(default)]
+    pub memory_spec: Option<String>,
 }
 
 /// Linux Pressure Stall Information (/proc/pressure/{cpu,memory,io}).
@@ -88,6 +96,10 @@ pub struct GpuSnapshot {
 pub struct DiskSnapshot {
     pub name: String,
     pub model: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub total_bytes: u64,
     pub read_bps: u64,
     pub write_bps: u64,
     pub busy_pct: f32,
@@ -98,6 +110,10 @@ pub struct DiskSnapshot {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NetworkSnapshot {
     pub interface: String,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub is_virtual: bool,
     pub rx_bps: u64,
     pub tx_bps: u64,
     pub is_up: bool,
