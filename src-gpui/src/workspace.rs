@@ -6,8 +6,8 @@ use coolview_view_logic::{
 };
 use gpui_kit::{
     AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, InteractiveElement,
-    IntoElement, KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Window, WindowControlArea, div, px,
 };
 
 use crate::command_palette::{PaletteCommand, render_command_palette};
@@ -271,10 +271,16 @@ impl WorkspaceView {
                         .justify_between()
                         .child(
                             div()
+                                .id("sidebar-drag-brand")
+                                .flex_1()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(8.0))
+                                .window_control_area(WindowControlArea::Drag)
+                                .on_mouse_down(MouseButton::Left, |_, window, _| {
+                                    window.start_window_move();
+                                })
                                 .child(brand_logo(26.0))
                                 .child(
                                     div()
@@ -598,13 +604,26 @@ impl WorkspaceView {
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            // Contextual Title
+            // Contextual Title + Draggable CSD Header Bar Area
             .child(
                 div()
-                    .text_size(px(15.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(page_title),
+                    .id("header-drag-region")
+                    .flex_1()
+                    .h_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .window_control_area(WindowControlArea::Drag)
+                    .on_mouse_down(MouseButton::Left, |_, window, _| {
+                        window.start_window_move();
+                    })
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(page_title),
+                    ),
             )
             // Right toolbar: Spotlight Search + LIVE/FROZEN pill + Theme + Linux CSD Window Controls
             .child(
@@ -837,10 +856,11 @@ impl Focusable for WorkspaceView {
 }
 
 impl Render for WorkspaceView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
         let active_page = state.active_page;
+        let radii = gpui_kit::component::window_corner_radii(window, cx);
 
         let page_body = match active_page {
             ActivePage::Processes => div().size_full().child(self.processes_view.clone()),
@@ -854,6 +874,11 @@ impl Render for WorkspaceView {
             .track_focus(&self.focus_handle)
             .size_full()
             .relative()
+            .overflow_hidden()
+            .rounded_tl(radii.top_left)
+            .rounded_tr(radii.top_right)
+            .rounded_bl(radii.bottom_left)
+            .rounded_br(radii.bottom_right)
             .bg(theme.window_bg)
             .text_color(theme.text_primary)
             .flex()

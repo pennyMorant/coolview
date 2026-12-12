@@ -205,3 +205,28 @@ impl ThemePalette {
         }
     }
 }
+
+/// Synchronize `gpui-kit`'s global `Theme` (which powers `Root` background, Linux CSD
+/// `WindowBorder`, and scrollbars) with Coolview's active dark/light palette.
+///
+/// Without this, `gpui_kit::init(cx)` defaults to `ThemeMode::Light`, causing `WindowBorder`
+/// and `Root` to paint a 1px light/white border and white surface behind the dark workspace.
+pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
+    use gpui_kit::component::{Theme, ThemeMode};
+
+    let palette = ThemePalette::from_dark(dark);
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
+    Theme::change(mode, None, cx);
+    Theme::update(cx, |theme| {
+        theme.background = palette.window_bg;
+        theme.window_border = if dark {
+            hsla(224.0 / 360.0, 0.22, 0.13, 0.95)
+        } else {
+            palette.border_strong
+        };
+    });
+}

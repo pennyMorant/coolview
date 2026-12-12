@@ -182,6 +182,7 @@ impl TelemetryState {
 
     pub fn set_dark_mode(&mut self, dark_mode: bool, cx: &mut Context<Self>) {
         self.dark_mode = dark_mode;
+        crate::theme::sync_gpui_theme(dark_mode, cx);
         if let Err(err) = self.hub.update_settings(|s| {
             s.dark_mode = dark_mode;
         }) {

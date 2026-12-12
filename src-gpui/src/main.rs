@@ -13,7 +13,8 @@ use anyhow::Result;
 use clap::Parser;
 use coolview_app::{AppHub, run_mcp_stdio_server, single_instance};
 use gpui_kit::{
-    AppContext, Bounds, Size, TaskExt, WindowBounds, WindowDecorations, WindowOptions, px,
+    AppContext, Bounds, Size, TaskExt, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
+    WindowOptions, px,
 };
 use tracing_subscriber::EnvFilter;
 
@@ -88,11 +89,13 @@ fn main() -> Result<()> {
         .with_assets(gpui_kit::assets::Assets)
         .run(move |cx| {
             gpui_kit::init(cx);
+            crate::theme::sync_gpui_theme(hub.settings().dark_mode, cx);
 
             let bounds = Bounds::centered(None, Size::new(px(1240.0), px(780.0)), cx);
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: None,
+                window_background: WindowBackgroundAppearance::Transparent,
                 window_decorations: Some(WindowDecorations::Client),
                 ..Default::default()
             };
