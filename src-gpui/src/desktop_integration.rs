@@ -1,6 +1,7 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
 
 /// Canonical FreeDesktop application ID matching `coolview.desktop`,
@@ -67,30 +68,74 @@ pub fn ensure_linux_desktop_assets() {
     }
 }
 
+/// Explicitly installs/updates the user-local desktop launcher (`~/.local/share/applications/coolview.desktop`)
+/// and hicolor icons for the current executable (used by `coolview --install-desktop`).
+pub fn install_desktop_launcher_cli() -> io::Result<PathBuf> {
+    let data_dir = dirs::data_local_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "could not resolve XDG data dir"))?;
+    let exec_target = std::env::var("APPIMAGE")
+        .ok()
+        .filter(|val| !val.trim().is_empty())
+        .map(PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::NotFound, "could not resolve executable path")
+        })?;
+
+    sync_user_xdg_assets(&data_dir, Some(&exec_target), true)?;
+    refresh_user_desktop_caches(&data_dir);
+    Ok(data_dir.join("applications/coolview.desktop"))
+}
+
 fn sync_user_xdg_assets(
     data_dir: &Path,
     exec_target: Option<&Path>,
     install_desktop_entry: bool,
 ) -> io::Result<()> {
     let hicolor = data_dir.join("icons/hicolor");
-    write_if_changed(
+    let mut changed = false;
+    changed |= write_if_changed(
         &hicolor.join("scalable/apps/coolview.svg"),
         ICON_SVG.as_bytes(),
     )?;
-    write_if_changed(&hicolor.join("64x64/apps/coolview.png"), ICON_PNG_64)?;
-    write_if_changed(&hicolor.join("128x128/apps/coolview.png"), ICON_PNG_128)?;
-    write_if_changed(&hicolor.join("256x256/apps/coolview.png"), ICON_PNG_256)?;
-    write_if_changed(&data_dir.join("icons/coolview.png"), ICON_PNG_256)?;
+    changed |= write_if_changed(&hicolor.join("64x64/apps/coolview.png"), ICON_PNG_64)?;
+    changed |= write_if_changed(&hicolor.join("128x128/apps/coolview.png"), ICON_PNG_128)?;
+    changed |= write_if_changed(&hicolor.join("256x256/apps/coolview.png"), ICON_PNG_256)?;
+    changed |= write_if_changed(&data_dir.join("icons/coolview.png"), ICON_PNG_256)?;
 
     if install_desktop_entry && let Some(exec_path) = exec_target {
         let desktop_contents = format_desktop_entry(exec_path);
-        write_if_changed(
+        changed |= write_if_changed(
             &data_dir.join("applications/coolview.desktop"),
             desktop_contents.as_bytes(),
         )?;
     }
 
+    if changed && cfg!(target_os = "linux") {
+        refresh_user_desktop_caches(data_dir);
+    }
+
     Ok(())
+}
+
+fn refresh_user_desktop_caches(data_dir: &Path) {
+    let apps_dir = data_dir.join("applications");
+    let _ = Command::new("update-desktop-database")
+        .arg(&apps_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+
+    let hicolor_dir = data_dir.join("icons/hicolor");
+    let _ = Command::new("gtk-update-icon-cache")
+        .args(["-f", "-t"])
+        .arg(&hicolor_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
 }
 
 fn format_desktop_entry(exec_path: &Path) -> String {
@@ -119,16 +164,17 @@ fn format_desktop_entry(exec_path: &Path) -> String {
     )
 }
 
-fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn write_if_changed(path: &Path, bytes: &[u8]) -> io::Result<bool> {
     if let Ok(existing) = fs::read(path)
         && existing == bytes
     {
-        return Ok(());
+        return Ok(false);
     }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::write(path, bytes)
+    fs::write(path, bytes)?;
+    Ok(true)
 }
 
 #[cfg(test)]

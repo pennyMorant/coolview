@@ -48,6 +48,13 @@ Coolview 在 [GitHub Releases](https://github.com/pennyMorant/coolview/releases)
 - **Preview 抢先预览版（[`preview`](https://github.com/pennyMorant/coolview/releases/tag/preview)）**：每次推送到 `main` 分支（或推送 `v*-preview*` / `v*-rc*` 标签）时全自动构建更新。
 - **Stable 正式发行版（`Latest`）**：每当推送正式语义化版本标签（如 `v0.1.0`）时自动发布。
 
+### 一行命令自动安装（自动识别发行版 + 自动创建带 Logo 桌面启动器）
+
+```bash
+# Ubuntu/Debian 自动安装原生 .deb，Fedora/openSUSE 自动安装原生 .rpm，其余发行版自动安装至 ~/Applications 并创建桌面图标与启动器
+curl -fsSL https://raw.githubusercontent.com/pennyMorant/coolview/main/packaging/install.sh | sh
+```
+
 ### 一键体验最新 Preview 预览版（`AppImage` / `.deb` / `.rpm`）
 
 ```bash
@@ -145,6 +152,7 @@ git clone https://github.com/pennyMorant/coolview.git
 cd coolview
 cargo build --release -p coolview
 sudo install -Dm755 target/release/coolview /usr/local/bin/coolview
+coolview --install-desktop
 ```
 
 ---

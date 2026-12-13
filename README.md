@@ -48,6 +48,13 @@ Coolview publishes two automated channels on [GitHub Releases](https://github.co
 - **Preview Channel ([`preview`](https://github.com/pennyMorant/coolview/releases/tag/preview))**: automatically built and updated on every push to `main` (and `v*-preview*` / `v*-rc*` tags).
 - **Stable Release Channel (`Latest`)**: published whenever an official `vX.Y.Z` tag is pushed.
 
+### One-Line CLI Installer (Auto-Detects Distro + Creates Desktop Launcher)
+
+```bash
+# Installs native .deb / .rpm when available, or AppImage -> ~/Applications + desktop launcher & icons
+curl -fsSL https://raw.githubusercontent.com/pennyMorant/coolview/main/packaging/install.sh | sh
+```
+
 ### Quick Try — Rolling Preview (`AppImage` / `.deb` / `.rpm`)
 
 ```bash
@@ -145,6 +152,7 @@ git clone https://github.com/pennyMorant/coolview.git
 cd coolview
 cargo build --release -p coolview
 sudo install -Dm755 target/release/coolview /usr/local/bin/coolview
+coolview --install-desktop
 ```
 
 ---

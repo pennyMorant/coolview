@@ -81,6 +81,10 @@ struct CliArgs {
     /// Toggle an already-running Coolview instance window via Unix socket IPC
     #[arg(long)]
     toggle: bool,
+
+    /// Install or refresh Coolview's desktop launcher and hicolor icons, then exit
+    #[arg(long)]
+    install_desktop: bool,
 }
 
 fn main() -> Result<()> {
@@ -92,6 +96,13 @@ fn main() -> Result<()> {
         .init();
 
     let args = CliArgs::parse();
+
+    // 0. Handle `--install-desktop` headless launcher & icon installation.
+    if args.install_desktop {
+        let path = desktop_integration::install_desktop_launcher_cli()?;
+        println!("Installed Coolview desktop launcher: {}", path.display());
+        return Ok(());
+    }
 
     // 1. Handle `--toggle` fast path for Wayland/X11 global shortcut wakeups.
     if args.toggle && single_instance::try_send_toggle() {
