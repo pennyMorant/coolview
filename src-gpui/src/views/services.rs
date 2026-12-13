@@ -2,13 +2,13 @@ use coolview_app::{AppLanguage, ServiceAction};
 use coolview_core::model::{ServiceScope, StartupEntry, SystemdUnit};
 use coolview_view_logic::format_bytes;
 use gpui_kit::{
-    Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, px,
+    Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_MD, SHAPE_SM, ThemePalette};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ServicesTab {
@@ -46,6 +46,97 @@ impl ServicesView {
         cx.notify();
     }
 
+    fn render_kpi_card(
+        label: &'static str,
+        value: String,
+        value_color: Hsla,
+        density: UiDensity,
+        theme: &ThemePalette,
+    ) -> impl IntoElement {
+        let value_size = match density {
+            UiDensity::Compact => 19.0,
+            UiDensity::Standard => 20.5,
+            UiDensity::Spacious => 22.0,
+        };
+        div()
+            .flex_1()
+            .min_w_0()
+            .p(px(density.card_pad()))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(label),
+            )
+            .child(
+                div()
+                    .font_family(mono_font_family())
+                    .text_size(px(value_size))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(value_color)
+                    .truncate()
+                    .child(SharedString::from(value)),
+            )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_kpi_summary_row(
+        total_units: usize,
+        active_units: usize,
+        failed_units: usize,
+        enabled_startups: usize,
+        total_startups: usize,
+        density: UiDensity,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+    ) -> impl IntoElement {
+        let failed_color = if failed_units > 0 {
+            theme.status_critical
+        } else {
+            theme.text_primary
+        };
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .gap(px(density.section_gap()))
+            .child(Self::render_kpi_card(
+                t(lang, "服务单元总数", "Total Units"),
+                total_units.to_string(),
+                theme.text_primary,
+                density,
+                theme,
+            ))
+            .child(Self::render_kpi_card(
+                t(lang, "运行中", "Active"),
+                active_units.to_string(),
+                theme.status_healthy,
+                density,
+                theme,
+            ))
+            .child(Self::render_kpi_card(
+                t(lang, "异常失败", "Failed"),
+                failed_units.to_string(),
+                failed_color,
+                density,
+                theme,
+            ))
+            .child(Self::render_kpi_card(
+                t(lang, "开机自启", "Autostart"),
+                format!("{enabled_startups} / {total_startups}"),
+                theme.accent,
+                density,
+                theme,
+            ))
+    }
+
     fn render_filter_chips(
         &self,
         lang: AppLanguage,
@@ -79,7 +170,7 @@ impl ServicesView {
                             .py(px(4.5))
                             .rounded(px(SHAPE_SM))
                             .cursor_pointer()
-                            .text_size(px(11.5))
+                            .text_size(px(12.0))
                             .whitespace_nowrap()
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
@@ -128,7 +219,7 @@ impl ServicesView {
             .rounded_full()
             .bg(theme.secondary_container)
             .cursor_pointer()
-            .text_size(px(11.5))
+            .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.on_secondary_container)
             .whitespace_nowrap()
@@ -165,7 +256,7 @@ impl ServicesView {
         if show_header_title {
             top_bar = top_bar.child(
                 div()
-                    .text_size(px(13.5))
+                    .text_size(px(14.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
                     .child(format!(
@@ -188,6 +279,27 @@ impl ServicesView {
         }
         top_bar = top_bar.child(right_tools);
 
+        let table_header = div()
+            .h(px(30.0))
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .px(px(12.0))
+            .border_b_1()
+            .border_color(theme.border_subtle)
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text_muted)
+            .child(div().flex_1().min_w_0().child(t(
+                lang,
+                "服务单元与状态",
+                "Service Unit & Status",
+            )))
+            .child(div().flex_shrink_0().child(t(lang, "快捷操作", "Actions")));
+
         let list_body = if units.is_empty() {
             div()
                 .id("services-list-scroll")
@@ -196,7 +308,7 @@ impl ServicesView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
+                .text_size(px(12.5))
                 .text_color(theme.text_muted)
                 .child(t(
                     lang,
@@ -259,7 +371,7 @@ impl ServicesView {
                                         .min_w_0()
                                         .child(
                                             div()
-                                                .text_size(px(12.5))
+                                                .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
                                                 .truncate()
@@ -272,7 +384,7 @@ impl ServicesView {
                                                 .py(px(1.5))
                                                 .rounded(px(SHAPE_SM))
                                                 .bg(theme.surface_container)
-                                                .text_size(px(10.0))
+                                                .text_size(px(11.5))
                                                 .text_color(theme.text_muted)
                                                 .whitespace_nowrap()
                                                 .child(scope_label),
@@ -284,7 +396,7 @@ impl ServicesView {
                                                 .py(px(1.5))
                                                 .rounded(px(SHAPE_SM))
                                                 .bg(status_bg)
-                                                .text_size(px(10.0))
+                                                .text_size(px(11.5))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(status_fg)
                                                 .whitespace_nowrap()
@@ -296,7 +408,7 @@ impl ServicesView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(px(12.5))
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(format!(
@@ -326,7 +438,7 @@ impl ServicesView {
                                         .rounded_full()
                                         .bg(theme.status_healthy_bg)
                                         .cursor_pointer()
-                                        .text_size(px(11.0))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.status_healthy)
                                         .whitespace_nowrap()
@@ -350,7 +462,7 @@ impl ServicesView {
                                         .rounded_full()
                                         .bg(theme.primary_container)
                                         .cursor_pointer()
-                                        .text_size(px(11.0))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.on_primary_container)
                                         .whitespace_nowrap()
@@ -374,7 +486,7 @@ impl ServicesView {
                                         .rounded_full()
                                         .bg(theme.err_container)
                                         .cursor_pointer()
-                                        .text_size(px(11.0))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.danger)
                                         .whitespace_nowrap()
@@ -401,9 +513,9 @@ impl ServicesView {
             .h_full()
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(8.0))
             .child(top_bar)
-            .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
+            .child(table_header)
             .child(list_body)
     }
 
@@ -414,6 +526,7 @@ impl ServicesView {
         failed_units: Vec<String>,
         show_header_title: bool,
         in_right_studio: bool,
+        density: UiDensity,
         lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
@@ -433,14 +546,14 @@ impl ServicesView {
             .min_h_0()
             .flex()
             .flex_col()
-            .gap(px(12.0));
+            .gap(px(density.section_gap()));
 
         if in_right_studio {
             container = container
                 .bg(theme.surface_container)
                 .border_l_1()
                 .border_color(theme.border_subtle)
-                .p(px(16.0));
+                .p(px(density.card_pad()));
         }
 
         if failed_count > 0 {
@@ -473,7 +586,7 @@ impl ServicesView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.status_critical)
                                     .child(if lang.is_zh() {
@@ -484,7 +597,7 @@ impl ServicesView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.status_critical)
                                     .child(t(lang, "点击筛选 →", "Filter →")),
@@ -492,7 +605,7 @@ impl ServicesView {
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(12.0))
                             .text_color(theme.text_secondary)
                             .truncate()
                             .child(SharedString::from(preview)),
@@ -509,7 +622,7 @@ impl ServicesView {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(format!(
@@ -523,7 +636,7 @@ impl ServicesView {
                             .py(px(2.5))
                             .rounded(px(SHAPE_SM))
                             .bg(card_bg)
-                            .text_size(px(10.5))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .child("autostart"),
                     ),
@@ -538,7 +651,7 @@ impl ServicesView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
+                .text_size(px(12.5))
                 .text_color(theme.text_muted)
                 .child(t(
                     lang,
@@ -574,7 +687,7 @@ impl ServicesView {
                                 .gap(px(2.5))
                                 .child(
                                     div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -582,7 +695,7 @@ impl ServicesView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(px(12.0))
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(format!("{} · {}", entry.exec, entry.source_path)),
@@ -599,7 +712,7 @@ impl ServicesView {
                                 } else {
                                     theme.surface_high
                                 })
-                                .text_size(px(10.5))
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(if entry.enabled {
                                     theme.status_healthy
@@ -623,11 +736,21 @@ impl ServicesView {
 impl Render for ServicesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let vw = f32::from(window.viewport_size().width);
+        let density = UiDensity::from_viewport(vw);
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
         let lang = state.resolved_language;
         let search_lower = self.search_query.trim().to_lowercase();
         let unit_filter = self.unit_filter;
+
+        let total_units = state.services_cache.len();
+        let active_units = state
+            .services_cache
+            .iter()
+            .filter(|u| u.active_state == "active")
+            .count();
+        let total_startups = state.startup_cache.len();
+        let enabled_startups = state.startup_cache.iter().filter(|e| e.enabled).count();
 
         let failed_units: Vec<String> = state
             .services_cache
@@ -635,6 +758,7 @@ impl Render for ServicesView {
             .filter(|u| u.active_state == "failed")
             .map(|u| u.name.clone())
             .collect();
+        let failed_count = failed_units.len();
 
         let filtered_units: Vec<SystemdUnit> = state
             .services_cache
@@ -671,8 +795,19 @@ impl Render for ServicesView {
             .cloned()
             .collect();
 
+        let kpi_row = Self::render_kpi_summary_row(
+            total_units,
+            active_units,
+            failed_count,
+            enabled_startups,
+            total_startups,
+            density,
+            lang,
+            &theme,
+        );
+
         if vw >= 1120.0 {
-            // Lumen Deck flush split: Left list pane + Right 356px tonal Studio
+            // Lumen Deck flush split: Left KPI + list pane + Right responsive tonal Studio
             div()
                 .size_full()
                 .flex()
@@ -682,9 +817,13 @@ impl Render for ServicesView {
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .px(px(16.0))
-                        .py(px(12.0))
+                        .min_h_0()
+                        .px(px(density.card_pad()))
+                        .py(px(density.section_gap()))
                         .flex()
+                        .flex_col()
+                        .gap(px(density.section_gap()))
+                        .child(kpi_row)
                         .child(self.render_systemd_pane(
                             filtered_units,
                             true,
@@ -696,7 +835,7 @@ impl Render for ServicesView {
                 )
                 .child(
                     div()
-                        .w(px(356.0))
+                        .w(px(density.side_panel_w()))
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
@@ -706,6 +845,7 @@ impl Render for ServicesView {
                             failed_units,
                             true,
                             true,
+                            density,
                             lang,
                             &theme,
                             cx,
@@ -760,7 +900,7 @@ impl Render for ServicesView {
                                 .py(px(4.5))
                                 .rounded_full()
                                 .cursor_pointer()
-                                .text_size(px(12.0))
+                                .text_size(px(12.5))
                                 .whitespace_nowrap()
                                 .font_weight(if active {
                                     FontWeight::SEMIBOLD
@@ -819,6 +959,7 @@ impl Render for ServicesView {
                             failed_units,
                             false,
                             false,
+                            density,
                             lang,
                             &theme,
                             cx,
@@ -828,11 +969,12 @@ impl Render for ServicesView {
 
             div()
                 .size_full()
-                .px(px(16.0))
-                .py(px(12.0))
+                .px(px(density.card_pad()))
+                .py(px(density.section_gap()))
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(density.section_gap()))
+                .child(kpi_row)
                 .child(top_bar)
                 .child(body)
         }

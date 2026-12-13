@@ -398,6 +398,91 @@ impl ThemePalette {
     }
 }
 
+/// Unified 3-tier responsive desktop scale driven by viewport width.
+/// Keeps base typography crisp and stable while expanding card geometry,
+/// sparkline heights, side panels, and breathing room on large monitors.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UiDensity {
+    Compact,
+    Standard,
+    Spacious,
+}
+
+impl UiDensity {
+    pub fn from_viewport(vw: f32) -> Self {
+        if vw >= 1760.0 {
+            Self::Spacious
+        } else if vw >= 1360.0 {
+            Self::Standard
+        } else {
+            Self::Compact
+        }
+    }
+
+    /// Top-5 hardware card height (shared by Processes Horizon & Performance Lens Deck).
+    pub fn top_card_height(self) -> f32 {
+        match self {
+            Self::Compact => 88.0,
+            Self::Standard => 100.0,
+            Self::Spacious => 112.0,
+        }
+    }
+
+    /// Sparkline canvas height inside the Top-5 hardware cards.
+    pub fn top_spark_height(self) -> f32 {
+        match self {
+            Self::Compact => 28.0,
+            Self::Standard => 34.0,
+            Self::Spacious => 40.0,
+        }
+    }
+
+    /// Primary KPI number size inside the Top-5 hardware cards.
+    pub fn top_card_value_size(self) -> f32 {
+        match self {
+            Self::Compact => 17.5,
+            Self::Standard => 19.5,
+            Self::Spacious => 21.5,
+        }
+    }
+
+    /// Standard card inner padding.
+    pub fn card_pad(self) -> f32 {
+        match self {
+            Self::Compact => 12.0,
+            Self::Standard => 15.0,
+            Self::Spacious => 18.0,
+        }
+    }
+
+    /// Standard gap between cards / sections.
+    pub fn section_gap(self) -> f32 {
+        match self {
+            Self::Compact => 10.0,
+            Self::Standard => 12.0,
+            Self::Spacious => 14.0,
+        }
+    }
+
+    /// Inspector / detail side panel width for Processes, App Center, Diagnostics.
+    pub fn side_panel_w(self) -> f32 {
+        match self {
+            Self::Compact => 360.0,
+            Self::Standard => 400.0,
+            Self::Spacious => 440.0,
+        }
+    }
+
+    /// Progress bar thickness for hardware companion cards.
+    pub fn bar_height(self) -> f32 {
+        match self {
+            Self::Compact => 5.0,
+            Self::Standard => 5.5,
+            Self::Spacious => 6.0,
+        }
+    }
+}
+
 /// Synchronize `gpui-kit`'s global `Theme` (which powers `Root` background, Linux CSD
 /// `WindowBorder`, and scrollbars) with Coolview's active dark/light palette.
 pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
@@ -414,8 +499,8 @@ pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
         theme.background = palette.window_bg;
         theme.font_family = SharedString::from(ui_font_family());
         theme.mono_font_family = SharedString::from(mono_font_family());
-        theme.font_size = px(13.0);
-        theme.mono_font_size = px(12.5);
+        theme.font_size = px(14.0);
+        theme.mono_font_size = px(13.5);
         theme.window_border = if dark {
             hex_rgba(0x272B34, 0.95)
         } else {

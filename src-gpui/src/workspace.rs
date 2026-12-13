@@ -427,7 +427,7 @@ impl WorkspaceView {
         let text_primary = theme.text_primary;
         div()
             .id(id)
-            .h(px(24.0))
+            .h(px(25.0))
             .px(px(6.0))
             .mx(px(-6.0))
             .rounded(px(SHAPE_SM))
@@ -449,7 +449,7 @@ impl WorkspaceView {
                     .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(accent))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .child(label),
@@ -462,7 +462,7 @@ impl WorkspaceView {
                     .flex()
                     .justify_end()
                     .font_family(mono_font_family())
-                    .text_size(px(10.5))
+                    .text_size(px(11.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
                     .truncate()
@@ -632,7 +632,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(14.0))
+                                .text_size(px(15.0))
                                 .text_color(theme.text_muted)
                                 .hover(move |s| {
                                     s.bg(surface_high)
@@ -657,7 +657,7 @@ impl WorkspaceView {
                                         div()
                                             .id(("spine-nav-collapsed", idx))
                                             .w(px(46.0))
-                                            .h(px(38.0))
+                                            .h(px(40.0))
                                             .rounded_full()
                                             .cursor_pointer()
                                             .bg(if active {
@@ -675,7 +675,7 @@ impl WorkspaceView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(15.0))
+                                            .text_size(px(16.0))
                                             .text_color(if active {
                                                 theme.on_secondary_container
                                             } else {
@@ -725,7 +725,7 @@ impl WorkspaceView {
                                 .child(
                                     div()
                                         .font_family(mono_font_family())
-                                        .text_size(px(9.5))
+                                        .text_size(px(10.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(psi_fg)
                                         .child(SharedString::from(collapsed_pulse_text)),
@@ -768,7 +768,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(15.0))
+                                .text_size(px(16.0))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -795,7 +795,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(15.0))
+                                .text_size(px(16.0))
                                 .text_color(if settings_active {
                                     theme.on_secondary_container
                                 } else {
@@ -860,7 +860,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .id("spine-cmd-trigger")
-                            .h(px(34.0))
+                            .h(px(36.0))
                             .w_full()
                             .px(px(12.0))
                             .rounded_full()
@@ -873,7 +873,7 @@ impl WorkspaceView {
                             .items_center()
                             .justify_between()
                             .gap(px(6.0))
-                            .text_size(px(12.0))
+                            .text_size(px(12.5))
                             .text_color(theme.text_muted)
                             .hover(move |s| {
                                 s.bg(surface_high)
@@ -897,7 +897,7 @@ impl WorkspaceView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(13.0))
+                                            .text_size(px(14.0))
                                             .child(IconName::Search),
                                     )
                                     .child(div().flex_1().min_w_0().truncate().child(t(
@@ -914,7 +914,7 @@ impl WorkspaceView {
                                     .rounded(px(SHAPE_XS))
                                     .bg(theme.shell_bg)
                                     .font_family(mono_font_family())
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.0))
                                     .text_color(theme.text_muted)
                                     .child("Ctrl K"),
                             ),
@@ -931,7 +931,7 @@ impl WorkspaceView {
                                 };
                                 div()
                                     .id(("spine-nav-item", idx))
-                                    .h(px(38.0))
+                                    .h(px(40.0))
                                     .px(px(14.0))
                                     .rounded_full()
                                     .cursor_pointer()
@@ -976,7 +976,7 @@ impl WorkspaceView {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .text_size(px(15.0))
+                                                    .text_size(px(16.0))
                                                     .child(icon),
                                             )
                                             .child(
@@ -984,7 +984,7 @@ impl WorkspaceView {
                                                     .flex_1()
                                                     .min_w_0()
                                                     .truncate()
-                                                    .text_size(px(13.0))
+                                                    .text_size(px(13.5))
                                                     .font_weight(if active {
                                                         FontWeight::SEMIBOLD
                                                     } else {
@@ -1001,7 +1001,7 @@ impl WorkspaceView {
                                             .rounded(px(SHAPE_SM))
                                             .bg(badge_bg)
                                             .font_family(mono_font_family())
-                                            .text_size(px(11.0))
+                                            .text_size(px(11.5))
                                             .child(n.to_string())
                                     }))
                             },
@@ -1035,7 +1035,7 @@ impl WorkspaceView {
                             )
                             .child(
                                 div()
-                                    .h(px(20.0))
+                                    .h(px(21.0))
                                     .px(px(7.0))
                                     .rounded(px(SHAPE_SM))
                                     .bg(psi_bg)
@@ -1043,7 +1043,7 @@ impl WorkspaceView {
                                     .items_center()
                                     .justify_center()
                                     .font_family(mono_font_family())
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(psi_fg)
                                     .child(psi_label),
@@ -1109,7 +1109,7 @@ impl WorkspaceView {
                             .items_center()
                             .justify_center()
                             .font_family(mono_font_family())
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(psi_fg)
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -1171,7 +1171,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(15.0))
+                                    .text_size(px(16.0))
                                     .text_color(theme.text_secondary)
                                     .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1199,7 +1199,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(15.0))
+                                    .text_size(px(16.0))
                                     .text_color(if settings_active {
                                         theme.on_secondary_container
                                     } else {
@@ -1303,7 +1303,7 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(15.0))
+                        .text_size(px(16.0))
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1343,7 +1343,7 @@ impl WorkspaceView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(14.0))
+                                .text_size(px(15.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
@@ -1361,7 +1361,7 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(15.0))
+                        .text_size(px(16.0))
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                         .on_click(cx.listener(|this, _, _, cx| {
@@ -1397,7 +1397,7 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(14.5))
+                            .text_size(px(15.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .whitespace_nowrap()
@@ -1439,6 +1439,7 @@ impl WorkspaceView {
                             } else {
                                 theme.surface_container
                             })
+                            .text_size(px(12.5))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1457,7 +1458,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(13.0))
+                                    .text_size(px(14.0))
                                     .text_color(if search_focused {
                                         theme.text_primary
                                     } else {
@@ -1475,14 +1476,14 @@ impl WorkspaceView {
                                 div()
                                     .id("stage-search-clear")
                                     .flex_shrink_0()
-                                    .w(px(16.0))
-                                    .h(px(16.0))
+                                    .w(px(18.0))
+                                    .h(px(18.0))
                                     .rounded_full()
                                     .cursor_pointer()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1503,7 +1504,7 @@ impl WorkspaceView {
                                     .rounded(px(SHAPE_XS))
                                     .bg(theme.shell_bg)
                                     .font_family(mono_font_family())
-                                    .text_size(px(9.5))
+                                    .text_size(px(11.0))
                                     .text_color(theme.text_muted)
                                     .child("/")
                             }))
@@ -1550,7 +1551,7 @@ impl WorkspaceView {
                         pill_meta.map(|(label, fg, bg)| {
                             div()
                                 .id("stage-update-pill")
-                                .h(px(26.0))
+                                .h(px(28.0))
                                 .px(px(11.0))
                                 .rounded_full()
                                 .cursor_pointer()
@@ -1558,7 +1559,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(fg)
                                 .on_click(cx.listener(|this, _, _, cx| {

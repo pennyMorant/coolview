@@ -7,13 +7,14 @@ use gpui_kit::{
     App, AppContext, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
     Window,
+    assets::IconName,
     component::input::{Input, InputEvent, InputState},
     div, hsla, px,
 };
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, mono_font_family};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
 use crate::tray::TrayCapabilities;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,13 +35,13 @@ impl SettingsSection {
         Self::Updates,
     ];
 
-    fn icon(self) -> &'static str {
+    fn icon(self) -> IconName {
         match self {
-            Self::Appearance => "◐",
-            Self::Performance => "⚡",
-            Self::Market => "◈",
-            Self::System => "⚙",
-            Self::Updates => "↑",
+            Self::Appearance => IconName::Palette,
+            Self::Performance => IconName::Gauge,
+            Self::Market => IconName::Package,
+            Self::System => IconName::Bot,
+            Self::Updates => IconName::CircleArrowUp,
         }
     }
 
@@ -265,6 +266,7 @@ impl SettingsView {
     fn render_section_rail(
         &self,
         wide: bool,
+        density: UiDensity,
         lang: AppLanguage,
         theme: ThemePalette,
         cx: &mut Context<Self>,
@@ -273,9 +275,15 @@ impl SettingsView {
         let text_primary = theme.text_primary;
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
+        let rail_w = match density {
+            UiDensity::Compact => 204.0,
+            UiDensity::Standard => 222.0,
+            UiDensity::Spacious => 240.0,
+        };
+
         if wide {
             div()
-                .w(px(196.0))
+                .w(px(rail_w))
                 .flex_shrink_0()
                 .h_full()
                 .p(px(14.0))
@@ -288,7 +296,7 @@ impl SettingsView {
                     div()
                         .px(px(10.0))
                         .pb(px(8.0))
-                        .text_size(px(11.0))
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
                         .child(t(lang, "设置分类", "CATEGORIES")),
@@ -301,7 +309,7 @@ impl SettingsView {
                             let active = self.active_section == section;
                             div()
                                 .id(("settings-rail-item", idx))
-                                .h(px(36.0))
+                                .h(px(40.0))
                                 .px(px(12.0))
                                 .rounded_full()
                                 .cursor_pointer()
@@ -325,19 +333,19 @@ impl SettingsView {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(9.0))
+                                .gap(px(10.0))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.active_section = section;
                                     cx.notify();
                                 }))
                                 .child(
                                     div()
-                                        .w(px(16.0))
+                                        .w(px(18.0))
                                         .flex_shrink_0()
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(13.0))
+                                        .text_size(px(16.0))
                                         .child(section.icon()),
                                 )
                                 .child(
@@ -345,7 +353,7 @@ impl SettingsView {
                                         .flex_1()
                                         .min_w_0()
                                         .truncate()
-                                        .text_size(px(12.5))
+                                        .text_size(px(13.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -376,7 +384,7 @@ impl SettingsView {
                             let active = self.active_section == section;
                             div()
                                 .id(("settings-rail-pill", idx))
-                                .h(px(32.0))
+                                .h(px(34.0))
                                 .px(px(12.0))
                                 .rounded_full()
                                 .cursor_pointer()
@@ -405,10 +413,17 @@ impl SettingsView {
                                     this.active_section = section;
                                     cx.notify();
                                 }))
-                                .child(div().text_size(px(12.0)).child(section.icon()))
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(14.5))
+                                        .child(section.icon()),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -424,6 +439,7 @@ impl SettingsView {
     fn render_appearance_section(
         &self,
         settings: &AppSettings,
+        card_pad: f32,
         lang: AppLanguage,
         theme: ThemePalette,
         cx: &mut Context<Self>,
@@ -450,7 +466,7 @@ impl SettingsView {
             // Card 1: Theme
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -468,14 +484,14 @@ impl SettingsView {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(14.0))
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "深色 / 浅色外观", "Appearance (Dark / Light)")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -509,7 +525,7 @@ impl SettingsView {
                                         .py(px(5.0))
                                         .rounded_full()
                                         .cursor_pointer()
-                                        .text_size(px(12.0))
+                                        .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -545,7 +561,7 @@ impl SettingsView {
             // Card 2: Language
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -563,14 +579,14 @@ impl SettingsView {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(14.0))
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "界面显示语言", "Display Language")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -604,7 +620,7 @@ impl SettingsView {
                                         .py(px(5.0))
                                         .rounded_full()
                                         .cursor_pointer()
-                                        .text_size(px(12.0))
+                                        .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -642,6 +658,7 @@ impl SettingsView {
     fn render_performance_section(
         &self,
         settings: &AppSettings,
+        card_pad: f32,
         lang: AppLanguage,
         theme: ThemePalette,
         cx: &mut Context<Self>,
@@ -676,7 +693,7 @@ impl SettingsView {
             // Card 1: Sampling Interval
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -694,14 +711,14 @@ impl SettingsView {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(14.0))
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "采样刷新周期", "Sampling Interval")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -735,7 +752,7 @@ impl SettingsView {
                                         .py(px(5.0))
                                         .rounded_full()
                                         .cursor_pointer()
-                                        .text_size(px(12.0))
+                                        .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -771,7 +788,7 @@ impl SettingsView {
             // Card 2: Chart Refresh Mode
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -784,14 +801,14 @@ impl SettingsView {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(14.0))
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "实时曲线刷新模式", "Chart Refresh Mode")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -826,7 +843,7 @@ impl SettingsView {
                                         .py(px(6.0))
                                         .rounded_full()
                                         .cursor_pointer()
-                                        .text_size(px(12.0))
+                                        .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -864,6 +881,7 @@ impl SettingsView {
     fn render_market_section(
         &self,
         settings: &AppSettings,
+        card_pad: f32,
         lang: AppLanguage,
         theme: ThemePalette,
         cx: &mut Context<Self>,
@@ -903,7 +921,7 @@ impl SettingsView {
             .gap(px(14.0))
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -925,7 +943,7 @@ impl SettingsView {
                                     .gap(px(4.0))
                                     .child(
                                         div()
-                                            .text_size(px(14.0))
+                                            .text_size(px(15.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(t(
@@ -936,7 +954,7 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.0))
                                             .text_color(theme.text_muted)
                                             .child(t(
                                                 lang,
@@ -953,7 +971,7 @@ impl SettingsView {
                                     .rounded(px(SHAPE_SM))
                                     .bg(status_bg)
                                     .font_family(mono_font_family())
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(status_fg)
                                     .child(status_badge_text),
@@ -1011,7 +1029,7 @@ impl SettingsView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(12.0))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_secondary)
                                     .hover(move |s| s.bg(hover_bg).text_color(text_primary))
@@ -1048,7 +1066,7 @@ impl SettingsView {
                                             .rounded_full()
                                             .cursor_pointer()
                                             .bg(theme.primary_container)
-                                            .text_size(px(12.0))
+                                            .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.on_primary_container)
                                             .flex()
@@ -1069,7 +1087,7 @@ impl SettingsView {
                                             .bg(theme.surface_low)
                                             .border_1()
                                             .border_color(theme.outline_variant)
-                                            .text_size(px(12.0))
+                                            .text_size(px(12.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.text_secondary)
                                             .hover(move |s| {
@@ -1086,7 +1104,7 @@ impl SettingsView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -1106,7 +1124,7 @@ impl SettingsView {
                             .gap(px(4.0))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_secondary)
                                     .child(t(
@@ -1118,7 +1136,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .font_family(mono_font_family())
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .text_color(theme.text_muted)
                                     .truncate()
                                     .child(SharedString::from(config_path)),
@@ -1130,6 +1148,7 @@ impl SettingsView {
     fn render_system_section(
         &self,
         settings: &AppSettings,
+        card_pad: f32,
         lang: AppLanguage,
         theme: ThemePalette,
     ) -> impl IntoElement {
@@ -1171,7 +1190,7 @@ impl SettingsView {
             // Card 1: Close to Tray
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -1192,7 +1211,7 @@ impl SettingsView {
                                     .gap(px(4.0))
                                     .child(
                                         div()
-                                            .text_size(px(14.0))
+                                            .text_size(px(15.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(t(
@@ -1203,7 +1222,7 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.0))
                                             .text_color(theme.text_muted)
                                             .child(t(
                                                 lang,
@@ -1229,7 +1248,7 @@ impl SettingsView {
                             .py(px(8.0))
                             .rounded(px(SHAPE_SM))
                             .bg(tray_note_bg)
-                            .text_size(px(11.5))
+                            .text_size(px(12.5))
                             .text_color(tray_note_fg)
                             .child(tray_note_text),
                     ),
@@ -1237,7 +1256,7 @@ impl SettingsView {
             // Card 2: AI Diagnostics Interface (Read-Only MCP Server)
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -1265,7 +1284,7 @@ impl SettingsView {
                                             .gap(px(8.0))
                                             .child(
                                                 div()
-                                                    .text_size(px(14.0))
+                                                    .text_size(px(15.0))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(theme.text_primary)
                                                     .child(t(
@@ -1280,7 +1299,7 @@ impl SettingsView {
                                                     .py(px(2.0))
                                                     .rounded(px(SHAPE_SM))
                                                     .bg(theme.primary_container)
-                                                    .text_size(px(10.5))
+                                                    .text_size(px(11.5))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(theme.on_primary_container)
                                                     .child(t(lang, "只读隔离", "Read-Only")),
@@ -1288,7 +1307,7 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.0))
                                             .text_color(theme.text_muted)
                                             .child(t(
                                                 lang,
@@ -1323,7 +1342,7 @@ impl SettingsView {
                                     .items_center()
                                     .justify_between()
                                     .gap(px(8.0))
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -1347,7 +1366,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .font_family(mono_font_family())
-                                    .text_size(px(12.0))
+                                    .text_size(px(12.5))
                                     .text_color(if mcp_enabled {
                                         theme.text_primary
                                     } else {
@@ -1366,6 +1385,7 @@ impl SettingsView {
         build_info: BuildInfo,
         install_kind: &InstallKind,
         update_status: &UpdateStatus,
+        card_pad: f32,
         lang: AppLanguage,
         theme: ThemePalette,
         cx: &mut Context<Self>,
@@ -1515,7 +1535,7 @@ impl SettingsView {
             // Card 1: Release Channel + Auto-Check + Live Update Status
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -1538,7 +1558,7 @@ impl SettingsView {
                                     .gap(px(4.0))
                                     .child(
                                         div()
-                                            .text_size(px(14.0))
+                                            .text_size(px(15.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(t(
@@ -1549,7 +1569,7 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.0))
+                                            .text_size(px(13.0))
                                             .text_color(theme.text_muted)
                                             .child(t(
                                                 lang,
@@ -1583,7 +1603,7 @@ impl SettingsView {
                                                 .py(px(5.0))
                                                 .rounded_full()
                                                 .cursor_pointer()
-                                                .text_size(px(12.0))
+                                                .text_size(px(12.5))
                                                 .font_weight(if active {
                                                     FontWeight::SEMIBOLD
                                                 } else {
@@ -1628,7 +1648,7 @@ impl SettingsView {
                             .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(13.0))
                                     .text_color(theme.text_secondary)
                                     .child(t(
                                         lang,
@@ -1663,7 +1683,7 @@ impl SettingsView {
                                 div()
                                     .flex_1()
                                     .min_w(px(200.0))
-                                    .text_size(px(12.0))
+                                    .text_size(px(12.5))
                                     .text_color(update_fg)
                                     .child(SharedString::from(update_summary)),
                             )
@@ -1676,7 +1696,7 @@ impl SettingsView {
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.primary_container)
-                                    .text_size(px(12.0))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.on_primary_container)
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -1693,7 +1713,7 @@ impl SettingsView {
             // Card 2: Build & About Info
             .child(
                 div()
-                    .p(px(18.0))
+                    .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
                     .flex()
@@ -1701,7 +1721,7 @@ impl SettingsView {
                     .gap(px(10.0))
                     .child(
                         div()
-                            .text_size(px(14.0))
+                            .text_size(px(15.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(t(lang, "关于 Coolview", "About Coolview")),
@@ -1747,7 +1767,7 @@ impl SettingsView {
             .child(
                 div()
                     .flex_shrink_0()
-                    .text_size(px(12.0))
+                    .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child(label),
             )
@@ -1758,7 +1778,7 @@ impl SettingsView {
                     .flex()
                     .justify_end()
                     .font_family(mono_font_family())
-                    .text_size(px(12.0))
+                    .text_size(px(12.5))
                     .text_color(theme.text_secondary)
                     .truncate()
                     .child(SharedString::from(value)),
@@ -1791,31 +1811,42 @@ impl Render for SettingsView {
         let theme = ThemePalette::from_dark(dark_mode);
         let vw = f32::from(window.viewport_size().width);
         let wide = vw >= 920.0;
+        let density = UiDensity::from_viewport(vw);
+        let card_pad = match density {
+            UiDensity::Compact => 16.0,
+            UiDensity::Standard => 20.0,
+            UiDensity::Spacious => 22.0,
+        };
+        let content_max_w = match density {
+            UiDensity::Compact => 780.0,
+            UiDensity::Standard => 860.0,
+            UiDensity::Spacious => 940.0,
+        };
 
         let active = self.active_section;
-        let section_body = match active {
-            SettingsSection::Appearance => {
-                div().child(self.render_appearance_section(&settings, lang, theme, cx))
-            }
-            SettingsSection::Performance => {
-                div().child(self.render_performance_section(&settings, lang, theme, cx))
-            }
-            SettingsSection::Market => {
-                div().child(self.render_market_section(&settings, lang, theme, cx))
-            }
-            SettingsSection::System => {
-                div().child(self.render_system_section(&settings, lang, theme))
-            }
-            SettingsSection::Updates => div().child(self.render_updates_section(
-                &settings,
-                build_info,
-                &install_kind,
-                &update_status,
-                lang,
-                theme,
-                cx,
-            )),
-        };
+        let section_body =
+            match active {
+                SettingsSection::Appearance => div()
+                    .child(self.render_appearance_section(&settings, card_pad, lang, theme, cx)),
+                SettingsSection::Performance => div()
+                    .child(self.render_performance_section(&settings, card_pad, lang, theme, cx)),
+                SettingsSection::Market => {
+                    div().child(self.render_market_section(&settings, card_pad, lang, theme, cx))
+                }
+                SettingsSection::System => {
+                    div().child(self.render_system_section(&settings, card_pad, lang, theme))
+                }
+                SettingsSection::Updates => div().child(self.render_updates_section(
+                    &settings,
+                    build_info,
+                    &install_kind,
+                    &update_status,
+                    card_pad,
+                    lang,
+                    theme,
+                    cx,
+                )),
+            };
 
         let mut right_content = div()
             .id("settings-content-scroll")
@@ -1830,7 +1861,7 @@ impl Render for SettingsView {
         let right_content = right_content.child(
             div()
                 .w_full()
-                .max_w(px(760.0))
+                .max_w(px(content_max_w))
                 .flex()
                 .flex_col()
                 .gap(px(18.0))
@@ -1842,14 +1873,14 @@ impl Render for SettingsView {
                         .gap(px(4.0))
                         .child(
                             div()
-                                .text_size(px(18.0))
+                                .text_size(px(20.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .child(active.label(lang)),
                         )
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(px(13.0))
                                 .text_color(theme.text_muted)
                                 .child(active.description(lang)),
                         ),
@@ -1864,7 +1895,7 @@ impl Render for SettingsView {
                 .flex()
                 .flex_row()
                 .overflow_hidden()
-                .child(self.render_section_rail(true, lang, theme, cx))
+                .child(self.render_section_rail(true, density, lang, theme, cx))
                 .child(right_content)
         } else {
             div()
@@ -1872,7 +1903,7 @@ impl Render for SettingsView {
                 .flex()
                 .flex_col()
                 .overflow_hidden()
-                .child(self.render_section_rail(false, lang, theme, cx))
+                .child(self.render_section_rail(false, density, lang, theme, cx))
                 .child(right_content)
         }
     }

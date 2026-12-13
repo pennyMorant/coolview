@@ -10,7 +10,7 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, mono_font_family};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
 use crate::widgets::brand_logo::brand_logo;
 use crate::widgets::micro_bar::full_width_bar;
 
@@ -162,7 +162,7 @@ impl SystemInfoView {
             .py(px(2.5))
             .rounded(px(SHAPE_SM))
             .bg(bg)
-            .text_size(px(10.5))
+            .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
@@ -176,7 +176,7 @@ impl SystemInfoView {
             .rounded(px(SHAPE_SM))
             .bg(bg)
             .font_family(mono_font_family())
-            .text_size(px(10.5))
+            .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
@@ -195,7 +195,7 @@ impl SystemInfoView {
             .items_center()
             .justify_between()
             .gap(px(8.0))
-            .text_size(px(11.5))
+            .text_size(px(12.5))
             .child(
                 div()
                     .text_color(theme.text_muted)
@@ -206,6 +206,7 @@ impl SystemInfoView {
                 div()
                     .min_w_0()
                     .font_family(mono_font_family())
+                    .text_size(px(13.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
                     .truncate()
@@ -243,7 +244,7 @@ impl SystemInfoView {
                     )
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .truncate()
@@ -263,6 +264,7 @@ impl SystemInfoView {
         snapshot: &SystemSnapshot,
         lang: AppLanguage,
         theme: &ThemePalette,
+        density: UiDensity,
     ) -> impl IntoElement {
         let mut cache_parts = Vec::new();
         if let Some(l1) = static_info.cpu_l1_cache_bytes.filter(|&b| b > 0) {
@@ -298,7 +300,7 @@ impl SystemInfoView {
         let mut card = div()
             .flex_1()
             .min_w(px(0.0))
-            .p(px(16.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .flex()
@@ -327,7 +329,7 @@ impl SystemInfoView {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .truncate()
@@ -339,7 +341,7 @@ impl SystemInfoView {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .text_size(px(11.0))
+                            .text_size(px(12.5))
                             .child(div().text_color(theme.text_muted).child(t(
                                 lang,
                                 "实时总利用率",
@@ -357,7 +359,7 @@ impl SystemInfoView {
                         snapshot.cpu.total_pct / 100.0,
                         theme.cpu_blue,
                         theme.surface_highest,
-                        4.5,
+                        density.bar_height(),
                     )),
             )
             .child(Self::render_kv_row(
@@ -429,7 +431,7 @@ impl SystemInfoView {
                     .gap(px(5.0))
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .child(t(lang, "指令集扩展 (ISA)", "ISA Extensions")),
                     )
@@ -445,6 +447,7 @@ impl SystemInfoView {
         snapshot: &SystemSnapshot,
         lang: AppLanguage,
         theme: &ThemePalette,
+        density: UiDensity,
     ) -> impl IntoElement {
         let mem = &snapshot.memory;
         let used_ratio = if mem.total_bytes > 0 {
@@ -497,7 +500,7 @@ impl SystemInfoView {
         let mut card = div()
             .flex_1()
             .min_w(px(0.0))
-            .p(px(16.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .flex()
@@ -523,7 +526,7 @@ impl SystemInfoView {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_size(px(12.0))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .truncate()
@@ -535,7 +538,7 @@ impl SystemInfoView {
                             .flex_row()
                             .items_center()
                             .justify_between()
-                            .text_size(px(11.0))
+                            .text_size(px(12.5))
                             .child(div().text_color(theme.text_muted).child(format!(
                                 "{} {}",
                                 t(lang, "已用", "Used"),
@@ -553,7 +556,7 @@ impl SystemInfoView {
                         used_ratio,
                         theme.mem_violet,
                         theme.surface_highest,
-                        4.5,
+                        density.bar_height(),
                     )),
             )
             .child(Self::render_kv_row(
@@ -655,7 +658,7 @@ impl SystemInfoView {
                                     .child(
                                         div()
                                             .font_family(mono_font_family())
-                                            .text_size(px(10.5))
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .truncate()
@@ -664,7 +667,7 @@ impl SystemInfoView {
                                     .child(
                                         div()
                                             .font_family(mono_font_family())
-                                            .text_size(px(10.5))
+                                            .text_size(px(11.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.mem_violet)
                                             .flex_shrink_0()
@@ -674,7 +677,7 @@ impl SystemInfoView {
                             .child(
                                 div()
                                     .font_family(mono_font_family())
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_secondary)
                                     .flex_shrink_0()
                                     .child(SharedString::from(spec_right)),
@@ -685,7 +688,7 @@ impl SystemInfoView {
                     row = row.child(
                         div()
                             .font_family(mono_font_family())
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .truncate()
                             .child(SharedString::from(meta_line)),
@@ -703,7 +706,7 @@ impl SystemInfoView {
                     .gap(px(5.0))
                     .child(
                         div()
-                            .text_size(px(10.5))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .child(t(lang, "DIMM 模组明细", "DIMM Modules")),
                     )
@@ -718,11 +721,12 @@ impl SystemInfoView {
         snapshot: &SystemSnapshot,
         lang: AppLanguage,
         theme: &ThemePalette,
+        density: UiDensity,
     ) -> impl IntoElement {
         let mut card = div()
             .flex_1()
             .min_w(px(0.0))
-            .p(px(16.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .flex()
@@ -749,7 +753,7 @@ impl SystemInfoView {
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -849,7 +853,7 @@ impl SystemInfoView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -858,7 +862,7 @@ impl SystemInfoView {
                                 .child(
                                     div()
                                         .font_family(mono_font_family())
-                                        .text_size(px(11.0))
+                                        .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.gpu_emerald)
                                         .flex_shrink_0()
@@ -869,7 +873,7 @@ impl SystemInfoView {
                         .child(
                             div()
                                 .font_family(mono_font_family())
-                                .text_size(px(10.5))
+                                .text_size(px(11.5))
                                 .text_color(theme.text_muted)
                                 .child(vram_str),
                         ),
@@ -884,6 +888,7 @@ impl SystemInfoView {
         snapshot: &SystemSnapshot,
         lang: AppLanguage,
         theme: &ThemePalette,
+        density: UiDensity,
         fill_height: bool,
     ) -> impl IntoElement {
         let phys_nics: Vec<_> = snapshot.networks.iter().filter(|n| !n.is_virtual).collect();
@@ -906,7 +911,7 @@ impl SystemInfoView {
                     .p(px(10.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -1025,7 +1030,7 @@ impl SystemInfoView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
@@ -1033,7 +1038,7 @@ impl SystemInfoView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.disk_amber)
                                     .flex_shrink_0()
@@ -1050,7 +1055,7 @@ impl SystemInfoView {
                     disk_card = disk_card.child(
                         div()
                             .font_family(mono_font_family())
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .truncate()
                             .child(SharedString::from(spec_parts.join(" · "))),
@@ -1081,7 +1086,7 @@ impl SystemInfoView {
                     disk_card = disk_card.child(
                         div()
                             .font_family(mono_font_family())
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .truncate()
                             .child(SharedString::from(mounts_text.join("  |  "))),
@@ -1177,7 +1182,7 @@ impl SystemInfoView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.0))
+                                    .text_size(px(13.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
@@ -1185,7 +1190,7 @@ impl SystemInfoView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.net_cyan)
                                     .flex_shrink_0()
@@ -1204,7 +1209,7 @@ impl SystemInfoView {
             list = list.child(
                 div()
                     .px(px(4.0))
-                    .text_size(px(10.5))
+                    .text_size(px(11.5))
                     .text_color(theme.text_muted)
                     .child(if lang.is_zh() {
                         format!("另有 {virtual_count} 个虚拟网桥 / 隧道接口")
@@ -1217,7 +1222,7 @@ impl SystemInfoView {
         let mut panel = div()
             .flex_1()
             .min_w(px(0.0))
-            .p(px(16.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .flex()
@@ -1261,6 +1266,7 @@ impl SystemInfoView {
         snapshot: &SystemSnapshot,
         lang: AppLanguage,
         theme: &ThemePalette,
+        density: UiDensity,
         fill_height: bool,
     ) -> impl IntoElement {
         let mut list = div()
@@ -1309,7 +1315,7 @@ impl SystemInfoView {
                             ))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .child(format!(
@@ -1320,7 +1326,7 @@ impl SystemInfoView {
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.status_healthy)
                             .flex_shrink_0()
@@ -1335,7 +1341,7 @@ impl SystemInfoView {
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -1403,7 +1409,7 @@ impl SystemInfoView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(11.5))
+                                        .text_size(px(12.5))
                                         .text_color(theme.text_secondary)
                                         .truncate()
                                         .child(SharedString::from(channel_label)),
@@ -1411,7 +1417,7 @@ impl SystemInfoView {
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(val_color)
                                 .flex_shrink_0()
@@ -1424,7 +1430,7 @@ impl SystemInfoView {
         let mut panel = div()
             .flex_1()
             .min_w(px(0.0))
-            .p(px(16.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .flex()
@@ -1462,6 +1468,14 @@ impl Render for SystemInfoView {
         let viewport = window.viewport_size();
         let vw: f32 = viewport.width.into();
         let vh: f32 = viewport.height.into();
+        let density = UiDensity::from_viewport(vw);
+        let card_pad = density.card_pad();
+        let section_gap = density.section_gap();
+        let hero_title_size = match density {
+            UiDensity::Compact => 18.0,
+            UiDensity::Standard => 19.0,
+            UiDensity::Spacious => 20.0,
+        };
         let fill_bottom = vw >= 1040.0 && vh >= 660.0;
 
         let (theme, lang, snapshot, static_info, build_info, install_kind) = {
@@ -1516,7 +1530,7 @@ impl Render for SystemInfoView {
             } else {
                 theme.primary_container
             })
-            .text_size(px(12.0))
+            .text_size(px(12.5))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(if copied {
                 theme.status_healthy
@@ -1549,7 +1563,7 @@ impl Render for SystemInfoView {
             .gap(px(8.0))
             .child(
                 div()
-                    .text_size(px(18.0))
+                    .text_size(px(hero_title_size))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
                     .truncate()
@@ -1598,7 +1612,7 @@ impl Render for SystemInfoView {
                     .child(title_row)
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.5))
                             .text_color(theme.text_secondary)
                             .truncate()
                             .child(SharedString::from(platform_line)),
@@ -1608,41 +1622,43 @@ impl Render for SystemInfoView {
         let host_banner = if vw >= 880.0 {
             div()
                 .flex_shrink_0()
-                .p(px(16.0))
+                .p(px(card_pad))
                 .rounded(px(SHAPE_LG))
                 .bg(theme.surface_container)
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(16.0))
+                .gap(px(section_gap))
                 .child(hero_left)
                 .child(copy_btn)
         } else {
             div()
                 .flex_shrink_0()
-                .p(px(16.0))
+                .p(px(card_pad))
                 .rounded(px(SHAPE_LG))
                 .bg(theme.surface_container)
                 .flex()
                 .flex_col()
                 .items_start()
-                .gap(px(12.0))
+                .gap(px(section_gap))
                 .child(hero_left)
                 .child(copy_btn)
         };
 
         // 3-Column Core Hardware Topology Row (1120+: 3 cols, 820..1120: 2 cols, <820: 1 col)
-        let cpu_card = Self::render_cpu_topology_card(&static_info, &snapshot, lang, &theme);
-        let mem_card = Self::render_memory_topology_card(&static_info, &snapshot, lang, &theme);
-        let gpu_card = Self::render_gpu_topology_card(&snapshot, lang, &theme);
+        let cpu_card =
+            Self::render_cpu_topology_card(&static_info, &snapshot, lang, &theme, density);
+        let mem_card =
+            Self::render_memory_topology_card(&static_info, &snapshot, lang, &theme, density);
+        let gpu_card = Self::render_gpu_topology_card(&snapshot, lang, &theme, density);
 
         let topology_row = if vw >= 1120.0 {
             div()
                 .flex_shrink_0()
                 .flex()
                 .flex_row()
-                .gap(px(14.0))
+                .gap(px(section_gap))
                 .child(cpu_card)
                 .child(mem_card)
                 .child(gpu_card)
@@ -1651,12 +1667,12 @@ impl Render for SystemInfoView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .gap(px(14.0))
+                .gap(px(section_gap))
                 .child(
                     div()
                         .flex()
                         .flex_row()
-                        .gap(px(14.0))
+                        .gap(px(section_gap))
                         .child(cpu_card)
                         .child(mem_card),
                 )
@@ -1666,23 +1682,25 @@ impl Render for SystemInfoView {
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
-                .gap(px(14.0))
+                .gap(px(section_gap))
                 .child(cpu_card)
                 .child(mem_card)
                 .child(gpu_card)
         };
 
         // Bottom 2-Column Live Device & Full hwmon Sensor Matrix
-        let devices_panel = Self::render_devices_panel(&snapshot, lang, &theme, fill_bottom);
-        let hwmon_panel = Self::render_hwmon_matrix_panel(&snapshot, lang, &theme, fill_bottom);
+        let devices_panel =
+            Self::render_devices_panel(&snapshot, lang, &theme, density, fill_bottom);
+        let hwmon_panel =
+            Self::render_hwmon_matrix_panel(&snapshot, lang, &theme, density, fill_bottom);
 
         if fill_bottom {
             div()
                 .size_full()
-                .p(px(16.0))
+                .p(px(card_pad))
                 .flex()
                 .flex_col()
-                .gap(px(14.0))
+                .gap(px(section_gap))
                 .child(host_banner)
                 .child(topology_row)
                 .child(
@@ -1691,7 +1709,7 @@ impl Render for SystemInfoView {
                         .min_h(px(220.0))
                         .flex()
                         .flex_row()
-                        .gap(px(14.0))
+                        .gap(px(section_gap))
                         .child(devices_panel)
                         .child(hwmon_panel),
                 )
@@ -1701,14 +1719,14 @@ impl Render for SystemInfoView {
                 div()
                     .flex()
                     .flex_row()
-                    .gap(px(14.0))
+                    .gap(px(section_gap))
                     .child(devices_panel)
                     .child(hwmon_panel)
             } else {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(14.0))
+                    .gap(px(section_gap))
                     .child(devices_panel)
                     .child(hwmon_panel)
             };
@@ -1717,10 +1735,10 @@ impl Render for SystemInfoView {
                 .id("sysinfo-scroll")
                 .size_full()
                 .overflow_y_scroll()
-                .p(px(16.0))
+                .p(px(card_pad))
                 .flex()
                 .flex_col()
-                .gap(px(14.0))
+                .gap(px(section_gap))
                 .child(host_banner)
                 .child(topology_row)
                 .child(bottom_section)

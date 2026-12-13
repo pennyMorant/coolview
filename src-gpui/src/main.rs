@@ -36,6 +36,10 @@ gpui_kit::assets::icon_assets!(
         Search,
         PanelLeftOpen,
         PanelLeftClose,
+        Palette,
+        Gauge,
+        Bot,
+        CircleArrowUp,
     ]
 );
 
@@ -196,6 +200,10 @@ mod tests {
             IconName::Search,
             IconName::PanelLeftOpen,
             IconName::PanelLeftClose,
+            IconName::Palette,
+            IconName::Gauge,
+            IconName::Bot,
+            IconName::CircleArrowUp,
         ];
         for icon in required {
             let path = icon.path();

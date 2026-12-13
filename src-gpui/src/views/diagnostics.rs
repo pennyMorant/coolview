@@ -8,7 +8,7 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_MD, SHAPE_SM, ThemePalette};
+use crate::theme::{SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity};
 use crate::widgets::micro_bar::full_width_bar;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,7 +102,7 @@ impl DiagnosticsView {
         if show_title {
             left_header = left_header.child(
                 div()
-                    .text_size(px(13.5))
+                    .text_size(px(14.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
                     .child(format!(
@@ -130,7 +130,7 @@ impl DiagnosticsView {
                                 .py(px(4.0))
                                 .rounded(px(SHAPE_SM))
                                 .cursor_pointer()
-                                .text_size(px(11.5))
+                                .text_size(px(12.0))
                                 .whitespace_nowrap()
                                 .font_weight(if active {
                                     FontWeight::SEMIBOLD
@@ -174,7 +174,7 @@ impl DiagnosticsView {
                 .rounded_full()
                 .bg(theme.secondary_container)
                 .cursor_pointer()
-                .text_size(px(11.5))
+                .text_size(px(12.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.on_secondary_container)
                 .whitespace_nowrap()
@@ -189,7 +189,7 @@ impl DiagnosticsView {
         );
 
         let mut col_header = div()
-            .h(px(28.0))
+            .h(px(30.0))
             .flex_shrink_0()
             .flex()
             .flex_row()
@@ -198,12 +198,12 @@ impl DiagnosticsView {
             .px(px(12.0))
             .border_b_1()
             .border_color(theme.border_subtle)
-            .text_size(px(11.0))
+            .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.text_muted)
             .child(
                 div()
-                    .w(px(52.0))
+                    .w(px(58.0))
                     .flex_shrink_0()
                     .child(t(lang, "协议", "Proto")),
             )
@@ -225,13 +225,13 @@ impl DiagnosticsView {
         col_header = col_header
             .child(
                 div()
-                    .w(px(76.0))
+                    .w(px(84.0))
                     .flex_shrink_0()
                     .child(t(lang, "状态", "State")),
             )
             .child(
                 div()
-                    .w(px(140.0))
+                    .w(px(156.0))
                     .flex_shrink_0()
                     .child(t(lang, "归属进程", "Process")),
             );
@@ -244,7 +244,7 @@ impl DiagnosticsView {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(12.0))
+                .text_size(px(12.5))
                 .text_color(theme.text_muted)
                 .child(t(
                     lang,
@@ -276,7 +276,7 @@ impl DiagnosticsView {
                     );
 
                     let mut row = div()
-                        .h(px(34.0))
+                        .h(px(35.0))
                         .flex_shrink_0()
                         .flex()
                         .flex_row()
@@ -286,13 +286,13 @@ impl DiagnosticsView {
                         .rounded(px(10.0))
                         .hover(move |s| s.bg(row_hover))
                         .child(
-                            div().w(px(52.0)).flex_shrink_0().child(
+                            div().w(px(58.0)).flex_shrink_0().child(
                                 div()
                                     .px(px(7.0))
                                     .py(px(1.5))
                                     .rounded(px(SHAPE_SM))
                                     .bg(theme.primary_container)
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.on_primary_container)
                                     .whitespace_nowrap()
@@ -303,7 +303,7 @@ impl DiagnosticsView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .text_color(theme.text_primary)
                                 .truncate()
                                 .child(format!("{}:{}", sock.local_addr, sock.local_port)),
@@ -314,7 +314,7 @@ impl DiagnosticsView {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(12.0))
+                                .text_size(px(12.5))
                                 .text_color(theme.text_secondary)
                                 .truncate()
                                 .child(format!("{}:{}", sock.remote_addr, sock.remote_port)),
@@ -322,13 +322,13 @@ impl DiagnosticsView {
                     }
 
                     row.child(
-                        div().w(px(76.0)).flex_shrink_0().child(
+                        div().w(px(84.0)).flex_shrink_0().child(
                             div()
                                 .px(px(7.0))
                                 .py(px(1.5))
                                 .rounded(px(SHAPE_SM))
                                 .bg(st_bg)
-                                .text_size(px(10.0))
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(st_fg)
                                 .truncate()
@@ -337,9 +337,9 @@ impl DiagnosticsView {
                     )
                     .child(
                         div()
-                            .w(px(140.0))
+                            .w(px(156.0))
                             .flex_shrink_0()
-                            .text_size(px(11.0))
+                            .text_size(px(12.5))
                             .text_color(theme.text_muted)
                             .truncate()
                             .child(proc_label),
@@ -387,7 +387,7 @@ impl DiagnosticsView {
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
@@ -411,6 +411,7 @@ impl DiagnosticsView {
         psi: PsiMetrics,
         show_title: bool,
         in_right_studio: bool,
+        density: UiDensity,
         lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
@@ -431,7 +432,7 @@ impl DiagnosticsView {
             .h_full()
             .flex()
             .flex_col()
-            .gap(px(12.0))
+            .gap(px(density.section_gap()))
             .on_drop::<ExternalPaths>(cx.listener(|this, paths: &ExternalPaths, _window, cx| {
                 if let Some(first_path) = paths.paths().first() {
                     let path_str = first_path.to_string_lossy().into_owned();
@@ -448,7 +449,7 @@ impl DiagnosticsView {
                 .bg(theme.surface_container)
                 .border_l_1()
                 .border_color(theme.border_subtle)
-                .p(px(16.0));
+                .p(px(density.card_pad()));
         }
 
         let mut locks_section = div().flex_1().min_h_0().flex().flex_col().gap(px(10.0));
@@ -463,7 +464,7 @@ impl DiagnosticsView {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(13.5))
+                            .text_size(px(14.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(t(
@@ -478,7 +479,7 @@ impl DiagnosticsView {
                             .py(px(2.5))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.primary_container)
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.on_primary_container)
                             .whitespace_nowrap()
@@ -505,7 +506,7 @@ impl DiagnosticsView {
                             .bg(card_bg)
                             .border_1()
                             .border_color(theme.border_subtle)
-                            .text_size(px(12.0))
+                            .text_size(px(12.5))
                             .text_color(theme.text_primary)
                             .truncate()
                             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
@@ -532,7 +533,7 @@ impl DiagnosticsView {
                             .rounded_full()
                             .bg(theme.accent)
                             .cursor_pointer()
-                            .text_size(px(11.5))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if theme.is_dark {
                                 theme.surface_lowest
@@ -561,7 +562,7 @@ impl DiagnosticsView {
                         .border_1()
                         .border_color(theme.border_subtle)
                         .cursor_pointer()
-                        .text_size(px(10.5))
+                        .text_size(px(11.5))
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.bg(hover_bg))
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -588,10 +589,10 @@ impl DiagnosticsView {
                 .items_center()
                 .justify_center()
                 .gap(px(4.0))
-                .p(px(16.0))
+                .p(px(density.card_pad()))
                 .child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(px(13.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_secondary)
                         .child(t(
@@ -602,7 +603,7 @@ impl DiagnosticsView {
                 )
                 .child(
                     div()
-                        .text_size(px(11.0))
+                        .text_size(px(12.0))
                         .text_color(theme.text_muted)
                         .child(t(
                             lang,
@@ -621,7 +622,7 @@ impl DiagnosticsView {
                 .gap(px(6.0))
                 .children(locks.into_iter().map(|lock| {
                     div()
-                        .p(px(10.0))
+                        .p(px(density.card_pad()))
                         .rounded(px(SHAPE_MD))
                         .bg(card_bg)
                         .flex()
@@ -638,7 +639,7 @@ impl DiagnosticsView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -654,7 +655,7 @@ impl DiagnosticsView {
                                         .py(px(1.5))
                                         .rounded(px(SHAPE_SM))
                                         .bg(theme.warn_container)
-                                        .text_size(px(10.0))
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.status_warning)
                                         .child(SharedString::from(lock.lock_mode)),
@@ -662,7 +663,7 @@ impl DiagnosticsView {
                         )
                         .child(
                             div()
-                                .text_size(px(10.5))
+                                .text_size(px(12.0))
                                 .text_color(theme.text_muted)
                                 .truncate()
                                 .child(format!("{} · {}", lock.fd_or_map, lock.matched_path)),
@@ -681,7 +682,7 @@ impl DiagnosticsView {
 
         let psi_card = div()
             .flex_shrink_0()
-            .p(px(12.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_MD))
             .bg(card_bg)
             .flex()
@@ -695,7 +696,7 @@ impl DiagnosticsView {
                     .justify_between()
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_muted)
                             .child(t(
@@ -710,7 +711,7 @@ impl DiagnosticsView {
                             .py(px(1.5))
                             .rounded(px(SHAPE_SM))
                             .bg(psi_bg)
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(psi_fg)
                             .child(psi_status),
@@ -745,6 +746,7 @@ impl DiagnosticsView {
 impl Render for DiagnosticsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let vw = f32::from(window.viewport_size().width);
+        let density = UiDensity::from_viewport(vw);
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
         let lang = state.resolved_language;
@@ -779,7 +781,7 @@ impl Render for DiagnosticsView {
             .collect();
 
         if vw >= 1020.0 {
-            // Lumen Deck flush split: Left sockets pane + Right 360px tonal Studio
+            // Lumen Deck flush split: Left sockets pane + Right responsive tonal Studio (360/400/440px)
             let show_remote = vw >= 1360.0;
             div()
                 .size_full()
@@ -790,8 +792,8 @@ impl Render for DiagnosticsView {
                         .flex_1()
                         .min_w_0()
                         .h_full()
-                        .px(px(16.0))
-                        .py(px(12.0))
+                        .px(px(density.card_pad()))
+                        .py(px(density.section_gap()))
                         .flex()
                         .child(self.render_sockets_pane(
                             sockets,
@@ -804,12 +806,14 @@ impl Render for DiagnosticsView {
                 )
                 .child(
                     div()
-                        .w(px(360.0))
+                        .w(px(density.side_panel_w()))
                         .flex_shrink_0()
                         .h_full()
                         .min_h_0()
                         .flex()
-                        .child(self.render_right_studio(locks, psi, true, true, lang, &theme, cx)),
+                        .child(self.render_right_studio(
+                            locks, psi, true, true, density, lang, &theme, cx,
+                        )),
                 )
         } else {
             // Below 1020px: Automatic MD3 Segmented Pill merge
@@ -849,7 +853,7 @@ impl Render for DiagnosticsView {
                             .py(px(4.5))
                             .rounded_full()
                             .cursor_pointer()
-                            .text_size(px(12.0))
+                            .text_size(px(12.5))
                             .whitespace_nowrap()
                             .font_weight(if active {
                                 FontWeight::SEMIBOLD
@@ -882,25 +886,24 @@ impl Render for DiagnosticsView {
                     })),
             );
 
-            let body =
-                match active_tab {
-                    DiagnosticsTab::Sockets => {
-                        div().flex_1().min_h_0().flex().child(
-                            self.render_sockets_pane(sockets, false, false, lang, &theme, cx),
-                        )
-                    }
-                    DiagnosticsTab::FileLocks => div().flex_1().min_h_0().flex().child(
-                        self.render_right_studio(locks, psi, false, false, lang, &theme, cx),
-                    ),
-                };
+            let body = match active_tab {
+                DiagnosticsTab::Sockets => div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_sockets_pane(sockets, false, false, lang, &theme, cx)),
+                DiagnosticsTab::FileLocks => div().flex_1().min_h_0().flex().child(
+                    self.render_right_studio(locks, psi, false, false, density, lang, &theme, cx),
+                ),
+            };
 
             div()
                 .size_full()
-                .px(px(16.0))
-                .py(px(12.0))
+                .px(px(density.card_pad()))
+                .py(px(density.section_gap()))
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(density.section_gap()))
                 .child(top_segmented)
                 .child(body)
         }

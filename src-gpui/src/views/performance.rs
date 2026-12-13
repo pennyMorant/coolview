@@ -18,9 +18,9 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, mono_font_family};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth, lerp_hsla, morph_series};
-use crate::widgets::micro_bar::{full_width_bar, tri_segment_bar};
+use crate::widgets::micro_bar::{full_width_bar, perceptual_throughput_ratio, tri_segment_bar};
 use crate::widgets::mini_sparkline::mini_sparkline;
 use crate::widgets::spline_chart::{
     ChartBoundsHandle, SplineChartConfig, new_chart_bounds_handle, pointer_x_to_ratio, spline_chart,
@@ -102,6 +102,7 @@ impl PerformanceView {
             self.smoothed_max_value = None;
             self.hover_ratio = None;
             self.cached_series_key = None;
+            self.damped_bars.clear();
             cx.notify();
         } else if self.hover_ratio.is_some() {
             self.hover_ratio = None;
@@ -183,7 +184,7 @@ impl PerformanceView {
             .py(px(2.5))
             .rounded(px(SHAPE_SM))
             .bg(bg)
-            .text_size(px(10.5))
+            .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
@@ -199,7 +200,7 @@ impl PerformanceView {
             .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(color))
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .child(text),
             )
@@ -217,7 +218,7 @@ impl PerformanceView {
             .items_center()
             .justify_between()
             .gap(px(8.0))
-            .text_size(px(11.0))
+            .text_size(px(12.5))
             .child(
                 div()
                     .text_color(theme.text_muted)
@@ -239,12 +240,13 @@ impl PerformanceView {
         value_text: String,
         ratio: f32,
         bar_color: Hsla,
+        density: UiDensity,
         theme: &ThemePalette,
     ) -> impl IntoElement {
         div()
             .flex()
             .flex_col()
-            .gap(px(3.5))
+            .gap(px(4.0))
             .child(
                 div()
                     .flex()
@@ -252,7 +254,7 @@ impl PerformanceView {
                     .items_center()
                     .justify_between()
                     .gap(px(8.0))
-                    .text_size(px(10.5))
+                    .text_size(px(12.0))
                     .child(
                         div()
                             .text_color(theme.text_secondary)
@@ -268,7 +270,12 @@ impl PerformanceView {
                             .child(SharedString::from(value_text)),
                     ),
             )
-            .child(full_width_bar(ratio, bar_color, theme.surface_highest, 4.5))
+            .child(full_width_bar(
+                ratio,
+                bar_color,
+                theme.surface_highest,
+                density.bar_height(),
+            ))
     }
 
     fn render_kpi_block(
@@ -276,27 +283,33 @@ impl PerformanceView {
         value: String,
         sub: String,
         value_color: Hsla,
+        density: UiDensity,
         theme: &ThemePalette,
     ) -> AnyElement {
+        let value_size = match density {
+            UiDensity::Compact => 18.5,
+            UiDensity::Standard => 19.5,
+            UiDensity::Spacious => 21.0,
+        };
         div()
             .flex_1()
             .min_w(px(0.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.stage_bg)
-            .p(px(10.0))
+            .p(px(density.card_pad()))
             .flex()
             .flex_col()
-            .gap(px(3.0))
+            .gap(px(3.5))
             .child(
                 div()
-                    .text_size(px(10.5))
+                    .text_size(px(12.0))
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(label),
             )
             .child(
                 div()
-                    .text_size(px(16.5))
+                    .text_size(px(value_size))
                     .font_weight(FontWeight::BOLD)
                     .text_color(value_color)
                     .truncate()
@@ -304,7 +317,7 @@ impl PerformanceView {
             )
             .child(
                 div()
-                    .text_size(px(10.0))
+                    .text_size(px(11.5))
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(SharedString::from(sub)),
@@ -317,11 +330,28 @@ impl PerformanceView {
         idx: usize,
         card: LensCardData,
         theme: &ThemePalette,
+        density: UiDensity,
         fixed_height: Option<f32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.metric == card.metric;
         let metric = card.metric;
+        let is_wide = fixed_height.is_none();
+        let (pad_x, pad_y) = if is_wide && density != UiDensity::Compact {
+            (14.0, 9.0)
+        } else {
+            (12.0, 7.0)
+        };
+        let value_size = if is_wide {
+            density.top_card_value_size()
+        } else {
+            16.5
+        };
+        let spark_h = if is_wide {
+            density.top_spark_height()
+        } else {
+            24.0
+        };
 
         let mut el = div()
             .id(("hw-lens-card", idx))
@@ -333,8 +363,8 @@ impl PerformanceView {
             } else {
                 theme.surface_container
             })
-            .px(px(12.0))
-            .py(px(7.0))
+            .px(px(pad_x))
+            .py(px(pad_y))
             .cursor_pointer()
             .overflow_hidden()
             .flex()
@@ -376,7 +406,7 @@ impl PerformanceView {
                         }))
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if active {
                                     theme.on_secondary_container
@@ -389,7 +419,7 @@ impl PerformanceView {
                 )
                 .child(
                     div()
-                        .text_size(px(10.5))
+                        .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(card.stroke)
                         .flex_shrink_0()
@@ -405,7 +435,7 @@ impl PerformanceView {
                 .gap(px(6.0))
                 .child(
                     div()
-                        .text_size(px(15.5))
+                        .text_size(px(value_size))
                         .font_weight(FontWeight::BOLD)
                         .text_color(card.stroke)
                         .flex_shrink_0()
@@ -414,7 +444,7 @@ impl PerformanceView {
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(10.0))
+                        .text_size(px(11.5))
                         .text_color(theme.text_muted)
                         .truncate()
                         .child(SharedString::from(card.model_sub)),
@@ -425,7 +455,7 @@ impl PerformanceView {
             card.spark_max,
             card.stroke,
             card.fill,
-            22.0,
+            spark_h,
         ))
         .into_any_element()
     }
@@ -467,7 +497,7 @@ impl PerformanceView {
                     .py(px(4.0))
                     .rounded_full()
                     .cursor_pointer()
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -529,7 +559,7 @@ impl PerformanceView {
                             .gap(px(8.0))
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(stroke_color)
                                     .child(t(
@@ -540,7 +570,7 @@ impl PerformanceView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_muted)
                                     .child(if lang.is_zh() {
                                         format!(
@@ -563,7 +593,7 @@ impl PerformanceView {
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.surface_highest)
-                            .text_size(px(10.5))
+                            .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .hover(|s| s.bg(theme.row_hover))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -578,15 +608,15 @@ impl PerformanceView {
                     div()
                         .flex_1()
                         .min_w_0()
-                        .p(px(7.0))
+                        .p(px(8.0))
                         .rounded(px(SHAPE_SM))
                         .bg(theme.stage_bg)
                         .flex()
                         .flex_col()
-                        .gap(px(2.0))
+                        .gap(px(2.5))
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
@@ -594,7 +624,7 @@ impl PerformanceView {
                         )
                         .child(
                             div()
-                                .text_size(px(10.0))
+                                .text_size(px(11.5))
                                 .text_color(theme.text_muted)
                                 .truncate()
                                 .child(if lang.is_zh() {
@@ -615,11 +645,13 @@ impl PerformanceView {
             ))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_core_tile(
         &mut self,
         core_index: usize,
         usage_pct: f32,
         freq_mhz: u32,
+        compact_matrix: bool,
         theme: &ThemePalette,
         dt: f32,
         animate_bars: bool,
@@ -639,8 +671,8 @@ impl PerformanceView {
             .flex_1()
             .min_w(px(0.0))
             .h_full()
-            .px(px(7.0))
-            .py(px(5.0))
+            .px(px(8.0))
+            .py(px(6.0))
             .rounded(px(SHAPE_SM))
             .bg(cell_bg)
             .flex()
@@ -656,13 +688,13 @@ impl PerformanceView {
                     .gap(px(3.0))
                     .child(
                         div()
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .child(format!("#{core_index:02}")),
                     )
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .child(format!("{usage_pct:.0}%")),
@@ -670,7 +702,7 @@ impl PerformanceView {
             )
             .child(
                 div()
-                    .text_size(px(9.5))
+                    .text_size(px(11.0))
                     .text_color(theme.text_muted)
                     .child(compact_freq_ghz(freq_mhz)),
             )
@@ -678,7 +710,7 @@ impl PerformanceView {
                 damped,
                 bar_color,
                 theme.surface_highest,
-                3.5,
+                if compact_matrix { 4.5 } else { 5.0 },
             ))
             .into_any_element()
     }
@@ -707,7 +739,7 @@ impl PerformanceView {
                 .flex_shrink_0()
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(if lang.is_zh() {
@@ -760,6 +792,7 @@ impl PerformanceView {
                             core.index,
                             core.usage_pct,
                             core.freq_mhz,
+                            true,
                             theme,
                             dt,
                             animate_bars,
@@ -788,14 +821,14 @@ impl PerformanceView {
                                 .flex_shrink_0()
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_muted)
                                         .child(SharedString::from(label)),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(badge_color)
                                         .child(if lang.is_zh() {
@@ -823,12 +856,13 @@ impl PerformanceView {
             let cols = if core_count <= 4 { 2 } else { 4 };
             let mut grid = div().flex().flex_col().gap(px(6.0));
             for chunk in cores.chunks(cols) {
-                let mut row = div().min_h(px(44.0)).flex().flex_row().gap(px(6.0));
+                let mut row = div().min_h(px(48.0)).flex().flex_row().gap(px(6.0));
                 for core in chunk {
                     row = row.child(self.render_core_tile(
                         core.index,
                         core.usage_pct,
                         core.freq_mhz,
+                        false,
                         theme,
                         dt,
                         animate_bars,
@@ -855,7 +889,7 @@ impl PerformanceView {
                 .gap(px(6.0))
                 .child(
                     div()
-                        .text_size(px(11.5))
+                        .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_secondary)
                         .child(t(lang, "CPU 活跃进程 Top-5", "Top-5 Active CPU Processes")),
@@ -881,7 +915,7 @@ impl PerformanceView {
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .text_size(px(11.5))
+                                        .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -889,7 +923,7 @@ impl PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_muted)
                                         .flex_shrink_0()
                                         .child(format!("#{}", p.id.pid)),
@@ -904,14 +938,14 @@ impl PerformanceView {
                                 .flex_shrink_0()
                                 .child(
                                     div()
-                                        .text_size(px(11.0))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.cpu_blue)
                                         .child(format_pct(p.cpu_pct)),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(10.5))
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_muted)
                                         .child(format_bytes(p.mem_private_bytes)),
                                 ),
@@ -930,10 +964,12 @@ impl PerformanceView {
     }
 
     /// Right Companion Pane — Memory: Visual Composition Map + Breakdown + Top-8 Consumers.
+    #[allow(clippy::too_many_arguments)]
     fn render_memory_companion(
         &mut self,
         snapshot: &SystemSnapshot,
         memory_spec: Option<&str>,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
@@ -1019,7 +1055,7 @@ impl PerformanceView {
                     .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(14.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .child(t(
@@ -1036,7 +1072,7 @@ impl PerformanceView {
             )
             .child(
                 div()
-                    .p(px(11.0))
+                    .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
                     .flex()
@@ -1118,7 +1154,7 @@ impl PerformanceView {
                     .gap(px(5.0))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
                             .child(t(lang, "内存占用 Top-8 进程", "Top-8 Memory Consumers")),
@@ -1126,7 +1162,7 @@ impl PerformanceView {
                     .children(mem_procs.into_iter().take(8).map(|p| {
                         div()
                             .px(px(10.0))
-                            .py(px(6.0))
+                            .py(px(6.5))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.stage_bg)
                             .flex()
@@ -1144,7 +1180,7 @@ impl PerformanceView {
                                     .gap(px(6.0))
                                     .child(
                                         div()
-                                            .text_size(px(11.5))
+                                            .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .truncate()
@@ -1152,7 +1188,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.0))
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_muted)
                                             .flex_shrink_0()
                                             .child(format!("#{}", p.id.pid)),
@@ -1167,14 +1203,14 @@ impl PerformanceView {
                                     .flex_shrink_0()
                                     .child(
                                         div()
-                                            .text_size(px(11.0))
+                                            .text_size(px(12.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.mem_violet)
                                             .child(format_bytes(p.mem_private_bytes)),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(10.0))
+                                            .text_size(px(11.5))
                                             .text_color(theme.text_muted)
                                             .child(format!(
                                                 "RSS {}",
@@ -1188,9 +1224,11 @@ impl PerformanceView {
     }
 
     /// Right Companion Pane — GPU: Per-GPU VRAM/Temp/Power + DRM fdinfo Top-8 Consumers.
+    #[allow(clippy::too_many_arguments)]
     fn render_gpu_companion(
         &mut self,
         snapshot: &SystemSnapshot,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
@@ -1206,7 +1244,7 @@ impl PerformanceView {
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(if lang.is_zh() {
@@ -1225,10 +1263,10 @@ impl PerformanceView {
         if snapshot.gpus.is_empty() {
             root = root.child(
                 div()
-                    .p(px(12.0))
+                    .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -1300,7 +1338,7 @@ impl PerformanceView {
 
                 root = root.child(
                     div()
-                        .p(px(10.0))
+                        .p(px(density.card_pad()))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.stage_bg)
                         .flex()
@@ -1308,7 +1346,7 @@ impl PerformanceView {
                         .gap(px(7.0))
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
@@ -1320,6 +1358,7 @@ impl PerformanceView {
                             format_pct(gpu.busy_pct),
                             busy_r,
                             theme.gpu_emerald,
+                            density,
                             theme,
                         ))
                         .child(Self::render_labeled_bar_row(
@@ -1327,6 +1366,7 @@ impl PerformanceView {
                             vram_label,
                             vram_r,
                             theme.net_cyan,
+                            density,
                             theme,
                         )),
                 );
@@ -1347,7 +1387,7 @@ impl PerformanceView {
 
         let mut proc_section = div().flex().flex_col().gap(px(5.0)).child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(12.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_secondary)
                 .child(t(
@@ -1363,7 +1403,7 @@ impl PerformanceView {
                     .p(px(10.0))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -1375,7 +1415,7 @@ impl PerformanceView {
             proc_section = proc_section.children(active_gpu_procs.into_iter().take(8).map(|p| {
                 div()
                     .px(px(10.0))
-                    .py(px(6.0))
+                    .py(px(6.5))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
                     .flex()
@@ -1393,7 +1433,7 @@ impl PerformanceView {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
@@ -1401,7 +1441,7 @@ impl PerformanceView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_muted)
                                     .flex_shrink_0()
                                     .child(format!("#{}", p.id.pid)),
@@ -1416,14 +1456,14 @@ impl PerformanceView {
                             .flex_shrink_0()
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.gpu_emerald)
                                     .child(format_pct(p.gpu_pct)),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.5))
                                     .text_color(theme.net_cyan)
                                     .child(format_bytes(p.gpu_mem_bytes)),
                             ),
@@ -1435,10 +1475,11 @@ impl PerformanceView {
     }
 
     /// Right Companion Pane — Disk: Per-Disk NVMe/SSD cards + Top-6 Disk I/O Consumers.
+    #[allow(clippy::too_many_arguments)]
     fn render_disk_companion(
         &mut self,
         snapshot: &SystemSnapshot,
-        dynamic_scale_bps: f32,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
@@ -1456,7 +1497,7 @@ impl PerformanceView {
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(if lang.is_zh() {
@@ -1478,15 +1519,15 @@ impl PerformanceView {
             .map(|d| d.read_bps.max(d.write_bps))
             .max()
             .unwrap_or(0) as f32;
-        let peak_bps = dynamic_scale_bps.max(live_peak).max(1024.0 * 1024.0);
+        let live_scale = live_peak.max(512.0 * 1024.0);
 
         if snapshot.disks.is_empty() {
             root = root.child(
                 div()
-                    .p(px(12.0))
+                    .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -1498,13 +1539,13 @@ impl PerformanceView {
             for disk in &snapshot.disks {
                 let read_r = self.damp_bar(
                     &format!("disk:{}:r", disk.name),
-                    disk.read_bps as f32 / peak_bps,
+                    perceptual_throughput_ratio(disk.read_bps, live_scale),
                     dt,
                     animate_bars,
                 );
                 let write_r = self.damp_bar(
                     &format!("disk:{}:w", disk.name),
-                    disk.write_bps as f32 / peak_bps,
+                    perceptual_throughput_ratio(disk.write_bps, live_scale),
                     dt,
                     animate_bars,
                 );
@@ -1622,15 +1663,15 @@ impl PerformanceView {
                 }
 
                 let mut disk_card = div()
-                    .p(px(10.0))
+                    .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(6.5))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
                             .truncate()
@@ -1642,6 +1683,7 @@ impl PerformanceView {
                         format_bps(disk.read_bps),
                         read_r,
                         theme.net_cyan,
+                        density,
                         theme,
                     ))
                     .child(Self::render_labeled_bar_row(
@@ -1649,6 +1691,7 @@ impl PerformanceView {
                         format_bps(disk.write_bps),
                         write_r,
                         theme.cpu_blue,
+                        density,
                         theme,
                     ))
                     .child(Self::render_labeled_bar_row(
@@ -1656,13 +1699,14 @@ impl PerformanceView {
                         format_pct(disk.busy_pct),
                         busy_r,
                         theme.disk_amber,
+                        density,
                         theme,
                     ))
                     .child(
                         div()
                             .pt(px(2.0))
                             .font_family(mono_font_family())
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .truncate()
                             .child(SharedString::from(io_meta_parts.join(" · "))),
@@ -1672,7 +1716,7 @@ impl PerformanceView {
                     disk_card = disk_card.child(
                         div()
                             .font_family(mono_font_family())
-                            .text_size(px(10.0))
+                            .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .truncate()
                             .child(SharedString::from(hw_specs.join(" · "))),
@@ -1705,7 +1749,7 @@ impl PerformanceView {
                             div()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.5))
+                                .gap(px(3.0))
                                 .child(
                                     div()
                                         .flex()
@@ -1718,7 +1762,7 @@ impl PerformanceView {
                                                 .flex_1()
                                                 .min_w_0()
                                                 .font_family(mono_font_family())
-                                                .text_size(px(10.0))
+                                                .text_size(px(11.5))
                                                 .text_color(theme.text_secondary)
                                                 .truncate()
                                                 .child(SharedString::from(format!(
@@ -1730,7 +1774,7 @@ impl PerformanceView {
                                             div()
                                                 .flex_shrink_0()
                                                 .font_family(mono_font_family())
-                                                .text_size(px(10.0))
+                                                .text_size(px(11.5))
                                                 .text_color(theme.text_muted)
                                                 .child(SharedString::from(format!(
                                                     "{} / {} ({pct}%)",
@@ -1739,21 +1783,12 @@ impl PerformanceView {
                                                 ))),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .w_full()
-                                        .h(px(3.5))
-                                        .rounded_full()
-                                        .bg(theme.surface_high)
-                                        .overflow_hidden()
-                                        .child(
-                                            div()
-                                                .h_full()
-                                                .w(gpui_kit::relative(used_ratio))
-                                                .rounded_full()
-                                                .bg(bar_color),
-                                        ),
-                                ),
+                                .child(full_width_bar(
+                                    used_ratio,
+                                    bar_color,
+                                    theme.surface_high,
+                                    4.5,
+                                )),
                         );
                     }
                     disk_card = disk_card.child(mounts_col);
@@ -1776,7 +1811,7 @@ impl PerformanceView {
 
         let mut proc_section = div().flex().flex_col().gap(px(5.0)).child(
             div()
-                .text_size(px(11.5))
+                .text_size(px(12.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_secondary)
                 .child(t(
@@ -1792,7 +1827,7 @@ impl PerformanceView {
                     .p(px(10.0))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.0))
+                    .text_size(px(12.0))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -1804,7 +1839,7 @@ impl PerformanceView {
             proc_section = proc_section.children(io_procs.into_iter().take(6).map(|p| {
                 div()
                     .px(px(10.0))
-                    .py(px(6.0))
+                    .py(px(6.5))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
                     .flex()
@@ -1822,7 +1857,7 @@ impl PerformanceView {
                             .gap(px(6.0))
                             .child(
                                 div()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
@@ -1830,7 +1865,7 @@ impl PerformanceView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.0))
+                                    .text_size(px(11.5))
                                     .text_color(theme.text_muted)
                                     .flex_shrink_0()
                                     .child(format!("#{}", p.id.pid)),
@@ -1845,14 +1880,14 @@ impl PerformanceView {
                             .flex_shrink_0()
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.net_cyan)
                                     .child(format!("R {}", format_bps(p.disk_read_bps))),
                             )
                             .child(
                                 div()
-                                    .text_size(px(10.5))
+                                    .text_size(px(11.5))
                                     .text_color(theme.disk_amber)
                                     .child(format!("W {}", format_bps(p.disk_write_bps))),
                             ),
@@ -1864,10 +1899,11 @@ impl PerformanceView {
     }
 
     /// Right Companion Pane — Network: Physical NIC cards + active throughput summary.
+    #[allow(clippy::too_many_arguments)]
     fn render_network_companion(
         &mut self,
         snapshot: &SystemSnapshot,
-        dynamic_scale_bps: f32,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
@@ -1885,7 +1921,7 @@ impl PerformanceView {
                 .gap(px(8.0))
                 .child(
                     div()
-                        .text_size(px(12.5))
+                        .text_size(px(14.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
                         .child(if lang.is_zh() {
@@ -1914,7 +1950,7 @@ impl PerformanceView {
             .map(|n| n.rx_bps.max(n.tx_bps))
             .max()
             .unwrap_or(0) as f32;
-        let peak_bps = dynamic_scale_bps.max(live_peak).max(256.0 * 1024.0);
+        let live_scale = live_peak.max(128.0 * 1024.0);
 
         let mut ordered_nics: Vec<_> = snapshot.networks.iter().collect();
         ordered_nics.sort_by_key(|n| (n.is_virtual, !n.is_up));
@@ -1922,10 +1958,10 @@ impl PerformanceView {
         if ordered_nics.is_empty() {
             root = root.child(
                 div()
-                    .p(px(12.0))
+                    .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .text_size(px(11.5))
+                    .text_size(px(12.5))
                     .text_color(theme.text_muted)
                     .child(t(
                         lang,
@@ -1937,13 +1973,13 @@ impl PerformanceView {
             for net in ordered_nics {
                 let rx_r = self.damp_bar(
                     &format!("net:{}:rx", net.interface),
-                    net.rx_bps as f32 / peak_bps,
+                    perceptual_throughput_ratio(net.rx_bps, live_scale),
                     dt,
                     animate_bars,
                 );
                 let tx_r = self.damp_bar(
                     &format!("net:{}:tx", net.interface),
-                    net.tx_bps as f32 / peak_bps,
+                    perceptual_throughput_ratio(net.tx_bps, live_scale),
                     dt,
                     animate_bars,
                 );
@@ -1999,12 +2035,12 @@ impl PerformanceView {
 
                 root = root.child(
                     div()
-                        .p(px(10.0))
+                        .p(px(density.card_pad()))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.stage_bg)
                         .flex()
                         .flex_col()
-                        .gap(px(6.0))
+                        .gap(px(6.5))
                         .child(
                             div()
                                 .flex()
@@ -2016,7 +2052,7 @@ impl PerformanceView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(11.5))
+                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
                                         .truncate()
@@ -2024,7 +2060,7 @@ impl PerformanceView {
                                 )
                                 .children(show_sub_iface.then(|| {
                                     div()
-                                        .text_size(px(10.0))
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_muted)
                                         .flex_shrink_0()
                                         .child(SharedString::from(net.interface.clone()))
@@ -2036,6 +2072,7 @@ impl PerformanceView {
                             format_bps(net.rx_bps),
                             rx_r,
                             theme.net_cyan,
+                            density,
                             theme,
                         ))
                         .child(Self::render_labeled_bar_row(
@@ -2043,6 +2080,7 @@ impl PerformanceView {
                             format_bps(net.tx_bps),
                             tx_r,
                             theme.cpu_blue,
+                            density,
                             theme,
                         )),
                 );
@@ -2050,7 +2088,7 @@ impl PerformanceView {
         }
 
         let summary_box = div()
-            .p(px(10.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_MD))
             .bg(theme.stage_bg)
             .flex()
@@ -2058,7 +2096,7 @@ impl PerformanceView {
             .gap(px(5.0))
             .child(
                 div()
-                    .text_size(px(11.0))
+                    .text_size(px(12.5))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_secondary)
                     .child(t(lang, "实时网络汇总", "Live Network Summary")),
@@ -2098,6 +2136,7 @@ impl Render for PerformanceView {
         let viewport = window.viewport_size();
         let vw: f32 = viewport.width.into();
         let vh: f32 = viewport.height.into();
+        let density = UiDensity::from_viewport(vw);
         let is_desktop_dual = vw >= 1180.0 && vh >= 620.0;
         let is_wide_lens = vw >= 1100.0;
         let stack_kpis = vw < 720.0;
@@ -2112,6 +2151,7 @@ impl Render for PerformanceView {
             self.smoothed_max_value = None;
             self.hover_ratio = None;
             self.cached_series_key = None;
+            self.damped_bars.clear();
         }
 
         let (
@@ -2277,12 +2317,20 @@ impl Render for PerformanceView {
             .or_else(|| snapshot.networks.iter().find(|n| !n.is_virtual))
             .or_else(|| snapshot.networks.first());
 
-        let disk_spark_max = disk_spark
-            .iter()
-            .copied()
-            .fold(1024.0_f32 * 1024.0, f32::max)
-            * 1.15;
-        let net_spark_max = net_spark.iter().copied().fold(256.0_f32 * 1024.0, f32::max) * 1.15;
+        let cpu_spark_max =
+            (cpu_spark.iter().copied().fold(0.0_f32, f32::max) * 1.5).clamp(15.0, 100.0);
+        let gpu_spark_max =
+            (gpu_spark.iter().copied().fold(0.0_f32, f32::max) * 1.5).clamp(15.0, 100.0);
+
+        let disk_spark_max_raw =
+            disk_spark.iter().copied().fold(32.0_f32 * 1024.0, f32::max) * 1.15;
+        let disk_spark_lifted: Vec<f32> =
+            disk_spark.into_iter().map(|v| v.max(0.0).sqrt()).collect();
+        let disk_spark_max = disk_spark_max_raw.sqrt();
+
+        let net_spark_max_raw = net_spark.iter().copied().fold(8.0_f32 * 1024.0, f32::max) * 1.15;
+        let net_spark_lifted: Vec<f32> = net_spark.into_iter().map(|v| v.max(0.0).sqrt()).collect();
+        let net_spark_max = net_spark_max_raw.sqrt();
 
         let lens_items = vec![
             LensCardData {
@@ -2298,7 +2346,7 @@ impl Render for PerformanceView {
                 stroke: theme.cpu_blue,
                 fill: theme.cpu_blue_fill,
                 spark_values: cpu_spark,
-                spark_max: 100.0,
+                spark_max: cpu_spark_max,
             },
             LensCardData {
                 metric: MetricKind::Memory,
@@ -2327,7 +2375,7 @@ impl Render for PerformanceView {
                 stroke: theme.gpu_emerald,
                 fill: theme.gpu_emerald_fill,
                 spark_values: gpu_spark,
-                spark_max: 100.0,
+                spark_max: gpu_spark_max,
             },
             LensCardData {
                 metric: MetricKind::Disk,
@@ -2344,7 +2392,7 @@ impl Render for PerformanceView {
                     .unwrap_or_else(|| "—".to_string()),
                 stroke: theme.disk_amber,
                 fill: theme.disk_amber_fill,
-                spark_values: disk_spark,
+                spark_values: disk_spark_lifted,
                 spark_max: disk_spark_max,
             },
             LensCardData {
@@ -2365,23 +2413,23 @@ impl Render for PerformanceView {
                     .unwrap_or_else(|| "—".to_string()),
                 stroke: theme.net_cyan,
                 fill: theme.net_cyan_fill,
-                spark_values: net_spark,
+                spark_values: net_spark_lifted,
                 spark_max: net_spark_max,
             },
         ];
 
         let lens_deck = if is_wide_lens {
             div()
-                .h(px(78.0))
+                .h(px(density.top_card_height()))
                 .flex_shrink_0()
                 .flex()
                 .flex_row()
-                .gap(px(10.0))
+                .gap(px(density.section_gap()))
                 .children(
                     lens_items
                         .into_iter()
                         .enumerate()
-                        .map(|(i, c)| self.render_lens_card(i, c, &theme, None, cx)),
+                        .map(|(i, c)| self.render_lens_card(i, c, &theme, density, None, cx)),
                 )
                 .into_any_element()
         } else {
@@ -2389,10 +2437,10 @@ impl Render for PerformanceView {
             let row1: Vec<AnyElement> = iter
                 .by_ref()
                 .take(3)
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, Some(76.0), cx))
+                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(82.0), cx))
                 .collect();
             let row2: Vec<AnyElement> = iter
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, Some(76.0), cx))
+                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(82.0), cx))
                 .collect();
             div()
                 .flex_shrink_0()
@@ -2470,6 +2518,7 @@ impl Render for PerformanceView {
                                 snapshot.cpu.user_pct, snapshot.cpu.system_pct
                             ),
                             theme.cpu_blue,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2481,6 +2530,7 @@ impl Render for PerformanceView {
                                 format!("Peak {}", format_freq_mhz(peak_freq))
                             },
                             theme.text_primary,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2488,6 +2538,7 @@ impl Render for PerformanceView {
                             temp_val,
                             power_sub,
                             theme.disk_amber,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2495,6 +2546,7 @@ impl Render for PerformanceView {
                             format!("{:.2}", snapshot.cpu.load_avg[0]),
                             l3_sub,
                             theme.text_primary,
+                            density,
                             &theme,
                         ),
                     ],
@@ -2565,6 +2617,7 @@ impl Render for PerformanceView {
                                 format!("Total {} ({mem_pct:.1}%)", format_bytes(mem.total_bytes))
                             },
                             theme.mem_violet,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2572,6 +2625,7 @@ impl Render for PerformanceView {
                             format_bytes(mem.available_bytes),
                             t(lang, "含可回收页缓存", "Includes reclaimable cache").to_string(),
                             theme.status_healthy,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2583,6 +2637,7 @@ impl Render for PerformanceView {
                                 format_bytes(mem.buffers_bytes)
                             ),
                             theme.cpu_blue,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2590,6 +2645,7 @@ impl Render for PerformanceView {
                             zram_val,
                             zram_sub,
                             theme.zram_teal,
+                            density,
                             &theme,
                         ),
                     ],
@@ -2629,6 +2685,7 @@ impl Render for PerformanceView {
                                 format_pct(gpu.busy_pct),
                                 format!("{} · {}", gpu.vendor, gpu.driver),
                                 theme.gpu_emerald,
+                                density,
                                 &theme,
                             ),
                             Self::render_kpi_block(
@@ -2636,6 +2693,7 @@ impl Render for PerformanceView {
                                 format_bytes(gpu.vram_used_bytes),
                                 vram_sub,
                                 theme.net_cyan,
+                                density,
                                 &theme,
                             ),
                             Self::render_kpi_block(
@@ -2649,6 +2707,7 @@ impl Render for PerformanceView {
                                     format!("{} GPU(s) Total", snapshot.gpus.len())
                                 },
                                 theme.text_primary,
+                                density,
                                 &theme,
                             ),
                             Self::render_kpi_block(
@@ -2658,6 +2717,7 @@ impl Render for PerformanceView {
                                     .unwrap_or_else(|| "—".to_string()),
                                 t(lang, "DRM / hwmon 遥测", "DRM / hwmon telemetry").to_string(),
                                 theme.disk_amber,
+                                density,
                                 &theme,
                             ),
                         ],
@@ -2677,6 +2737,7 @@ impl Render for PerformanceView {
                                 "N/A".to_string(),
                                 t(lang, "无设备", "No device").to_string(),
                                 theme.gpu_emerald,
+                                density,
                                 &theme,
                             ),
                             Self::render_kpi_block(
@@ -2684,6 +2745,7 @@ impl Render for PerformanceView {
                                 "—".to_string(),
                                 "—".to_string(),
                                 theme.net_cyan,
+                                density,
                                 &theme,
                             ),
                             Self::render_kpi_block(
@@ -2691,6 +2753,7 @@ impl Render for PerformanceView {
                                 "—".to_string(),
                                 "—".to_string(),
                                 theme.text_primary,
+                                density,
                                 &theme,
                             ),
                             Self::render_kpi_block(
@@ -2698,6 +2761,7 @@ impl Render for PerformanceView {
                                 "—".to_string(),
                                 "—".to_string(),
                                 theme.disk_amber,
+                                density,
                                 &theme,
                             ),
                         ],
@@ -2764,6 +2828,7 @@ impl Render for PerformanceView {
                                 format!("{} active block devices", snapshot.disks.len())
                             },
                             theme.disk_amber,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2771,6 +2836,7 @@ impl Render for PerformanceView {
                             format_bps(total_read),
                             t(lang, "全盘聚合读取", "Aggregate read across drives").to_string(),
                             theme.net_cyan,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2778,6 +2844,7 @@ impl Render for PerformanceView {
                             format_bps(total_write),
                             t(lang, "全盘聚合写入", "Aggregate write across drives").to_string(),
                             theme.cpu_blue,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2785,6 +2852,7 @@ impl Render for PerformanceView {
                             format_pct(max_busy),
                             disk_temp_sub,
                             theme.text_primary,
+                            density,
                             &theme,
                         ),
                     ],
@@ -2843,6 +2911,7 @@ impl Render for PerformanceView {
                                 format!("{up_count} / {} NICs up", snapshot.networks.len())
                             },
                             theme.net_cyan,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2850,6 +2919,7 @@ impl Render for PerformanceView {
                             format_bps(rx),
                             t(lang, "全网卡聚合接收", "Aggregate receive").to_string(),
                             theme.net_cyan,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2857,6 +2927,7 @@ impl Render for PerformanceView {
                             format_bps(tx),
                             t(lang, "全网卡聚合发送", "Aggregate transmit").to_string(),
                             theme.cpu_blue,
+                            density,
                             &theme,
                         ),
                         Self::render_kpi_block(
@@ -2868,6 +2939,7 @@ impl Render for PerformanceView {
                                 format!("{phys_count} physical NICs")
                             },
                             theme.text_primary,
+                            density,
                             &theme,
                         ),
                     ],
@@ -2906,13 +2978,13 @@ impl Render for PerformanceView {
                 "100%".to_string(),
                 "50%".to_string(),
                 "0%".to_string(),
-                32.0_f32,
+                38.0_f32,
             ),
             MetricKind::Disk | MetricKind::Network => (
                 format_bps(denom.max(0.0) as u64),
                 format_bps((denom * 0.5).max(0.0) as u64),
                 "0 B/s".to_string(),
-                58.0_f32,
+                68.0_f32,
             ),
         };
         let (x_start_label, x_mid_label, x_end_label) = match self.range {
@@ -2932,7 +3004,7 @@ impl Render for PerformanceView {
             .justify_between()
             .items_end()
             .font_family(mono_font)
-            .text_size(px(10.0))
+            .text_size(px(11.5))
             .text_color(theme.text_muted)
             .child(div().truncate().child(SharedString::from(y_top_label)))
             .child(div().truncate().child(SharedString::from(y_mid_label)))
@@ -2980,7 +3052,7 @@ impl Render for PerformanceView {
             .items_center()
             .justify_between()
             .font_family(mono_font)
-            .text_size(px(10.0))
+            .text_size(px(11.5))
             .text_color(theme.text_muted)
             .child(x_start_label)
             .child(x_mid_label)
@@ -3058,7 +3130,7 @@ impl Render for PerformanceView {
                             .gap(px(2.0))
                             .child(
                                 div()
-                                    .text_size(px(14.5))
+                                    .text_size(px(15.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
@@ -3066,7 +3138,7 @@ impl Render for PerformanceView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(11.0))
+                                    .text_size(px(12.0))
                                     .text_color(theme.text_muted)
                                     .truncate()
                                     .child(SharedString::from(pane_subtitle)),
@@ -3102,17 +3174,20 @@ impl Render for PerformanceView {
             MetricKind::Memory => self.render_memory_companion(
                 &snapshot,
                 static_info.memory_spec.as_deref(),
+                density,
                 &theme,
                 lang,
                 dt,
                 animate_bars,
             ),
-            MetricKind::Gpu => self.render_gpu_companion(&snapshot, &theme, lang, dt, animate_bars),
+            MetricKind::Gpu => {
+                self.render_gpu_companion(&snapshot, density, &theme, lang, dt, animate_bars)
+            }
             MetricKind::Disk => {
-                self.render_disk_companion(&snapshot, denom, &theme, lang, dt, animate_bars)
+                self.render_disk_companion(&snapshot, density, &theme, lang, dt, animate_bars)
             }
             MetricKind::Network => {
-                self.render_network_companion(&snapshot, denom, &theme, lang, dt, animate_bars)
+                self.render_network_companion(&snapshot, density, &theme, lang, dt, animate_bars)
             }
         };
 
@@ -3135,7 +3210,7 @@ impl Render for PerformanceView {
         }
 
         if is_desktop_dual {
-            let right_w = (vw * 0.36).clamp(400.0, 620.0);
+            let right_w = (vw * 0.36).clamp(420.0, 680.0);
             div()
                 .size_full()
                 .pt(px(14.0))

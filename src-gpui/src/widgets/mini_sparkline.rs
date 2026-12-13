@@ -15,7 +15,7 @@ pub fn mini_sparkline(
     canvas(
         move |bounds, _window, _cx| bounds,
         move |bounds, _prepaint, window, _cx| {
-            if values.len() < 2 || bounds.size.width <= px(6.0) || bounds.size.height <= px(6.0) {
+            if bounds.size.width <= px(6.0) || bounds.size.height <= px(6.0) {
                 return;
             }
 
@@ -24,11 +24,29 @@ pub fn mini_sparkline(
             let width: f32 = bounds.size.width.into();
             let height: f32 = bounds.size.height.into();
             let pad_y = 3.0_f32;
-            let pad_right = 3.0_f32;
+            let pad_right = 4.0_f32;
             let usable_w = (width - pad_right).max(1.0);
             let usable_h = (height - pad_y * 2.0).max(1.0);
+            let baseline_y = top + height - pad_y;
 
-            let sampled = downsample_for_width(&values, 48);
+            // Subtle baseline track so idle cards still read as live telemetry instruments.
+            let mut base_builder = PathBuilder::stroke(px(1.0));
+            base_builder.move_to(Point::new(px(left), px(baseline_y)));
+            base_builder.line_to(Point::new(px(left + usable_w), px(baseline_y)));
+            if let Ok(path) = base_builder.build() {
+                let track_col = hsla(stroke_color.h, stroke_color.s, stroke_color.l, 0.14);
+                window.paint_path(path, track_col);
+            }
+
+            let effective_values: Vec<f32> = if values.len() >= 2 {
+                values.clone()
+            } else if let Some(&only) = values.first() {
+                vec![only, only]
+            } else {
+                vec![0.0, 0.0]
+            };
+
+            let sampled = downsample_for_width(&effective_values, 48);
             let n = sampled.len();
             if n < 2 {
                 return;
