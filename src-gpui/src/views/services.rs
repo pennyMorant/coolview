@@ -591,6 +591,7 @@ impl ServicesView {
                                 .border_color(theme.border_subtle)
                                 .font_family(mono_font)
                                 .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_muted)
                                 .whitespace_nowrap()
                                 .child(scope_label),
@@ -608,6 +609,7 @@ impl ServicesView {
                                 .border_color(theme.border_subtle)
                                 .font_family(mono_font)
                                 .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
                                 .whitespace_nowrap()
                                 .child(format!("PID {pid}")),
@@ -626,6 +628,7 @@ impl ServicesView {
                                 .border_color(theme.border_subtle)
                                 .font_family(mono_font)
                                 .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
                                 .whitespace_nowrap()
                                 .child(format!("{} {}", t(lang, "内存", "Mem"), format_bytes(mem))),
@@ -934,7 +937,7 @@ impl ServicesView {
                                     .items_center()
                                     .gap(px(5.5))
                                     .text_size(px(12.5))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.status_critical)
                                     .child(
                                         div()
@@ -955,7 +958,7 @@ impl ServicesView {
                                 div()
                                     .flex_shrink_0()
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.status_critical)
                                     .whitespace_nowrap()
                                     .child(t(lang, "点击筛选 →", "Filter →")),

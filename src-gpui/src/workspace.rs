@@ -1060,7 +1060,7 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_secondary)
                                     .child(t(lang, "系统脉搏", "System Pulse")),
                             )
@@ -1199,7 +1199,7 @@ impl WorkspaceView {
                                     .gap(px(5.0))
                                     .font_family(mono_font_family())
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if is_frozen {
                                         theme.status_warning
                                     } else {
@@ -1660,7 +1660,7 @@ impl WorkspaceView {
                                 .justify_center()
                                 .gap(px(5.0))
                                 .text_size(px(12.0))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(fg)
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.update_popover_open = !this.update_popover_open;

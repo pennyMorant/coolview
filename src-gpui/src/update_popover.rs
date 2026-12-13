@@ -105,7 +105,7 @@ where
                                         .flex_1()
                                         .min_w_0()
                                         .text_size(px(13.0))
-                                        .font_weight(FontWeight::BOLD)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.accent)
                                         .truncate()
                                         .child(if lang.is_zh() {
@@ -122,7 +122,7 @@ where
                                         .rounded(px(SHAPE_SM))
                                         .bg(theme.status_healthy_bg)
                                         .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.status_healthy)
                                         .child(t(lang, "SHA-256 强校验", "SHA-256 Verified")),
                                 ),
@@ -169,7 +169,7 @@ where
                             }
                         })
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if can_auto {
                             hsla(222.0 / 360.0, 0.45, 0.06, 1.0)
                         } else {
@@ -263,7 +263,7 @@ where
                                 .items_center()
                                 .gap(px(6.0))
                                 .text_size(px(13.0))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.status_healthy)
                                 .child(
                                     div()
@@ -301,7 +301,7 @@ where
                         .bg(theme.status_healthy)
                         .hover(|s| s.opacity(0.88))
                         .text_size(px(12.0))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(hsla(222.0 / 360.0, 0.45, 0.06, 1.0))
                         .flex()
                         .flex_row()
@@ -649,7 +649,7 @@ where
                                                 .bg(theme.primary_container)
                                                 .font_family(mono_font_family())
                                                 .text_size(px(11.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.on_primary_container)
                                                 .child(channel_badge),
                                         ),

@@ -201,6 +201,7 @@ impl SystemInfoView {
             .text_size(px(12.5))
             .child(
                 div()
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
                     .flex_shrink_0()
                     .child(label),
@@ -806,6 +807,7 @@ impl SystemInfoView {
                                     div()
                                         .font_family(mono_font_family())
                                         .text_size(px(11.5))
+                                        .font_weight(FontWeight::NORMAL)
                                         .text_color(theme.text_secondary)
                                         .flex_shrink_0()
                                         .child(SharedString::from(spec_right)),
@@ -817,6 +819,7 @@ impl SystemInfoView {
                             div()
                                 .font_family(mono_font_family())
                                 .text_size(px(11.5))
+                                .font_weight(FontWeight::NORMAL)
                                 .text_color(theme.text_muted)
                                 .truncate()
                                 .child(SharedString::from(meta_line)),
@@ -1124,7 +1127,7 @@ impl SystemInfoView {
             div()
                 .px(px(2.0))
                 .text_size(px(11.5))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
                 .child(t(lang, "块设备 (Storage)", "Block Devices")),
         );
@@ -1263,7 +1266,7 @@ impl SystemInfoView {
                                 div()
                                     .font_family(mono_font_family())
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.disk_amber)
                                     .flex_shrink_0()
                                     .child(format!(
@@ -1280,6 +1283,7 @@ impl SystemInfoView {
                         div()
                             .font_family(mono_font_family())
                             .text_size(px(11.5))
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_muted)
                             .truncate()
                             .child(SharedString::from(spec_parts.join(" · "))),
@@ -1315,6 +1319,7 @@ impl SystemInfoView {
                             .border_color(theme.border_subtle)
                             .font_family(mono_font_family())
                             .text_size(px(11.5))
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_secondary)
                             .truncate()
                             .child(SharedString::from(mounts_text.join("  |  "))),
@@ -1341,7 +1346,7 @@ impl SystemInfoView {
                     .border_t_1()
                     .border_color(theme.border_subtle)
                     .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_muted)
                     .child(t(lang, "网络适配器 (Network)", "Network Adapters")),
             );
@@ -1438,7 +1443,7 @@ impl SystemInfoView {
                                 div()
                                     .font_family(mono_font_family())
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.net_cyan)
                                     .flex_shrink_0()
                                     .child(format!(
@@ -1575,7 +1580,7 @@ impl SystemInfoView {
                                     .flex_1()
                                     .min_w_0()
                                     .text_size(px(12.5))
-                                    .font_weight(FontWeight::MEDIUM)
+                                    .font_weight(FontWeight::NORMAL)
                                     .text_color(theme.text_primary)
                                     .truncate()
                                     .child(format!(
@@ -1702,6 +1707,7 @@ impl SystemInfoView {
                                         .flex_1()
                                         .min_w_0()
                                         .text_size(px(12.5))
+                                        .font_weight(FontWeight::NORMAL)
                                         .text_color(theme.text_secondary)
                                         .truncate()
                                         .child(SharedString::from(channel_label)),
@@ -1817,6 +1823,7 @@ impl Render for SystemInfoView {
             .flex_wrap()
             .items_center()
             .gap(px(6.0))
+            .font_weight(FontWeight::NORMAL)
             .child(
                 div()
                     .text_size(px(12.5))

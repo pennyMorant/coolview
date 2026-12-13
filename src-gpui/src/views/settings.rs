@@ -1126,7 +1126,7 @@ impl SettingsView {
                                     .gap(px(6.0))
                                     .font_family(mono_font_family())
                                     .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(status_fg)
                                     .child(match token_status_kind {
                                         TokenStatusKind::Saved => div()
@@ -1532,7 +1532,7 @@ impl SettingsView {
                                                     .rounded(px(SHAPE_SM))
                                                     .bg(theme.primary_container)
                                                     .text_size(px(11.5))
-                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .font_weight(FontWeight::MEDIUM)
                                                     .text_color(theme.on_primary_container)
                                                     .child(t(lang, "只读隔离", "Read-Only")),
                                             ),
@@ -1617,6 +1617,7 @@ impl SettingsView {
                                                     .items_center()
                                                     .gap(px(5.0))
                                                     .text_size(px(11.5))
+                                                    .font_weight(FontWeight::MEDIUM)
                                                     .text_color(if mcp_enabled {
                                                         theme.status_healthy
                                                     } else {

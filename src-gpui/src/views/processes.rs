@@ -470,7 +470,7 @@ impl ProcessesView {
                 .items_center()
                 .justify_center()
                 .text_size(px(font_sz))
-                .font_weight(FontWeight::BOLD)
+                .font_weight(FontWeight::SEMIBOLD)
                 .text_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.96))
                 .child(SharedString::from(initials.to_string()))
                 .into_any_element(),
@@ -1450,6 +1450,13 @@ impl ProcessesView {
                 theme.text_muted
             }
         };
+        let sort_weight = |col: ProcessSortColumn| -> FontWeight {
+            if self.query.sort_by == col {
+                FontWeight::SEMIBOLD
+            } else {
+                FontWeight::MEDIUM
+            }
+        };
         let hover_text = theme.text_primary;
 
         let render_sort_chevron = |col: ProcessSortColumn| {
@@ -1475,7 +1482,7 @@ impl ProcessesView {
             .border_b_1()
             .border_color(theme.border_subtle)
             .text_size(px(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
+            .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_muted)
             .child(
                 div()
@@ -1488,6 +1495,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .font_weight(sort_weight(ProcessSortColumn::Name))
                     .text_color(sort_color(ProcessSortColumn::Name))
                     .hover(move |s| s.text_color(hover_text))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1510,6 +1518,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .font_weight(sort_weight(ProcessSortColumn::Pid))
                     .text_color(sort_color(ProcessSortColumn::Pid))
                     .hover(move |s| s.text_color(hover_text))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1551,6 +1560,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .font_weight(sort_weight(ProcessSortColumn::Cpu))
                     .text_color(sort_color(ProcessSortColumn::Cpu))
                     .hover(move |s| s.text_color(hover_text))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1571,6 +1581,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .font_weight(sort_weight(ProcessSortColumn::MemoryPrivate))
                     .text_color(sort_color(ProcessSortColumn::MemoryPrivate))
                     .hover(move |s| s.text_color(hover_text))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1593,6 +1604,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .font_weight(sort_weight(ProcessSortColumn::DiskIo))
                     .text_color(sort_color(ProcessSortColumn::DiskIo))
                     .hover(move |s| s.text_color(hover_text))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1616,6 +1628,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .font_weight(sort_weight(ProcessSortColumn::Gpu))
                     .text_color(sort_color(ProcessSortColumn::Gpu))
                     .hover(move |s| s.text_color(hover_text))
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1803,9 +1816,9 @@ impl ProcessesView {
                 div()
                     .text_size(px(if is_child_row { 12.5 } else { 13.0 }))
                     .font_weight(if is_child_row {
-                        FontWeight::NORMAL
-                    } else {
                         FontWeight::MEDIUM
+                    } else {
+                        FontWeight::SEMIBOLD
                     })
                     .text_color(if is_child_row {
                         theme.text_secondary
@@ -1831,7 +1844,7 @@ impl ProcessesView {
                     .justify_center()
                     .font_family(mono_font_family())
                     .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_secondary)
                     .whitespace_nowrap()
                     .child(format!("+{}", row.descendant_count)),
@@ -1851,7 +1864,7 @@ impl ProcessesView {
                     .justify_center()
                     .font_family(mono_font_family())
                     .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_secondary)
                     .whitespace_nowrap()
                     .child(format!("{}", row.child_count)),
@@ -1872,6 +1885,7 @@ impl ProcessesView {
                     .items_center()
                     .justify_center()
                     .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_muted)
                     .whitespace_nowrap()
                     .child(SharedString::from(row.origin.badge_label().to_string())),
@@ -2303,6 +2317,9 @@ impl ProcessesView {
             // Studio Header
             .child(
                 div()
+                    .pb(px(10.0))
+                    .border_b_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -2468,7 +2485,7 @@ impl ProcessesView {
                                             .flex_row()
                                             .items_center()
                                             .gap(px(4.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.disk_amber)
                                             .whitespace_nowrap()
                                             .child(
@@ -2546,6 +2563,7 @@ impl ProcessesView {
                                                     .gap(px(5.0))
                                                     .child(
                                                         div()
+                                                            .font_weight(FontWeight::SEMIBOLD)
                                                             .text_color(text_primary)
                                                             .truncate()
                                                             .child(SharedString::from(name)),
@@ -2555,6 +2573,7 @@ impl ProcessesView {
                                                             .flex_shrink_0()
                                                             .font_family(mono_font_family())
                                                             .text_size(px(11.0))
+                                                            .font_weight(FontWeight::NORMAL)
                                                             .text_color(text_muted)
                                                             .whitespace_nowrap()
                                                             .child(format!("PID {pid}")),
@@ -2702,7 +2721,13 @@ impl ProcessesView {
             .items_center()
             .justify_between()
             .gap(px(10.0))
-            .child(div().flex_shrink_0().text_color(label_color).child(label))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(label_color)
+                    .child(label),
+            )
             .child(
                 div()
                     .min_w_0()
@@ -2841,7 +2866,7 @@ impl ProcessesView {
             .pb(px(12.0))
             .flex()
             .flex_col()
-            .gap(px(10.0))
+            .gap(px(12.0))
             // 1. 60s CPU Sparkline
             .child(
                 div()
@@ -2852,7 +2877,7 @@ impl ProcessesView {
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(8.0))
                     .child(
                         div()
                             .flex()
@@ -2869,7 +2894,7 @@ impl ProcessesView {
                                 div()
                                     .flex_shrink_0()
                                     .font_family(mono_font_family())
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.cpu_blue)
                                     .whitespace_nowrap()
                                     .child(format_pct(entry.cpu_pct)),
@@ -2953,6 +2978,7 @@ impl ProcessesView {
                                             .border_1()
                                             .border_color(theme.border_subtle)
                                             .text_size(px(11.0))
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.text_muted)
                                             .whitespace_nowrap()
                                             .child(t(lang, "估算", "Est."))
@@ -2961,7 +2987,7 @@ impl ProcessesView {
                                         div()
                                             .flex_shrink_0()
                                             .font_family(mono_font_family())
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.mem_violet)
                                             .whitespace_nowrap()
                                             .child(format_bytes(private_b)),
@@ -2977,11 +3003,12 @@ impl ProcessesView {
                         theme.disk_amber,
                         theme.surface_lowest,
                     ))
+                    .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
                     .child(
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(4.5))
+                            .gap(px(5.5))
                             .text_size(px(12.0))
                             .child(Self::kv_row(
                                 t(lang, "Private 独占物理页", "Private (Exclusive)"),
@@ -3019,13 +3046,14 @@ impl ProcessesView {
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(5.0))
+                    .gap(px(6.5))
                     .text_size(px(12.0))
                     .child(div().text_size(px(12.5)).child(Self::section_header_label(
                         IconName::Cpu,
                         t(lang, "I/O · GPU · 运行态", "I/O · GPU · Runtime"),
                         theme.text_muted,
                     )))
+                    .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
                     .child(Self::kv_row(
                         t(lang, "磁盘吞吐 (读 / 写)", "Disk I/O (Read / Write)"),
                         format!(
@@ -3063,16 +3091,18 @@ impl ProcessesView {
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(7.5))
                     .child(div().text_size(px(12.5)).child(Self::section_header_label(
                         IconName::Layers,
                         t(lang, "Cgroup v2 单元与启动命令", "Cgroup v2 Unit & Command"),
                         theme.text_muted,
                     )))
+                    .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
                     .child(
                         div()
                             .font_family(mono_font_family())
                             .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.accent)
                             .truncate()
                             .child(SharedString::from(cgroup_str)),
@@ -3080,14 +3110,15 @@ impl ProcessesView {
                     .child(
                         div()
                             .w_full()
-                            .px(px(8.0))
-                            .py(px(6.0))
+                            .px(px(9.0))
+                            .py(px(7.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.surface_lowest)
                             .border_1()
                             .border_color(theme.border_subtle)
                             .font_family(mono_font_family())
                             .text_size(px(11.5))
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_secondary)
                             .child(SharedString::from(cmdline_str)),
                     ),
@@ -3096,6 +3127,9 @@ impl ProcessesView {
         card.child(
             // Header
             div()
+                .pb(px(10.0))
+                .border_b_1()
+                .border_color(theme.border_subtle)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -3122,6 +3156,7 @@ impl ProcessesView {
                             div()
                                 .flex()
                                 .flex_col()
+                                .gap(px(2.0))
                                 .min_w_0()
                                 .flex_1()
                                 .child(
@@ -3136,6 +3171,7 @@ impl ProcessesView {
                                     div()
                                         .font_family(mono_font_family())
                                         .text_size(px(11.5))
+                                        .font_weight(FontWeight::NORMAL)
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(format!(
@@ -3172,6 +3208,9 @@ impl ProcessesView {
         // Bottom MD3 full-pill action buttons
         .child(
             div()
+                .pt(px(10.0))
+                .border_t_1()
+                .border_color(theme.border_subtle)
                 .flex()
                 .flex_col()
                 .gap(px(8.0))

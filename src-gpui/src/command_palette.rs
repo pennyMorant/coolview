@@ -308,6 +308,7 @@ where
                                 .border_color(theme.border_subtle)
                                 .font_family(mono_font_family())
                                 .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_muted)
                                 .child("ESC"),
                         ),
@@ -406,7 +407,7 @@ where
                                         .child(
                                             div()
                                                 .text_size(px(13.5))
-                                                .font_weight(FontWeight::MEDIUM)
+                                                .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
                                                 .truncate()
                                                 .child(item.title),
@@ -430,6 +431,7 @@ where
                                         .border_color(theme.border_subtle)
                                         .font_family(mono_font_family())
                                         .text_size(px(11.0))
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_secondary)
                                         .child(item.shortcut),
                                 )
@@ -471,6 +473,7 @@ where
                                                 .border_color(theme.border_subtle)
                                                 .font_family(mono_font_family())
                                                 .text_size(px(11.0))
+                                                .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_secondary)
                                                 .child("Enter"),
                                         )
@@ -492,6 +495,7 @@ where
                                                 .border_color(theme.border_subtle)
                                                 .font_family(mono_font_family())
                                                 .text_size(px(11.0))
+                                                .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_secondary)
                                                 .child("ESC"),
                                         )

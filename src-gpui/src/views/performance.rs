@@ -261,6 +261,7 @@ impl PerformanceView {
             .text_size(px(12.5))
             .child(
                 div()
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
                     .flex_shrink_0()
                     .child(label),
@@ -404,6 +405,7 @@ impl PerformanceView {
             .child(
                 div()
                     .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(label),
@@ -420,6 +422,7 @@ impl PerformanceView {
             .child(
                 div()
                     .text_size(px(11.5))
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(SharedString::from(sub)),
@@ -548,7 +551,7 @@ impl PerformanceView {
                         })
                         .font_family(mono_font)
                         .text_size(px(11.0))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(if is_placeholder_badge {
                             theme.text_muted
                         } else {
@@ -580,6 +583,7 @@ impl PerformanceView {
                     div()
                         .min_w_0()
                         .text_size(px(11.5))
+                        .font_weight(FontWeight::NORMAL)
                         .text_color(theme.text_muted)
                         .truncate()
                         .child(SharedString::from(card.model_sub)),
@@ -763,6 +767,7 @@ impl PerformanceView {
                             .items_center()
                             .gap(px(4.0))
                             .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .whitespace_nowrap()
                             .hover(|s| {
@@ -823,7 +828,7 @@ impl PerformanceView {
                                                 .justify_center()
                                                 .font_family(mono_font)
                                                 .text_size(px(11.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .font_weight(FontWeight::MEDIUM)
                                                 .text_color(if rank == 0 {
                                                     stroke_color
                                                 } else {
@@ -1084,6 +1089,7 @@ impl PerformanceView {
                         div()
                             .font_family(mono_font)
                             .text_size(px(11.0))
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_muted)
                             .flex_shrink_0()
                             .whitespace_nowrap()
@@ -1108,6 +1114,7 @@ impl PerformanceView {
                         div()
                             .font_family(mono_font)
                             .text_size(px(11.0))
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_muted)
                             .flex_shrink_0()
                             .whitespace_nowrap()
@@ -1149,7 +1156,7 @@ impl PerformanceView {
                         div()
                             .font_family(mono_font)
                             .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .flex_shrink_0()
                             .whitespace_nowrap()
@@ -1160,6 +1167,7 @@ impl PerformanceView {
                             .min_w_0()
                             .font_family(mono_font)
                             .text_size(px(11.0))
+                            .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_muted)
                             .truncate()
                             .child(compact_freq_ghz(peak_freq_mhz)),
@@ -1247,6 +1255,7 @@ impl PerformanceView {
                         div()
                             .font_family(mono_font)
                             .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_muted)
                             .flex_shrink_0()
                             .whitespace_nowrap()
@@ -1268,6 +1277,7 @@ impl PerformanceView {
                     .min_w_0()
                     .font_family(mono_font)
                     .text_size(px(11.0))
+                    .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
                     .truncate()
                     .child(compact_freq_ghz(freq_mhz))
@@ -3060,8 +3070,8 @@ impl PerformanceView {
                                 .child(
                                     div()
                                         .font_family(mono_font)
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.net_cyan)
                                         .child(format!("R {}", format_bps(p.disk_read_bps))),
                                 )
@@ -3069,6 +3079,7 @@ impl PerformanceView {
                                     div()
                                         .font_family(mono_font)
                                         .text_size(px(11.5))
+                                        .font_weight(FontWeight::NORMAL)
                                         .text_color(theme.disk_amber)
                                         .child(format!("W {}", format_bps(p.disk_write_bps))),
                                 ),

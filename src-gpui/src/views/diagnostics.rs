@@ -392,7 +392,7 @@ impl DiagnosticsView {
                                     .justify_center()
                                     .font_family(mono_font)
                                     .text_size(px(11.0))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(proto_fg)
                                     .whitespace_nowrap()
                                     .child(Self::protocol_label(sock.protocol)),
@@ -404,6 +404,7 @@ impl DiagnosticsView {
                                 .min_w_0()
                                 .font_family(mono_font)
                                 .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .truncate()
                                 .child(format!("{}:{}", sock.local_addr, sock.local_port)),
@@ -453,6 +454,7 @@ impl DiagnosticsView {
                                     .flex_1()
                                     .min_w_0()
                                     .text_size(px(12.5))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_secondary)
                                     .truncate()
                                     .child(SharedString::from(proc_name)),
@@ -949,7 +951,7 @@ impl DiagnosticsView {
                             .child(
                                 div()
                                     .text_size(px(12.0))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_muted)
                                     .truncate()
                                     .child(t(

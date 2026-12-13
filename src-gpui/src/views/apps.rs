@@ -364,6 +364,20 @@ impl AppsView {
         }
     }
 
+    fn log_line_weight(line: &str) -> FontWeight {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("$ ")
+            || trimmed.starts_with("✓ ")
+            || trimmed.starts_with("⚠ ")
+            || trimmed.starts_with("✕ ")
+            || trimmed.starts_with("⏹ ")
+        {
+            FontWeight::MEDIUM
+        } else {
+            FontWeight::NORMAL
+        }
+    }
+
     fn is_market_app_installed(
         app: &MarketApp,
         installed: &[InstalledApp],
@@ -937,7 +951,7 @@ impl AppsView {
                                 .child(
                                     div()
                                         .text_size(px(13.0))
-                                        .font_weight(FontWeight::BOLD)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.on_primary_container)
                                         .child(SharedString::from(title)),
                                 )
@@ -1563,7 +1577,7 @@ impl AppsView {
                             .child(
                                 div()
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -1797,7 +1811,7 @@ impl AppsView {
                                     .items_center()
                                     .gap(px(6.0))
                                     .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_muted)
                                     .child(Self::render_icon(
                                         IconName::Terminal,
@@ -1883,7 +1897,7 @@ impl AppsView {
                 .items_center()
                 .justify_center()
                 .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
                 .child(t(lang, "暂无可用安装方式", "Unavailable on this host"))
                 .into_any_element()
@@ -2521,7 +2535,7 @@ impl AppsView {
                             .child(
                                 div()
                                     .text_size(px(13.5))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(SharedString::from(name)),
                             )
@@ -3653,7 +3667,7 @@ impl AppsView {
                             div()
                                 .min_w_0()
                                 .text_size(px(13.5))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
                                 .child(SharedString::from(task.title.clone())),
@@ -3702,6 +3716,7 @@ impl AppsView {
                 .pt(px(10.0))
                 .pb(px(14.0))
                 .font_family(mono_font_family())
+                .font_weight(FontWeight::NORMAL)
                 .text_size(px(terminal_font_sz))
                 .line_height(px(terminal_font_sz + 5.5))
                 .flex()
@@ -3718,7 +3733,9 @@ impl AppsView {
             } else {
                 terminal_output = terminal_output.children(task.log_lines.iter().map(|line| {
                     let color = Self::log_line_color(line, theme);
+                    let weight = Self::log_line_weight(line);
                     div()
+                        .font_weight(weight)
                         .text_color(color)
                         .child(SharedString::from(line.clone()))
                 }));
@@ -4777,7 +4794,7 @@ impl AppsView {
                         .items_center()
                         .justify_center()
                         .text_size(px(11.5))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.on_primary_container)
                         .children(remove_residuals.then_some(IconName::Check)),
                 )
@@ -4813,7 +4830,7 @@ impl AppsView {
                 .justify_center()
                 .gap(px(6.0))
                 .text_size(px(12.5))
-                .font_weight(FontWeight::SEMIBOLD)
+                .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
                 .child(
                     div()
@@ -4921,7 +4938,7 @@ impl AppsView {
                             .items_center()
                             .gap(px(6.0))
                             .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_muted)
                             .child(Self::render_icon(
                                 IconName::Terminal,
@@ -5118,7 +5135,7 @@ impl AppsView {
                                     .text_color(cancel_hover_fg)
                             })
                             .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .whitespace_nowrap()
                             .on_click(cx.listener(|this, _, _, cx| {
