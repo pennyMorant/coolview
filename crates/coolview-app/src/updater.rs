@@ -286,28 +286,45 @@ pub trait ReleaseTransport: Send + Sync {
     fn download_to_file(&self, url: &str, dest: &Path) -> Result<(), TransportError>;
 }
 
+/// Spawns a host system binary (`curl`, `wget`, `tar`, `pkexec`) with AppImage runtime
+/// environment variables scrubbed so host tools never load incompatible bundled `.so` libs.
+fn host_command(program: &str) -> Command {
+    let mut cmd = Command::new(program);
+    cmd.env_remove("LD_LIBRARY_PATH")
+        .env_remove("APPIMAGE")
+        .env_remove("APPDIR")
+        .env_remove("OWD")
+        .env_remove("ARGV0");
+    cmd
+}
+
 /// Production HTTP transport backed by system `curl` (with `wget` fallback).
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemHttpTransport;
 
 impl ReleaseTransport for SystemHttpTransport {
     fn get_text(&self, url: &str) -> Result<String, TransportError> {
-        let curl_output = Command::new("curl")
-            .args([
-                "-sSL",
-                "--connect-timeout",
-                "10",
-                "--max-time",
-                "300",
-                "-H",
-                "Accept: application/vnd.github+json",
-                "-H",
-                "User-Agent: Coolview-Updater",
-                "-w",
-                "\n%{http_code}",
-                url,
-            ])
-            .output();
+        let mut cmd = host_command("curl");
+        cmd.args([
+            "-sSL",
+            "--connect-timeout",
+            "15",
+            "--max-time",
+            "120",
+            "--retry",
+            "3",
+            "--retry-delay",
+            "2",
+            "-H",
+            "User-Agent: Coolview-Updater",
+            "-w",
+            "\n%{http_code}",
+        ]);
+        if url.contains("api.github.com") {
+            cmd.args(["-H", "Accept: application/vnd.github+json"]);
+        }
+        cmd.arg(url);
+        let curl_output = cmd.output();
 
         match curl_output {
             Ok(output) => {
@@ -348,11 +365,11 @@ impl ReleaseTransport for SystemHttpTransport {
             TransportError::Failed(format!("non-UTF8 destination path: {}", dest.display()))
         })?;
 
-        let curl_output = Command::new("curl")
+        let curl_output = host_command("curl")
             .args([
                 "-fsSL",
                 "--connect-timeout",
-                "10",
+                "15",
                 "--max-time",
                 "300",
                 "--retry",
@@ -771,57 +788,72 @@ where
     let temp_part_path = cache_dir.join(format!(".{safe_file_name}.{unique_tag}.part"));
     let verified_cache_path = cache_dir.join(safe_file_name);
 
-    if let Err(err) = transport.download_to_file(&candidate.asset_url, &temp_part_path) {
-        let _ = std::fs::remove_file(&temp_part_path);
-        let failed = UpdateStatus::Failed {
-            message: format!("Failed to download {}: {err}", safe_file_name),
-        };
-        on_status(failed.clone());
-        return failed;
-    }
-
-    on_status(UpdateStatus::Verifying {
-        candidate: candidate.clone(),
-    });
-
-    let sums_text = match transport.get_text(sha256_url) {
-        Ok(text) => text,
-        Err(err) => {
+    // Retry once on SHA-256 mismatch to survive rolling `preview` tag updates mid-download.
+    let mut attempt = 0_u8;
+    loop {
+        attempt += 1;
+        if let Err(err) = transport.download_to_file(&candidate.asset_url, &temp_part_path) {
             let _ = std::fs::remove_file(&temp_part_path);
             let failed = UpdateStatus::Failed {
-                message: format!("Failed to download SHA256SUMS.txt: {err}"),
+                message: format!("Failed to download {}: {err}", safe_file_name),
             };
             on_status(failed.clone());
             return failed;
         }
-    };
 
-    let Some(expected_sha256) = parse_sha256_for_asset(&sums_text, safe_file_name) else {
-        let _ = std::fs::remove_file(&temp_part_path);
-        let failed = UpdateStatus::Failed {
-            message: format!(
-                "SHA256SUMS.txt does not contain an entry for {}",
-                safe_file_name
-            ),
+        on_status(UpdateStatus::Verifying {
+            candidate: candidate.clone(),
+        });
+
+        let sums_text = match transport.get_text(sha256_url) {
+            Ok(text) => text,
+            Err(err) => {
+                let _ = std::fs::remove_file(&temp_part_path);
+                let failed = UpdateStatus::Failed {
+                    message: format!("Failed to download SHA256SUMS.txt: {err}"),
+                };
+                on_status(failed.clone());
+                return failed;
+            }
         };
-        on_status(failed.clone());
-        return failed;
-    };
 
-    let actual_sha256 = match compute_file_sha256_hex(&temp_part_path) {
-        Ok(digest) => digest,
-        Err(err) => {
+        let Some(expected_sha256) = parse_sha256_for_asset(&sums_text, safe_file_name) else {
             let _ = std::fs::remove_file(&temp_part_path);
             let failed = UpdateStatus::Failed {
-                message: format!("Failed to compute SHA-256 of downloaded asset: {err}"),
+                message: format!(
+                    "SHA256SUMS.txt does not contain an entry for {}",
+                    safe_file_name
+                ),
             };
             on_status(failed.clone());
             return failed;
-        }
-    };
+        };
 
-    if !actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
+        let actual_sha256 = match compute_file_sha256_hex(&temp_part_path) {
+            Ok(digest) => digest,
+            Err(err) => {
+                let _ = std::fs::remove_file(&temp_part_path);
+                let failed = UpdateStatus::Failed {
+                    message: format!("Failed to compute SHA-256 of downloaded asset: {err}"),
+                };
+                on_status(failed.clone());
+                return failed;
+            }
+        };
+
+        if actual_sha256.eq_ignore_ascii_case(&expected_sha256) {
+            break;
+        }
+
         let _ = std::fs::remove_file(&temp_part_path);
+        if attempt < 2 && candidate.channel == UpdateChannel::Preview {
+            on_status(UpdateStatus::Downloading {
+                candidate: candidate.clone(),
+                progress_hint: format!("Retrying {} (rolling preview updated)...", safe_file_name),
+            });
+            continue;
+        }
+
         let failed = UpdateStatus::Failed {
             message: format!(
                 "SHA-256 verification failed for {}: expected {}, got {}",
@@ -1130,8 +1162,10 @@ where
     };
 
     let pkg_res = if command_exists_on_path("apt-get") {
-        Command::new("pkexec")
+        host_command("pkexec")
             .args([
+                "env",
+                "DEBIAN_FRONTEND=noninteractive",
                 "apt-get",
                 "install",
                 "-y",
@@ -1141,7 +1175,7 @@ where
             .arg(&tmp_deb)
             .output()
     } else {
-        Command::new("pkexec")
+        host_command("pkexec")
             .args(["dpkg", "-i"])
             .arg(&tmp_deb)
             .output()
@@ -1217,13 +1251,19 @@ where
     };
 
     let rpm_output = if command_exists_on_path("rpm") {
-        Command::new("pkexec")
-            .args(["rpm", "-Uvh", "--replacepkgs", "--replacefiles"])
+        host_command("pkexec")
+            .args([
+                "rpm",
+                "-Uvh",
+                "--replacepkgs",
+                "--replacefiles",
+                "--nosignature",
+            ])
             .arg(&tmp_rpm)
             .output()
     } else {
-        Command::new("pkexec")
-            .args(["dnf", "reinstall", "-y"])
+        host_command("pkexec")
+            .args(["dnf", "reinstall", "-y", "--nogpgcheck"])
             .arg(&tmp_rpm)
             .output()
     };

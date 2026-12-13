@@ -17,9 +17,47 @@ use anyhow::Result;
 use clap::Parser;
 use coolview_app::{AppHub, run_mcp_stdio_server, single_instance};
 use gpui_kit::{
-    AppContext, Bounds, Size, TaskExt, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowOptions, px,
+    AppContext, AssetSource, Bounds, SharedString, Size, TaskExt, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowOptions, px,
 };
+
+gpui_kit::assets::icon_assets!(
+    CoolviewIcons,
+    [
+        Layers,
+        Activity,
+        Cpu,
+        Package,
+        ServerCog,
+        Network,
+        Settings,
+        Sun,
+        Moon,
+        Search,
+        PanelLeftOpen,
+        PanelLeftClose,
+    ]
+);
+
+/// Composite asset source bundling Coolview's Lucide SVG icons together with `gpui-component`'s
+/// default component icons (`Assets`).
+#[derive(Clone, Copy, Debug, Default)]
+struct CoolviewAssets;
+
+impl AssetSource for CoolviewAssets {
+    fn load(&self, path: &str) -> gpui_kit::Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(bytes) = CoolviewIcons.load(path)? {
+            return Ok(Some(bytes));
+        }
+        gpui_kit::assets::Assets.load(path)
+    }
+
+    fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
+        let mut out = CoolviewIcons.list(path)?;
+        out.extend(gpui_kit::assets::Assets.list(path)?);
+        Ok(out)
+    }
+}
 use tracing_subscriber::EnvFilter;
 
 use crate::tray::TrayCapabilities;
@@ -96,7 +134,7 @@ fn main() -> Result<()> {
 
     // Launch GPUI desktop window with Linux modern Client-Side Decorations (no macOS traffic lights).
     gpui_kit::application()
-        .with_assets(gpui_kit::assets::Assets)
+        .with_assets(CoolviewAssets)
         .run(move |cx| {
             gpui_kit::init(cx);
             let app_id = desktop_integration::resolve_app_id();
@@ -125,4 +163,38 @@ fn main() -> Result<()> {
         });
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::assets::IconName;
+
+    #[test]
+    fn all_coolview_sidebar_and_topbar_svg_icons_are_embedded() {
+        let required = [
+            IconName::Layers,
+            IconName::Activity,
+            IconName::Cpu,
+            IconName::Package,
+            IconName::ServerCog,
+            IconName::Network,
+            IconName::Settings,
+            IconName::Sun,
+            IconName::Moon,
+            IconName::Search,
+            IconName::PanelLeftOpen,
+            IconName::PanelLeftClose,
+        ];
+        for icon in required {
+            let path = icon.path();
+            let loaded = CoolviewAssets
+                .load(path.as_ref())
+                .expect("asset load should not error");
+            assert!(
+                loaded.as_ref().is_some_and(|b| !b.is_empty()),
+                "SVG icon `{path}` must be embedded in CoolviewAssets"
+            );
+        }
+    }
 }

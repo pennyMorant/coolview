@@ -374,6 +374,8 @@ where
         }
         UpdateStatus::Failed { message } => {
             let action_retry = on_action.clone();
+            let copy_payload = format!("[{}] {}", install_kind.label(), message);
+            let surface_high = theme.surface_high;
             div()
                 .flex()
                 .flex_col()
@@ -386,30 +388,58 @@ where
                         .text_size(px(11.0))
                         .text_color(theme.status_warning)
                         .child(if lang.is_zh() {
-                            format!("⚠ 更新失败: {message}")
+                            format!("⚠ 更新失败 [{}]: {message}", install_kind.label())
                         } else {
-                            format!("⚠ Update failed: {message}")
+                            format!("⚠ Update failed [{}]: {message}", install_kind.label())
                         }),
                 )
                 .child(
                     div()
-                        .id("btn-update-retry")
-                        .w_full()
-                        .py(px(7.0))
-                        .rounded_full()
-                        .cursor_pointer()
-                        .bg(theme.secondary_container)
-                        .hover(move |s| s.bg(hover_bg))
-                        .text_size(px(12.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.on_secondary_container)
                         .flex()
-                        .items_center()
-                        .justify_center()
-                        .on_click(move |_ev, window, cx| {
-                            action_retry(UpdatePopoverAction::CheckNow, window, cx);
-                        })
-                        .child(t(lang, "重新尝试检查", "Retry Check")),
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .id("btn-update-retry")
+                                .flex_1()
+                                .py(px(7.0))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(theme.secondary_container)
+                                .hover(move |s| s.bg(hover_bg))
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.on_secondary_container)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_ev, window, cx| {
+                                    action_retry(UpdatePopoverAction::CheckNow, window, cx);
+                                })
+                                .child(t(lang, "重新尝试检查", "Retry Check")),
+                        )
+                        .child(
+                            div()
+                                .id("btn-update-copy-err")
+                                .px(px(12.0))
+                                .py(px(7.0))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(theme.surface_container)
+                                .hover(move |s| s.bg(surface_high))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_secondary)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .on_click(move |_ev, _window, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        copy_payload.clone(),
+                                    ));
+                                })
+                                .child(t(lang, "复制报错", "Copy Error")),
+                        ),
                 )
         }
     };
