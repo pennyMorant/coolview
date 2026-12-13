@@ -13,7 +13,7 @@ use coolview_view_logic::{avatar_initials, format_bytes};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, hsla, img, prelude::FluentBuilder, px,
+    assets::IconName, div, hsla, img, prelude::FluentBuilder, px,
 };
 
 use crate::app_icons::resolve_process_icon;
@@ -434,6 +434,102 @@ impl AppsView {
         chip.child(label.into())
     }
 
+    fn render_icon(icon: IconName, size_px: f32, color: Hsla) -> impl IntoElement {
+        div()
+            .flex()
+            .items_center()
+            .justify_center()
+            .flex_shrink_0()
+            .text_size(px(size_px))
+            .text_color(color)
+            .child(icon)
+    }
+
+    fn render_icon_chip(
+        icon: IconName,
+        label: impl Into<SharedString>,
+        fg: Hsla,
+        bg: Hsla,
+        use_mono: bool,
+    ) -> impl IntoElement {
+        let mut chip = div()
+            .px(px(8.0))
+            .py(px(2.5))
+            .rounded(px(SHAPE_SM))
+            .bg(bg)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(fg)
+            .flex_shrink_0()
+            .whitespace_nowrap();
+        if use_mono {
+            chip = chip.font_family(mono_font_family());
+        }
+        chip.child(Self::render_icon(icon, 11.5, fg))
+            .child(label.into())
+    }
+
+    fn render_task_phase_chip(
+        phase: TaskPhase,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+    ) -> AnyElement {
+        match phase {
+            TaskPhase::Running => div()
+                .px(px(8.0))
+                .py(px(2.5))
+                .rounded(px(SHAPE_SM))
+                .bg(theme.cpu_blue_fill)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.accent)
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .rounded_full()
+                        .bg(theme.accent)
+                        .flex_shrink_0(),
+                )
+                .child(t(lang, "运行中", "Running"))
+                .into_any_element(),
+            TaskPhase::Succeeded => Self::render_icon_chip(
+                IconName::Check,
+                t(lang, "完成", "Done"),
+                theme.status_healthy,
+                theme.status_healthy_bg,
+                false,
+            )
+            .into_any_element(),
+            TaskPhase::Failed => Self::render_icon_chip(
+                IconName::X,
+                t(lang, "失败", "Failed"),
+                theme.status_critical,
+                theme.err_container,
+                false,
+            )
+            .into_any_element(),
+            TaskPhase::Cancelled => Self::render_icon_chip(
+                IconName::Pause,
+                t(lang, "已取消", "Cancelled"),
+                theme.text_muted,
+                theme.surface_high,
+                false,
+            )
+            .into_any_element(),
+        }
+    }
+
     fn render_app_icon(app: &InstalledApp, size_px: f32, theme: &ThemePalette) -> AnyElement {
         let resolved_path = app
             .icon_name
@@ -500,6 +596,9 @@ impl AppsView {
                 .h(px(size_px))
                 .flex_shrink_0()
                 .rounded(px((size_px * 0.24).clamp(6.0, 11.0)))
+                .bg(theme.surface_lowest)
+                .border_1()
+                .border_color(theme.border_subtle)
                 .overflow_hidden()
                 .flex()
                 .items_center()
@@ -517,6 +616,8 @@ impl AppsView {
             .flex_shrink_0()
             .rounded(px(radius))
             .bg(theme.avatar_color(&app.name))
+            .border_1()
+            .border_color(theme.border_subtle)
             .flex()
             .items_center()
             .justify_center()
@@ -546,6 +647,7 @@ impl AppsView {
     ) -> impl IntoElement + use<> {
         let active_tab = self.active_tab;
         let hover_bg = theme.surface_high;
+        let hover_fg = theme.text_primary;
 
         let env_label = if env_total > 0 {
             format!(
@@ -562,7 +664,7 @@ impl AppsView {
         );
 
         let tasks_label = if running_tasks > 0 {
-            format!("● {} ({running_tasks})", t(lang, "任务与更新", "Tasks"))
+            format!("{} ({running_tasks})", t(lang, "任务与更新", "Tasks"))
         } else if total_tasks > 0 {
             format!("{} ({total_tasks})", t(lang, "任务与更新", "Tasks"))
         } else {
@@ -604,10 +706,15 @@ impl AppsView {
 
                         let mut btn = div()
                             .id(("app-center-subtab", idx))
+                            .h(px(30.0))
                             .px(px(14.0))
-                            .py(px(6.0))
                             .rounded_full()
                             .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(6.0))
                             .text_size(px(12.5))
                             .whitespace_nowrap()
                             .font_weight(if is_active || highlight {
@@ -625,10 +732,24 @@ impl AppsView {
                             }));
 
                         if !is_active {
-                            btn = btn.hover(move |s| s.bg(hover_bg));
+                            btn = btn.hover(move |s| {
+                                if highlight {
+                                    s.bg(hover_bg)
+                                } else {
+                                    s.bg(hover_bg).text_color(hover_fg)
+                                }
+                            });
                         }
 
-                        btn.child(SharedString::from(label))
+                        btn.children(highlight.then(|| {
+                            div()
+                                .w(px(6.0))
+                                .h(px(6.0))
+                                .rounded_full()
+                                .bg(theme.accent)
+                                .flex_shrink_0()
+                        }))
+                        .child(SharedString::from(label))
                     }),
             );
 
@@ -648,6 +769,8 @@ impl AppsView {
             .py(px(10.0))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
             .flex()
             .flex_row()
             .flex_wrap()
@@ -655,12 +778,27 @@ impl AppsView {
             .justify_between()
             .gap(px(10.0))
             .child(segmented)
-            .child(Self::render_chip(
-                caps_badge_text,
-                theme.text_secondary,
-                theme.surface_high,
-                true,
-            ))
+            .child(
+                div()
+                    .h(px(30.0))
+                    .px(px(11.0))
+                    .rounded_full()
+                    .bg(theme.surface_high)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.5))
+                    .font_family(mono_font_family())
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_secondary)
+                    .flex_shrink_0()
+                    .whitespace_nowrap()
+                    .child(Self::render_icon(IconName::Monitor, 11.5, theme.text_muted))
+                    .child(SharedString::from(caps_badge_text)),
+            )
     }
 
     // -------------------------------------------------------------------------
@@ -675,6 +813,8 @@ impl AppsView {
     ) -> impl IntoElement + use<> {
         let current = self.market_category;
         let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
+        let hover_fg = theme.text_primary;
 
         let mut items: Vec<(Option<MarketCategory>, &'static str)> =
             Vec::with_capacity(1 + MarketCategory::ALL.len());
@@ -697,6 +837,12 @@ impl AppsView {
                     .px(px(11.0))
                     .py(px(5.0))
                     .rounded(px(SHAPE_SM))
+                    .border_1()
+                    .border_color(if active {
+                        theme.border_strong
+                    } else {
+                        theme.border_subtle
+                    })
                     .cursor_pointer()
                     .text_size(px(12.0))
                     .whitespace_nowrap()
@@ -706,12 +852,12 @@ impl AppsView {
                         FontWeight::MEDIUM
                     })
                     .bg(if active {
-                        theme.secondary_container
+                        theme.primary_container
                     } else {
                         theme.surface_container
                     })
                     .text_color(if active {
-                        theme.on_secondary_container
+                        theme.on_primary_container
                     } else {
                         theme.text_secondary
                     })
@@ -721,14 +867,14 @@ impl AppsView {
                     }));
 
                 if !active {
-                    chip = chip.hover(move |s| s.bg(hover_bg));
+                    chip = chip.hover(move |s| {
+                        s.bg(hover_bg)
+                            .border_color(hover_border)
+                            .text_color(hover_fg)
+                    });
                 }
 
-                chip.child(if active {
-                    format!("✓ {label}")
-                } else {
-                    label.to_string()
-                })
+                chip.child(label)
             }))
     }
 
@@ -895,9 +1041,25 @@ impl AppsView {
                     .py(px(8.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.err_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
                     .text_size(px(12.5))
                     .text_color(theme.status_critical)
-                    .child(SharedString::from(format!("✕ {err}"))),
+                    .child(Self::render_icon(
+                        IconName::TriangleAlert,
+                        13.5,
+                        theme.status_critical,
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(SharedString::from(err.to_string())),
+                    ),
             );
         }
 
@@ -925,6 +1087,7 @@ impl AppsView {
         };
         let app_clone = app.clone();
         let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
         let icon_size = match density {
             UiDensity::Spacious => 44.0,
             _ => 42.0,
@@ -936,6 +1099,12 @@ impl AppsView {
             .min_w_0()
             .p(px(density.card_pad()))
             .rounded(px(SHAPE_MD))
+            .border_1()
+            .border_color(if is_selected {
+                theme.border_strong
+            } else {
+                theme.border_subtle
+            })
             .cursor_pointer()
             .bg(if is_selected {
                 theme.secondary_container
@@ -960,7 +1129,7 @@ impl AppsView {
             }));
 
         if !is_selected {
-            card = card.hover(move |s| s.bg(hover_bg));
+            card = card.hover(move |s| s.bg(hover_bg).border_color(hover_border));
         }
 
         let mut badges = div()
@@ -972,8 +1141,9 @@ impl AppsView {
             .child(Self::render_chip(origin_label, origin_fg, origin_bg, false));
 
         if is_installed {
-            badges = badges.child(Self::render_chip(
-                t(lang, "✓ 已安装", "✓ Installed"),
+            badges = badges.child(Self::render_icon_chip(
+                IconName::Check,
+                t(lang, "已安装", "Installed"),
                 theme.status_healthy,
                 theme.status_healthy_bg,
                 false,
@@ -981,11 +1151,15 @@ impl AppsView {
         }
 
         let mut footer = div()
+            .pt(px(8.0))
+            .mt(px(2.0))
+            .border_t_1()
+            .border_color(theme.border_subtle)
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(6.0))
+            .gap(px(8.0))
             .child(
                 div()
                     .text_size(px(11.5))
@@ -1166,15 +1340,32 @@ impl AppsView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.accent)
-                            .truncate()
-                            .child(SharedString::from(format!(
-                                "● {}: {}",
-                                t(lang, "正在执行", "Running"),
-                                task.title
-                            ))),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .bg(theme.accent)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.accent)
+                                    .truncate()
+                                    .child(SharedString::from(format!(
+                                        "{}: {}",
+                                        t(lang, "正在执行", "Running"),
+                                        task.title
+                                    ))),
+                            ),
                     )
                     .child(
                         div()
@@ -1194,7 +1385,9 @@ impl AppsView {
                     .min_h(px(180.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .p(px(16.0))
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .p(px(20.0))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -1205,12 +1398,14 @@ impl AppsView {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
+                            .text_center()
                             .child(t(lang, "应用安装工作台", "App Install Studio")),
                     )
                     .child(
                         div()
                             .text_size(px(12.5))
                             .text_color(theme.text_muted)
+                            .text_center()
                             .child(t(
                                 lang,
                                 "在左侧选择任意应用，查看跨发行版安装策略、命令预览并一键安装",
@@ -1251,8 +1446,9 @@ impl AppsView {
             ));
 
         if is_installed {
-            hero_badges = hero_badges.child(Self::render_chip(
-                t(lang, "✓ 已安装", "✓ Installed"),
+            hero_badges = hero_badges.child(Self::render_icon_chip(
+                IconName::Check,
+                t(lang, "已安装", "Installed"),
                 theme.status_healthy,
                 theme.status_healthy_bg,
                 false,
@@ -1287,6 +1483,8 @@ impl AppsView {
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
@@ -1333,6 +1531,8 @@ impl AppsView {
                     .py(px(9.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .hover(move |s| s.bg(hover_bg))
                     .cursor_pointer()
                     .flex()
@@ -1370,9 +1570,14 @@ impl AppsView {
                                     .child(SharedString::from(hp_display)),
                             ),
                     )
-                    .child(Self::render_chip(
+                    .child(Self::render_icon_chip(
                         if hp_copied {
-                            t(lang, "✓ 已复制", "✓ Copied")
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        if hp_copied {
+                            t(lang, "已复制", "Copied")
                         } else {
                             t(lang, "复制", "Copy")
                         },
@@ -1396,6 +1601,8 @@ impl AppsView {
             .p(px(12.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -1419,6 +1626,7 @@ impl AppsView {
                     )),
             );
         } else {
+            let pill_hover_border = theme.border_strong;
             methods_card =
                 methods_card.child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
                     ranked.iter().enumerate().map(|(idx, method)| {
@@ -1426,9 +1634,15 @@ impl AppsView {
                         let label = method.label(lang.is_zh());
                         let mut pill = div()
                             .id(("market-method-pill", idx))
-                            .px(px(10.0))
-                            .py(px(6.0))
+                            .px(px(11.0))
+                            .py(px(5.5))
                             .rounded_full()
+                            .border_1()
+                            .border_color(if is_sel {
+                                theme.border_strong
+                            } else {
+                                theme.border_subtle
+                            })
                             .cursor_pointer()
                             .bg(if is_sel {
                                 theme.primary_container
@@ -1470,7 +1684,8 @@ impl AppsView {
                             ));
                         }
                         if !is_sel {
-                            pill = pill.hover(move |s| s.bg(hover_bg));
+                            pill =
+                                pill.hover(move |s| s.bg(hover_bg).border_color(pill_hover_border));
                         }
                         pill
                     }),
@@ -1485,15 +1700,78 @@ impl AppsView {
             let cmd_copy = cmd.clone();
             let cmd_key = format!("cmd:{}:{active_idx}", app.id);
             let cmd_copied = self.copied_key.as_deref() == Some(cmd_key.as_str());
+            let copy_hover_bg = theme.surface_highest;
+            let copy_hover_border = theme.border_strong;
+            let copy_hover_fg = theme.text_primary;
+
+            let mut copy_pill = div()
+                .id("market-copy-cmd-btn")
+                .px(px(9.0))
+                .py(px(3.0))
+                .rounded_full()
+                .border_1()
+                .border_color(if cmd_copied {
+                    theme.status_healthy
+                } else {
+                    theme.border_subtle
+                })
+                .cursor_pointer()
+                .bg(if cmd_copied {
+                    theme.status_healthy_bg
+                } else {
+                    theme.surface_high
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.5))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if cmd_copied {
+                    theme.status_healthy
+                } else {
+                    theme.text_secondary
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.copy_with_feedback(cmd_key.clone(), cmd_copy.clone(), cx);
+                }))
+                .child(Self::render_icon(
+                    if cmd_copied {
+                        IconName::Check
+                    } else {
+                        IconName::Copy
+                    },
+                    11.5,
+                    if cmd_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.text_secondary
+                    },
+                ))
+                .child(if cmd_copied {
+                    t(lang, "已复制", "Copied")
+                } else {
+                    t(lang, "复制命令", "Copy")
+                });
+
+            if !cmd_copied {
+                copy_pill = copy_pill.hover(move |s| {
+                    s.bg(copy_hover_bg)
+                        .border_color(copy_hover_border)
+                        .text_color(copy_hover_fg)
+                });
+            }
 
             scroll_body = scroll_body.child(
                 div()
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(7.0))
                     .child(
                         div()
                             .flex()
@@ -1503,49 +1781,29 @@ impl AppsView {
                             .gap(px(8.0))
                             .child(
                                 div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
                                     .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_muted)
+                                    .child(Self::render_icon(
+                                        IconName::Terminal,
+                                        12.5,
+                                        theme.text_muted,
+                                    ))
                                     .child(t(lang, "安装命令预览", "Install Command Preview")),
                             )
-                            .child(
-                                div()
-                                    .id("market-copy-cmd-btn")
-                                    .px(px(8.0))
-                                    .py(px(2.5))
-                                    .rounded(px(SHAPE_SM))
-                                    .cursor_pointer()
-                                    .bg(if cmd_copied {
-                                        theme.status_healthy_bg
-                                    } else {
-                                        theme.surface_high
-                                    })
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(if cmd_copied {
-                                        theme.status_healthy
-                                    } else {
-                                        theme.text_secondary
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.copy_with_feedback(
-                                            cmd_key.clone(),
-                                            cmd_copy.clone(),
-                                            cx,
-                                        );
-                                    }))
-                                    .child(if cmd_copied {
-                                        t(lang, "✓ 已复制", "✓ Copied")
-                                    } else {
-                                        t(lang, "复制命令", "Copy")
-                                    }),
-                            ),
+                            .child(copy_pill),
                     )
                     .child(
                         div()
                             .p(px(9.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.surface_lowest)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .font_family(mono_font_family())
                             .text_size(px(11.5))
                             .text_color(theme.accent)
@@ -1559,6 +1817,7 @@ impl AppsView {
             let app_install = app.clone();
             let method_install: InstallMethod = method;
             let cta_hover = theme.surface_highest;
+            let cta_hover_border = theme.border_strong;
             div()
                 .id("market-install-cta")
                 .flex_shrink_0()
@@ -1566,12 +1825,16 @@ impl AppsView {
                 .px(px(16.0))
                 .py(px(10.5))
                 .rounded_full()
+                .border_1()
+                .border_color(theme.border_subtle)
                 .cursor_pointer()
                 .bg(theme.primary_container)
-                .hover(move |s| s.bg(cta_hover))
+                .hover(move |s| s.bg(cta_hover).border_color(cta_hover_border))
                 .flex()
+                .flex_row()
                 .items_center()
                 .justify_center()
+                .gap(px(6.0))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.on_primary_container)
@@ -1586,6 +1849,11 @@ impl AppsView {
                     this.active_tab = AppCenterTab::Tasks;
                     cx.notify();
                 }))
+                .child(Self::render_icon(
+                    IconName::Download,
+                    14.0,
+                    theme.on_primary_container,
+                ))
                 .child(if is_installed {
                     t(lang, "重新安装 / 更新", "Reinstall / Update")
                 } else {
@@ -1691,11 +1959,14 @@ impl AppsView {
                         .p(px(20.0))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.surface_container)
+                        .border_1()
+                        .border_color(theme.border_subtle)
                         .flex()
                         .items_center()
                         .justify_center()
                         .text_size(px(12.5))
                         .text_color(theme.text_muted)
+                        .text_center()
                         .child(t(
                             lang,
                             "精选目录中未找到匹配项，可查看下方 Flathub 或 GitHub 搜索结果",
@@ -1899,22 +2170,65 @@ impl AppsView {
             item.post_note_en.clone()
         };
 
-        let (status_label, status_fg, status_bg) = if item.installed {
-            let label = match item.detected_version.as_deref() {
-                Some(ver) if !ver.trim().is_empty() => {
-                    format!("✓ {} · {ver}", t(lang, "已就绪", "Ready"))
-                }
-                _ => t(lang, "✓ 已就绪", "✓ Ready").to_string(),
-            };
-            (label, theme.status_healthy, theme.status_healthy_bg)
+        let status_chip: AnyElement = if item.installed {
+            let mut chip = div()
+                .px(px(8.0))
+                .py(px(2.5))
+                .rounded(px(SHAPE_SM))
+                .bg(theme.status_healthy_bg)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.0))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.status_healthy)
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child(Self::render_icon(
+                    IconName::Check,
+                    11.5,
+                    theme.status_healthy,
+                ))
+                .child(t(lang, "已就绪", "Ready"));
+            if let Some(ver) = item
+                .detected_version
+                .as_deref()
+                .filter(|v| !v.trim().is_empty())
+            {
+                chip = chip.child("·").child(
+                    div()
+                        .font_family(mono_font_family())
+                        .child(SharedString::from(ver.to_string())),
+                );
+            }
+            chip.into_any_element()
         } else {
-            (
-                t(lang, "○ 未配置", "○ Not Configured").to_string(),
-                theme.text_muted,
-                theme.surface_high,
-            )
+            div()
+                .px(px(8.0))
+                .py(px(2.5))
+                .rounded(px(SHAPE_SM))
+                .bg(theme.surface_high)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_muted)
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .child(
+                    div()
+                        .w(px(5.5))
+                        .h(px(5.5))
+                        .rounded_full()
+                        .bg(theme.text_muted)
+                        .flex_shrink_0(),
+                )
+                .child(t(lang, "未配置", "Not Configured"))
+                .into_any_element()
         };
-        let status_chip = Self::render_chip(status_label, status_fg, status_bg, false);
 
         let cmd_key = format!("env-cmd:{}", item.id);
         let cmd_copied = self.copied_key.as_deref() == Some(cmd_key.as_str());
@@ -1978,6 +2292,10 @@ impl AppsView {
                                 theme.surface_high
                             })
                             .hover(move |s| s.bg(hover_bg))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if cmd_copied {
@@ -1989,8 +2307,21 @@ impl AppsView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
                             }))
+                            .child(Self::render_icon(
+                                if cmd_copied {
+                                    IconName::Check
+                                } else {
+                                    IconName::Copy
+                                },
+                                12.0,
+                                if cmd_copied {
+                                    theme.status_healthy
+                                } else {
+                                    theme.text_secondary
+                                },
+                            ))
                             .child(if cmd_copied {
-                                t(lang, "✓ 已复制", "✓ Copied")
+                                t(lang, "已复制", "Copied")
                             } else {
                                 t(lang, "复制命令", "Copy")
                             }),
@@ -2021,6 +2352,10 @@ impl AppsView {
                                 theme.secondary_container
                             })
                             .hover(move |s| s.bg(hover_bg))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(if cmd_copied {
@@ -2032,8 +2367,21 @@ impl AppsView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
                             }))
+                            .child(Self::render_icon(
+                                if cmd_copied {
+                                    IconName::Check
+                                } else {
+                                    IconName::Copy
+                                },
+                                12.0,
+                                if cmd_copied {
+                                    theme.status_healthy
+                                } else {
+                                    theme.on_secondary_container
+                                },
+                            ))
                             .child(if cmd_copied {
-                                t(lang, "✓ 已复制命令", "✓ Command Copied")
+                                t(lang, "已复制命令", "Command Copied")
                             } else {
                                 t(lang, "复制推荐命令", "Copy Command")
                             }),
@@ -2051,6 +2399,10 @@ impl AppsView {
                                 theme.surface_high
                             })
                             .hover(move |s| s.bg(hover_bg))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(if docs_copied {
@@ -2062,8 +2414,21 @@ impl AppsView {
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.copy_with_feedback(docs_key.clone(), docs_url.clone(), cx);
                             }))
+                            .child(Self::render_icon(
+                                if docs_copied {
+                                    IconName::Check
+                                } else {
+                                    IconName::Copy
+                                },
+                                12.0,
+                                if docs_copied {
+                                    theme.status_healthy
+                                } else {
+                                    theme.text_secondary
+                                },
+                            ))
                             .child(if docs_copied {
-                                t(lang, "✓ 已复制链接", "✓ URL Copied")
+                                t(lang, "已复制链接", "URL Copied")
                             } else {
                                 t(lang, "复制文档链接", "Copy Docs URL")
                             }),
@@ -2072,12 +2437,17 @@ impl AppsView {
             }
         };
 
+        let card_hover_border = theme.border_strong;
         let mut card = div()
+            .id(("env-setup-card", idx))
             .flex_1()
             .min_w_0()
             .p(px(density.card_pad()))
             .rounded(px(SHAPE_MD))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .hover(move |s| s.border_color(card_hover_border))
             .flex()
             .flex_col()
             .justify_between()
@@ -2134,6 +2504,8 @@ impl AppsView {
                     .p(px(8.5))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .font_family(mono_font_family())
                     .text_size(px(11.5))
                     .text_color(theme.text_secondary)
@@ -2253,8 +2625,11 @@ impl AppsView {
                 .child(
                     div()
                         .flex_1()
+                        .p(px(20.0))
                         .rounded(px(SHAPE_LG))
                         .bg(theme.surface_container)
+                        .border_1()
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_col()
                         .items_center()
@@ -2265,6 +2640,7 @@ impl AppsView {
                                 .text_size(px(13.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
+                                .text_center()
                                 .child(if env_loading {
                                     t(
                                         lang,
@@ -2322,12 +2698,39 @@ impl AppsView {
             }
 
             let group_ready = group_items.iter().filter(|i| i.installed).count();
+            let (cat_icon, cat_fg, cat_bg) = match category {
+                EnvCategory::SystemEssentials => {
+                    (IconName::Settings, theme.cpu_blue, theme.cpu_blue_fill)
+                }
+                EnvCategory::LanguageRuntimes => (
+                    IconName::Terminal,
+                    theme.gpu_emerald,
+                    theme.gpu_emerald_fill,
+                ),
+                EnvCategory::FrameworksGuided => {
+                    (IconName::Package, theme.mem_violet, theme.mem_violet_fill)
+                }
+            };
             let mut section = div().flex().flex_col().gap(px(10.0)).child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .gap(px(8.0))
+                    .child(
+                        div()
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(6.0))
+                            .bg(cat_bg)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .flex_shrink_0()
+                            .child(Self::render_icon(cat_icon, 12.0, cat_fg)),
+                    )
                     .child(
                         div()
                             .text_size(px(13.5))
@@ -2357,6 +2760,33 @@ impl AppsView {
             }
 
             scroll_body = scroll_body.child(section);
+        }
+
+        if global_idx == 0 {
+            scroll_body = scroll_body.child(
+                div()
+                    .p(px(24.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(theme.text_muted)
+                            .text_center()
+                            .child(t(
+                                lang,
+                                "没有匹配当前搜索的环境项",
+                                "No environments match the current search",
+                            )),
+                    ),
+            );
         }
 
         div()
@@ -2506,11 +2936,15 @@ impl AppsView {
             filter_chips = filter_chips.child(chip.child(SharedString::from(label)));
         }
 
+        let clear_hover_border = theme.border_strong;
+        let clear_hover_fg = theme.text_primary;
         let mut clear_btn = div()
             .id("tasks-clear-done-btn")
             .px(px(10.0))
             .py(px(4.5))
             .rounded_full()
+            .border_1()
+            .border_color(theme.border_subtle)
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .whitespace_nowrap()
@@ -2528,7 +2962,11 @@ impl AppsView {
         if completed_count > 0 {
             clear_btn = clear_btn
                 .cursor_pointer()
-                .hover(move |s| s.bg(clear_hover))
+                .hover(move |s| {
+                    s.bg(clear_hover)
+                        .border_color(clear_hover_border)
+                        .text_color(clear_hover_fg)
+                })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.telemetry.update(cx, |state, cx| {
                         state.clear_completed_tasks(cx);
@@ -2579,28 +3017,35 @@ impl AppsView {
             };
             left_scroll = left_scroll.child(
                 div()
-                    .p(px(16.0))
+                    .p(px(18.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
+                    .items_center()
+                    .justify_center()
                     .gap(px(4.0))
                     .child(
                         div()
                             .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
+                            .text_center()
                             .child(empty_title),
                     )
                     .child(
                         div()
                             .text_size(px(12.0))
                             .text_color(theme.text_muted)
+                            .text_center()
                             .child(empty_hint),
                     ),
             );
         } else {
             let card_hover = theme.surface_high;
+            let card_hover_border = theme.border_strong;
             let cancel_hover = theme.status_critical_bg;
 
             for task in &filtered_tasks {
@@ -2615,29 +3060,6 @@ impl AppsView {
                         t(lang, "环境", "Env"),
                         theme.mem_violet,
                         theme.mem_violet_fill,
-                    ),
-                };
-
-                let (phase_label, phase_fg, phase_bg) = match task.phase {
-                    TaskPhase::Running => (
-                        t(lang, "运行中", "Running"),
-                        theme.accent,
-                        theme.cpu_blue_fill,
-                    ),
-                    TaskPhase::Succeeded => (
-                        t(lang, "✓ 完成", "✓ Done"),
-                        theme.status_healthy,
-                        theme.status_healthy_bg,
-                    ),
-                    TaskPhase::Failed => (
-                        t(lang, "✕ 失败", "✕ Failed"),
-                        theme.status_critical,
-                        theme.err_container,
-                    ),
-                    TaskPhase::Cancelled => (
-                        t(lang, "⏹ 已取消", "⏹ Cancelled"),
-                        theme.text_muted,
-                        theme.surface_high,
                     ),
                 };
 
@@ -2658,7 +3080,7 @@ impl AppsView {
                             .flex_row()
                             .items_center()
                             .gap(px(6.0))
-                            .child(Self::render_chip(phase_label, phase_fg, phase_bg, false))
+                            .child(Self::render_task_phase_chip(task.phase, lang, theme))
                             .child(
                                 div()
                                     .font_family(mono_font_family())
@@ -2674,15 +3096,18 @@ impl AppsView {
                     );
 
                 if task.phase == TaskPhase::Running {
+                    let cancel_hover_border = theme.danger;
                     bottom_row = bottom_row.child(
                         div()
                             .id(("task-card-cancel-btn", task_id as usize))
                             .px(px(9.0))
                             .py(px(3.0))
                             .rounded_full()
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .cursor_pointer()
                             .bg(theme.err_container)
-                            .hover(move |s| s.bg(cancel_hover))
+                            .hover(move |s| s.bg(cancel_hover).border_color(cancel_hover_border))
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.danger)
@@ -2699,8 +3124,16 @@ impl AppsView {
 
                 let mut card = div()
                     .id(("task-history-card", task_id as usize))
+                    .relative()
                     .p(px(11.0))
+                    .pl(px(if is_selected { 14.0 } else { 11.0 }))
                     .rounded(px(SHAPE_MD))
+                    .border_1()
+                    .border_color(if is_selected {
+                        theme.border_strong
+                    } else {
+                        theme.border_subtle
+                    })
                     .cursor_pointer()
                     .bg(if is_selected {
                         theme.secondary_container
@@ -2715,8 +3148,19 @@ impl AppsView {
                         cx.notify();
                     }));
 
-                if !is_selected {
-                    card = card.hover(move |s| s.bg(card_hover));
+                if is_selected {
+                    card = card.child(
+                        div()
+                            .absolute()
+                            .left(px(4.0))
+                            .top(px(10.0))
+                            .bottom(px(10.0))
+                            .w(px(3.0))
+                            .rounded_full()
+                            .bg(theme.accent),
+                    );
+                } else {
+                    card = card.hover(move |s| s.bg(card_hover).border_color(card_hover_border));
                 }
 
                 card = card
@@ -2777,12 +3221,15 @@ impl AppsView {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(13.0))
                             .text_color(theme.text_muted)
                             .child(if self.managed_apps_expanded {
-                                "▾"
+                                IconName::ChevronDown
                             } else {
-                                "▸"
+                                IconName::ChevronRight
                             }),
                     )
                     .child(
@@ -2806,12 +3253,18 @@ impl AppsView {
             if managed_apps.is_empty() {
                 left_scroll = left_scroll.child(
                     div()
-                        .px(px(12.0))
-                        .py(px(10.0))
+                        .px(px(14.0))
+                        .py(px(12.0))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.surface_container)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .items_center()
+                        .justify_center()
                         .text_size(px(12.0))
                         .text_color(theme.text_muted)
+                        .text_center()
                         .child(t(
                             lang,
                             "尚未在 ~/Applications 安装任何本地 AppImage 应用",
@@ -2831,6 +3284,8 @@ impl AppsView {
                             .p(px(10.0))
                             .rounded(px(SHAPE_MD))
                             .bg(theme.surface_container)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
@@ -2888,6 +3343,10 @@ impl AppsView {
                                                 theme.surface_high
                                             })
                                             .hover(move |s| s.bg(copy_hover))
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(4.0))
                                             .text_size(px(11.5))
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(if is_copied {
@@ -2903,8 +3362,21 @@ impl AppsView {
                                                     cx,
                                                 );
                                             }))
+                                            .child(Self::render_icon(
+                                                if is_copied {
+                                                    IconName::Check
+                                                } else {
+                                                    IconName::Copy
+                                                },
+                                                11.5,
+                                                if is_copied {
+                                                    theme.status_healthy
+                                                } else {
+                                                    theme.text_secondary
+                                                },
+                                            ))
                                             .child(if is_copied {
-                                                t(lang, "✓ 已复制", "✓ Copied")
+                                                t(lang, "已复制", "Copied")
                                             } else {
                                                 t(lang, "复制路径", "Copy Path")
                                             }),
@@ -2944,31 +3416,11 @@ impl AppsView {
 
         if let Some(task) = active_task {
             let task_id = task.task_id;
-            let (dot_color, phase_label, phase_fg, phase_bg) = match task.phase {
-                TaskPhase::Running => (
-                    theme.accent,
-                    t(lang, "运行中", "Running"),
-                    theme.accent,
-                    theme.cpu_blue_fill,
-                ),
-                TaskPhase::Succeeded => (
-                    theme.status_healthy,
-                    t(lang, "✓ 完成", "✓ Done"),
-                    theme.status_healthy,
-                    theme.status_healthy_bg,
-                ),
-                TaskPhase::Failed => (
-                    theme.status_critical,
-                    t(lang, "✕ 失败", "✕ Failed"),
-                    theme.status_critical,
-                    theme.err_container,
-                ),
-                TaskPhase::Cancelled => (
-                    theme.text_muted,
-                    t(lang, "⏹ 已取消", "⏹ Cancelled"),
-                    theme.text_muted,
-                    theme.surface_high,
-                ),
+            let dot_color = match task.phase {
+                TaskPhase::Running => theme.accent,
+                TaskPhase::Succeeded => theme.status_healthy,
+                TaskPhase::Failed => theme.status_critical,
+                TaskPhase::Cancelled => theme.text_muted,
             };
 
             let elapsed =
@@ -2982,7 +3434,10 @@ impl AppsView {
                 format!("$ {}\n{}", task.command_preview, task.log_lines.join("\n"))
             };
             let cancel_hover = theme.status_critical_bg;
+            let cancel_hover_border = theme.danger;
             let copy_hover = theme.surface_highest;
+            let copy_hover_border = theme.border_strong;
+            let copy_hover_fg = theme.text_primary;
 
             let mut header_actions = div()
                 .flex_shrink_0()
@@ -2998,9 +3453,11 @@ impl AppsView {
                         .px(px(12.0))
                         .py(px(5.5))
                         .rounded_full()
+                        .border_1()
+                        .border_color(theme.border_subtle)
                         .cursor_pointer()
                         .bg(theme.err_container)
-                        .hover(move |s| s.bg(cancel_hover))
+                        .hover(move |s| s.bg(cancel_hover).border_color(cancel_hover_border))
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.danger)
@@ -3014,36 +3471,66 @@ impl AppsView {
                 );
             }
 
-            header_actions = header_actions.child(
-                div()
-                    .id(("console-copy-log-btn", task_id as usize))
-                    .px(px(12.0))
-                    .py(px(5.5))
-                    .rounded_full()
-                    .cursor_pointer()
-                    .bg(if log_copied {
-                        theme.status_healthy_bg
+            let mut copy_log_btn = div()
+                .id(("console-copy-log-btn", task_id as usize))
+                .px(px(12.0))
+                .py(px(5.5))
+                .rounded_full()
+                .border_1()
+                .border_color(if log_copied {
+                    theme.status_healthy
+                } else {
+                    theme.border_subtle
+                })
+                .cursor_pointer()
+                .bg(if log_copied {
+                    theme.status_healthy_bg
+                } else {
+                    theme.surface_high
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if log_copied {
+                    theme.status_healthy
+                } else {
+                    theme.text_secondary
+                })
+                .whitespace_nowrap()
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.copy_with_feedback(copy_log_key.clone(), full_log_text.clone(), cx);
+                }))
+                .child(Self::render_icon(
+                    if log_copied {
+                        IconName::Check
                     } else {
-                        theme.surface_high
-                    })
-                    .hover(move |s| s.bg(copy_hover))
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if log_copied {
+                        IconName::Copy
+                    },
+                    12.0,
+                    if log_copied {
                         theme.status_healthy
                     } else {
                         theme.text_secondary
-                    })
-                    .whitespace_nowrap()
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.copy_with_feedback(copy_log_key.clone(), full_log_text.clone(), cx);
-                    }))
-                    .child(if log_copied {
-                        t(lang, "✓ 已复制日志", "✓ Log Copied")
-                    } else {
-                        t(lang, "复制完整日志", "Copy Full Log")
-                    }),
-            );
+                    },
+                ))
+                .child(if log_copied {
+                    t(lang, "已复制日志", "Log Copied")
+                } else {
+                    t(lang, "复制完整日志", "Copy Full Log")
+                });
+
+            if !log_copied {
+                copy_log_btn = copy_log_btn.hover(move |s| {
+                    s.bg(copy_hover)
+                        .border_color(copy_hover_border)
+                        .text_color(copy_hover_fg)
+                });
+            }
+
+            header_actions = header_actions.child(copy_log_btn);
 
             let console_header = div()
                 .flex_shrink_0()
@@ -3070,6 +3557,11 @@ impl AppsView {
                                 .rounded_full()
                                 .bg(dot_color),
                         )
+                        .child(Self::render_icon(
+                            IconName::Terminal,
+                            14.0,
+                            theme.text_muted,
+                        ))
                         .child(
                             div()
                                 .min_w_0()
@@ -3079,7 +3571,7 @@ impl AppsView {
                                 .truncate()
                                 .child(SharedString::from(task.title.clone())),
                         )
-                        .child(Self::render_chip(phase_label, phase_fg, phase_bg, false))
+                        .child(Self::render_task_phase_chip(task.phase, lang, theme))
                         .child(Self::render_chip(
                             format!("{rel_time} · {elapsed}"),
                             theme.text_secondary,
@@ -3101,6 +3593,8 @@ impl AppsView {
                 .py(px(7.0))
                 .rounded(px(SHAPE_SM))
                 .bg(theme.stage_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
                 .font_family(mono_font_family())
                 .text_size(px(11.5))
                 .text_color(theme.accent)
@@ -3115,12 +3609,16 @@ impl AppsView {
                 .track_scroll(&self.console_scroll_handle)
                 .bg(theme.surface_lowest)
                 .rounded(px(SHAPE_MD))
-                .p(px(12.0))
+                .border_1()
+                .border_color(theme.border_subtle)
+                .px(px(12.0))
+                .py(px(10.0))
                 .font_family(mono_font_family())
                 .text_size(px(terminal_font_sz))
+                .line_height(px(terminal_font_sz + 5.5))
                 .flex()
                 .flex_col()
-                .gap(px(3.5));
+                .gap(px(4.0));
 
             if task.log_lines.is_empty() {
                 terminal_output =
@@ -3149,6 +3647,8 @@ impl AppsView {
                     .min_h_0()
                     .rounded(px(SHAPE_MD))
                     .bg(theme.surface_lowest)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .p(px(24.0))
                     .flex()
                     .flex_col()
@@ -3157,16 +3657,26 @@ impl AppsView {
                     .gap(px(6.0))
                     .child(
                         div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
                             .font_family(mono_font_family())
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
+                            .child(Self::render_icon(
+                                IconName::Terminal,
+                                14.5,
+                                theme.text_secondary,
+                            ))
                             .child(t(lang, "实时终端控制台", "Live Terminal Console")),
                     )
                     .child(
                         div()
                             .text_size(px(12.5))
                             .text_color(theme.text_muted)
+                            .text_center()
                             .child(t(
                                 lang,
                                 "发起任意应用安装或环境配置任务后，将在此实时输出完整终端日志",
@@ -3268,11 +3778,18 @@ impl AppsView {
                         if !active {
                             chip = chip.hover(move |s| s.bg(hover_bg));
                         }
-                        chip.child(if active {
-                            format!("✓ {label}")
-                        } else {
-                            label.to_string()
-                        })
+                        chip.flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.0))
+                            .when(active, |el| {
+                                el.child(Self::render_icon(
+                                    IconName::Check,
+                                    11.5,
+                                    theme.on_secondary_container,
+                                ))
+                            })
+                            .child(label)
                     }),
             );
 
@@ -3349,24 +3866,36 @@ impl AppsView {
                     .child(t(lang, "按名称", "By Name")),
             );
 
+        let refresh_hover_border = theme.border_strong;
         let refresh_btn = div()
             .id("apps-refresh-btn")
             .px(px(13.0))
             .py(px(5.5))
             .rounded_full()
+            .border_1()
+            .border_color(theme.border_subtle)
             .bg(theme.secondary_container)
             .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.5))
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.on_secondary_container)
             .whitespace_nowrap()
-            .hover(move |s| s.bg(refresh_hover))
+            .hover(move |s| s.bg(refresh_hover).border_color(refresh_hover_border))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.telemetry.update(cx, |state, cx| {
                     state.clear_uninstall_result(cx);
                     state.refresh_apps_async(cx);
                 });
             }))
+            .child(Self::render_icon(
+                IconName::RefreshCw,
+                12.0,
+                theme.on_secondary_container,
+            ))
             .child(if apps_loading {
                 t(lang, "扫描中…", "Scanning…")
             } else {
@@ -3435,6 +3964,10 @@ impl AppsView {
                 .id("apps-list-scroll")
                 .flex_1()
                 .min_h(px(180.0))
+                .p(px(20.0))
+                .rounded(px(SHAPE_MD))
+                .border_1()
+                .border_color(theme.border_subtle)
                 .flex()
                 .flex_col()
                 .items_center()
@@ -3445,6 +3978,7 @@ impl AppsView {
                         .text_size(px(13.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
+                        .text_center()
                         .child(t(
                             lang,
                             "正在扫描已安装桌面应用…",
@@ -3455,6 +3989,7 @@ impl AppsView {
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.text_muted)
+                        .text_center()
                         .child(t(
                             lang,
                             "正在检索 APT / DNF / Pacman / Flatpak / Snap / AppImage 清单",
@@ -3467,11 +4002,16 @@ impl AppsView {
                 .id("apps-list-scroll")
                 .flex_1()
                 .min_h(px(180.0))
+                .p(px(20.0))
+                .rounded(px(SHAPE_MD))
+                .border_1()
+                .border_color(theme.border_subtle)
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px(12.5))
                 .text_color(theme.text_muted)
+                .text_center()
                 .child(t(
                     lang,
                     "没有匹配当前筛选条件的应用",
@@ -3507,12 +4047,21 @@ impl AppsView {
                     };
                     let app_id = app.id.clone();
 
+                    let row_hover_border = theme.border_subtle;
                     let mut row = div()
                         .id(("apps-row", idx))
+                        .relative()
                         .h(px(54.0))
                         .flex_shrink_0()
                         .px(px(10.0))
+                        .pl(px(if is_selected { 13.0 } else { 10.0 }))
                         .rounded(px(10.0))
+                        .border_1()
+                        .border_color(if is_selected {
+                            theme.border_subtle
+                        } else {
+                            hsla(0.0, 0.0, 0.0, 0.0)
+                        })
                         .cursor_pointer()
                         .flex()
                         .flex_row()
@@ -3531,9 +4080,18 @@ impl AppsView {
                         }));
 
                     if is_selected {
-                        row = row.bg(selected_bg);
+                        row = row.bg(selected_bg).child(
+                            div()
+                                .absolute()
+                                .left(px(3.0))
+                                .top(px(12.0))
+                                .bottom(px(12.0))
+                                .w(px(3.0))
+                                .rounded_full()
+                                .bg(theme.accent),
+                        );
                     } else {
-                        row = row.hover(move |s| s.bg(hover_bg));
+                        row = row.hover(move |s| s.bg(hover_bg).border_color(row_hover_border));
                     }
 
                     let mut name_row = div()
@@ -3553,10 +4111,13 @@ impl AppsView {
                     if app.is_protected {
                         name_row = name_row.child(
                             div()
-                                .text_size(px(11.5))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(12.5))
                                 .text_color(theme.text_muted)
                                 .flex_shrink_0()
-                                .child("🛡"),
+                                .child(IconName::Shield),
                         );
                     }
 
@@ -3679,11 +4240,11 @@ impl AppsView {
         }
 
         if let Some(res) = last_result {
-            let (fg, bg, title, subtitle) = if res.success {
+            let (status_icon, fg, bg, title, subtitle) = if res.success {
                 let title = if lang.is_zh() {
-                    format!("✓ 已卸载「{}」", res.app_name)
+                    format!("已卸载「{}」", res.app_name)
                 } else {
-                    format!("✓ Uninstalled \"{}\"", res.app_name)
+                    format!("Uninstalled \"{}\"", res.app_name)
                 };
                 let subtitle = if res.removed_residuals > 0 {
                     if lang.is_zh() {
@@ -3708,6 +4269,7 @@ impl AppsView {
                     .to_string()
                 };
                 (
+                    IconName::Check,
                     theme.status_healthy,
                     theme.status_healthy_bg,
                     title,
@@ -3715,9 +4277,9 @@ impl AppsView {
                 )
             } else {
                 let title = if lang.is_zh() {
-                    format!("✕ 卸载「{}」失败", res.app_name)
+                    format!("卸载「{}」失败", res.app_name)
                 } else {
-                    format!("✕ Failed to uninstall \"{}\"", res.app_name)
+                    format!("Failed to uninstall \"{}\"", res.app_name)
                 };
                 let trimmed_output = res.output.trim();
                 let subtitle = if !trimmed_output.is_empty() {
@@ -3734,7 +4296,13 @@ impl AppsView {
                     )
                     .to_string()
                 };
-                (theme.status_critical, theme.err_container, title, subtitle)
+                (
+                    IconName::TriangleAlert,
+                    theme.status_critical,
+                    theme.err_container,
+                    title,
+                    subtitle,
+                )
             };
 
             let dismiss_hover = theme.row_hover;
@@ -3744,6 +4312,8 @@ impl AppsView {
                     .p(px(10.0))
                     .rounded(px(SHAPE_MD))
                     .bg(bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
@@ -3758,11 +4328,21 @@ impl AppsView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(fg)
-                                    .truncate()
-                                    .child(SharedString::from(title)),
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(Self::render_icon(status_icon, 13.0, fg))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(12.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(fg)
+                                            .truncate()
+                                            .child(SharedString::from(title)),
+                                    ),
                             )
                             .child(
                                 div()
@@ -3772,8 +4352,10 @@ impl AppsView {
                                     .py(px(1.5))
                                     .rounded(px(SHAPE_SM))
                                     .cursor_pointer()
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::BOLD)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(13.0))
                                     .text_color(fg)
                                     .hover(move |s| s.bg(dismiss_hover))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -3781,7 +4363,7 @@ impl AppsView {
                                             s.clear_uninstall_result(cx);
                                         });
                                     }))
-                                    .child("✕"),
+                                    .child(IconName::X),
                             ),
                     )
                     .child(
@@ -3800,7 +4382,9 @@ impl AppsView {
                     .min_h(px(160.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .p(px(16.0))
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .p(px(20.0))
                     .flex()
                     .flex_col()
                     .items_center()
@@ -3811,12 +4395,14 @@ impl AppsView {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
+                            .text_center()
                             .child(t(lang, "应用详情工作台", "App Inspector Studio")),
                     )
                     .child(
                         div()
                             .text_size(px(12.5))
                             .text_color(theme.text_muted)
+                            .text_center()
                             .child(t(
                                 lang,
                                 "在左侧选择一个应用以查看包信息、用户残留与安全卸载选项",
@@ -3862,6 +4448,8 @@ impl AppsView {
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -3910,6 +4498,8 @@ impl AppsView {
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
                     .gap(px(7.0))
@@ -3944,6 +4534,8 @@ impl AppsView {
             .p(px(12.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
             .flex()
             .flex_col()
             .gap(px(8.0))
@@ -3989,8 +4581,15 @@ impl AppsView {
                     )),
             );
         } else {
-            let mut res_list = div().flex().flex_col().gap(px(5.0));
-            for residual in &app.residuals {
+            let mut res_list = div()
+                .rounded(px(SHAPE_SM))
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .overflow_hidden()
+                .flex()
+                .flex_col();
+            for (idx, residual) in app.residuals.iter().enumerate() {
                 let path_text = residual.path.to_string_lossy().into_owned();
                 let res_size = if residual.size_bytes > 0 {
                     format_bytes(residual.size_bytes)
@@ -3999,10 +4598,11 @@ impl AppsView {
                 };
                 res_list = res_list.child(
                     div()
-                        .px(px(8.0))
-                        .py(px(5.0))
-                        .rounded(px(SHAPE_SM))
-                        .bg(theme.surface_container)
+                        .px(px(9.0))
+                        .py(px(6.0))
+                        .when(idx > 0, |el| {
+                            el.border_t_1().border_color(theme.border_subtle)
+                        })
                         .flex()
                         .flex_row()
                         .items_center()
@@ -4071,7 +4671,7 @@ impl AppsView {
                         .text_size(px(11.5))
                         .font_weight(FontWeight::BOLD)
                         .text_color(theme.on_primary_container)
-                        .child(if remove_residuals { "✓" } else { "" }),
+                        .children(remove_residuals.then_some(IconName::Check)),
                 )
                 .child(
                     div()
@@ -4100,16 +4700,22 @@ impl AppsView {
                 .rounded_full()
                 .bg(theme.surface_high)
                 .flex()
+                .flex_row()
                 .items_center()
                 .justify_center()
+                .gap(px(6.0))
                 .text_size(px(12.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_muted)
-                .child(t(
-                    lang,
-                    "🛡 系统核心组件受保护",
-                    "🛡 Protected System Component",
-                ))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(14.0))
+                        .child(IconName::Shield),
+                )
+                .child(t(lang, "系统核心组件受保护", "Protected System Component"))
                 .into_any_element()
         } else {
             let app_clone = app.clone();
@@ -4125,8 +4731,10 @@ impl AppsView {
                 .bg(theme.err_container)
                 .hover(move |s| s.bg(err_hover))
                 .flex()
+                .flex_row()
                 .items_center()
                 .justify_center()
+                .gap(px(6.0))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.danger)
@@ -4134,6 +4742,7 @@ impl AppsView {
                     this.confirm_target = Some(app_clone.clone());
                     cx.notify();
                 }))
+                .child(Self::render_icon(IconName::Trash, 14.0, theme.danger))
                 .child(if apps_loading {
                     t(lang, "正在执行操作…", "Operation in progress…")
                 } else {
@@ -4161,6 +4770,10 @@ impl AppsView {
         let (badge_label, badge_fg, badge_bg) = Self::source_badge_spec(app.source, theme);
         let app_confirm = app.clone();
         let cancel_hover = theme.surface_highest;
+        let cancel_hover_border = theme.border_strong;
+        let cancel_hover_fg = theme.text_primary;
+        let exec_hover = theme.status_critical_bg;
+        let exec_hover_border = theme.danger;
 
         let mut modal_card = div()
             .id("apps-confirm-modal-card")
@@ -4232,18 +4845,34 @@ impl AppsView {
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
                     .child(
                         div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
+                            .child(Self::render_icon(
+                                IconName::Terminal,
+                                12.0,
+                                theme.text_muted,
+                            ))
                             .child(t(lang, "执行命令预览", "Command Preview")),
                     )
                     .child(
                         div()
+                            .p(px(9.0))
+                            .rounded(px(SHAPE_SM))
+                            .bg(theme.surface_lowest)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .font_family(mono_font_family())
                             .text_size(px(12.0))
                             .font_weight(FontWeight::MEDIUM)
@@ -4300,6 +4929,8 @@ impl AppsView {
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
                     .gap(px(6.0))
@@ -4337,9 +4968,15 @@ impl AppsView {
                         .px(px(18.0))
                         .py(px(8.5))
                         .rounded_full()
+                        .border_1()
+                        .border_color(theme.border_subtle)
                         .cursor_pointer()
                         .bg(theme.surface_container)
-                        .hover(move |s| s.bg(cancel_hover))
+                        .hover(move |s| {
+                            s.bg(cancel_hover)
+                                .border_color(cancel_hover_border)
+                                .text_color(cancel_hover_fg)
+                        })
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_secondary)
@@ -4355,8 +4992,15 @@ impl AppsView {
                         .px(px(18.0))
                         .py(px(8.5))
                         .rounded_full()
+                        .border_1()
+                        .border_color(theme.border_subtle)
                         .cursor_pointer()
                         .bg(theme.err_container)
+                        .hover(move |s| s.bg(exec_hover).border_color(exec_hover_border))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.danger)
@@ -4369,6 +5013,7 @@ impl AppsView {
                             });
                             cx.notify();
                         }))
+                        .child(Self::render_icon(IconName::Trash, 13.5, theme.danger))
                         .child(t(lang, "确认卸载", "Confirm Uninstall")),
                 ),
         );

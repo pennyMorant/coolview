@@ -1,4 +1,6 @@
-use gpui_kit::{Hsla, IntoElement, PathBuilder, Point, Styled, canvas, hsla, px};
+use gpui_kit::{
+    Bounds, Hsla, IntoElement, PathBuilder, Point, Size, Styled, canvas, fill, hsla, px,
+};
 
 use crate::widgets::anim::{clip_polyline_x, downsample_for_width, paint_filled_circle};
 
@@ -23,20 +25,21 @@ pub fn mini_sparkline(
             let top: f32 = bounds.origin.y.into();
             let width: f32 = bounds.size.width.into();
             let height: f32 = bounds.size.height.into();
-            let pad_y = 3.0_f32;
-            let pad_right = 4.0_f32;
+            let pad_y = 4.5_f32.min((height * 0.22).max(2.0));
+            let pad_right = 5.0_f32.min((width * 0.15).max(2.0));
             let usable_w = (width - pad_right).max(1.0);
-            let usable_h = (height - pad_y * 2.0).max(1.0);
-            let baseline_y = top + height - pad_y;
+            let baseline_y = (top + height - pad_y).round();
+            let usable_h = (baseline_y - (top + pad_y)).max(1.0);
 
-            // Subtle baseline track so idle cards still read as live telemetry instruments.
-            let mut base_builder = PathBuilder::stroke(px(1.0));
-            base_builder.move_to(Point::new(px(left), px(baseline_y)));
-            base_builder.line_to(Point::new(px(left + usable_w), px(baseline_y)));
-            if let Ok(path) = base_builder.build() {
-                let track_col = hsla(stroke_color.h, stroke_color.s, stroke_color.l, 0.14);
-                window.paint_path(path, track_col);
-            }
+            // Pixel-snapped 1px hairline baseline track so idle cards still read as live instruments.
+            let track_col = hsla(stroke_color.h, stroke_color.s, stroke_color.l, 0.14);
+            window.paint_quad(fill(
+                Bounds::new(
+                    Point::new(px(left.round()), px(baseline_y)),
+                    Size::new(px(usable_w.round().max(1.0)), px(1.0)),
+                ),
+                track_col,
+            ));
 
             let effective_values: Vec<f32> = if values.len() >= 2 {
                 values.clone()
@@ -69,16 +72,15 @@ pub fn mini_sparkline(
                 return;
             }
 
-            // Area fill
+            // Area fill anchored cleanly to the pixel-snapped baseline
             let mut fill_builder = PathBuilder::fill();
             let first = smooth_pts[0];
             let last = *smooth_pts.last().unwrap();
-            let bottom_y = top + height;
-            fill_builder.move_to(Point::new(px(first.0), px(bottom_y)));
+            fill_builder.move_to(Point::new(px(first.0), px(baseline_y)));
             for &(x, y) in &smooth_pts {
                 fill_builder.line_to(Point::new(px(x), px(y)));
             }
-            fill_builder.line_to(Point::new(px(last.0), px(bottom_y)));
+            fill_builder.line_to(Point::new(px(last.0), px(baseline_y)));
             fill_builder.close();
             if let Ok(path) = fill_builder.build() {
                 window.paint_path(path, fill_color);
@@ -94,10 +96,17 @@ pub fn mini_sparkline(
                 window.paint_path(path, stroke_color);
             }
 
-            // Crisp 2.4px live right-edge endpoint dot + subtle soft halo
-            let halo_color = hsla(stroke_color.h, stroke_color.s, stroke_color.l, 0.20);
-            paint_filled_circle(window, last.0, last.1, 4.0, 10, halo_color);
-            paint_filled_circle(window, last.0, last.1, 2.4, 12, stroke_color);
+            // Crisp 2.5px glowing live leading-edge beacon matching the main oscilloscope language
+            let halo_color = hsla(stroke_color.h, stroke_color.s, stroke_color.l, 0.22);
+            let center_highlight = hsla(
+                stroke_color.h,
+                (stroke_color.s * 0.32).clamp(0.0, 1.0),
+                0.97,
+                0.92,
+            );
+            paint_filled_circle(window, last.0, last.1, 4.2, 12, halo_color);
+            paint_filled_circle(window, last.0, last.1, 2.5, 12, stroke_color);
+            paint_filled_circle(window, last.0, last.1, 1.1, 10, center_highlight);
         },
     )
     .w_full()

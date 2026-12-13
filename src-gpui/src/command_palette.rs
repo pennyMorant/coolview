@@ -4,12 +4,13 @@ use coolview_app::{ActivePage, AppLanguage};
 use gpui_kit::{
     Animation, AnimationExt, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
     StatefulInteractiveElement, Styled,
+    assets::IconName,
     component::input::{Input, InputState},
     div, px,
 };
 
 use crate::i18n::t;
-use crate::theme::{SHAPE_MD, SHAPE_XL, SHAPE_XS, ThemePalette};
+use crate::theme::{SHAPE_MD, SHAPE_SM, SHAPE_XL, SHAPE_XS, ThemePalette, mono_font_family};
 use crate::widgets::anim::cubic_ease_out;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +27,7 @@ pub enum PaletteCommand {
 #[derive(Debug, Clone)]
 pub struct PaletteActionItem {
     pub id: &'static str,
+    pub icon: IconName,
     pub title: &'static str,
     pub subtitle: &'static str,
     pub shortcut: &'static str,
@@ -36,6 +38,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
     vec![
         PaletteActionItem {
             id: "cmd-nav-processes",
+            icon: IconName::Layers,
             title: t(lang, "跳转到：进程矩阵", "Go to: Processes"),
             subtitle: t(
                 lang,
@@ -47,6 +50,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-nav-performance",
+            icon: IconName::Activity,
             title: t(lang, "跳转到：硬件透视", "Go to: Hardware Lens"),
             subtitle: t(
                 lang,
@@ -58,6 +62,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-nav-system-info",
+            icon: IconName::Cpu,
             title: t(lang, "跳转到：整机与温控", "Go to: System & Thermals"),
             subtitle: t(
                 lang,
@@ -69,17 +74,19 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-nav-apps",
-            title: t(lang, "跳转到：应用卸载", "Go to: Apps"),
+            icon: IconName::Package,
+            title: t(lang, "跳转到：应用中心", "Go to: App Center"),
             subtitle: t(
                 lang,
-                "浏览已安装应用、一键卸载并清理残留配置与缓存",
-                "Browse installed apps, uninstall cleanly, and remove residuals",
+                "应用商店一键安装、开发环境配置与已安装应用卸载",
+                "App store, dev environment setup, and installed app manager",
             ),
             shortcut: "4",
             command: PaletteCommand::Navigate(ActivePage::Apps),
         },
         PaletteActionItem {
             id: "cmd-nav-services",
+            icon: IconName::ServerCog,
             title: t(lang, "跳转到：系统服务", "Go to: Services"),
             subtitle: t(
                 lang,
@@ -91,6 +98,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-nav-diagnostics",
+            icon: IconName::Network,
             title: t(lang, "跳转到：连接与诊断", "Go to: Diagnostics"),
             subtitle: t(
                 lang,
@@ -102,6 +110,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-toggle-freeze",
+            icon: IconName::Pause,
             title: t(
                 lang,
                 "切换 LIVE / FROZEN 排序冻结",
@@ -117,6 +126,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-filter-containers",
+            icon: IconName::Box,
             title: t(
                 lang,
                 "仅筛选 Flatpak 与容器进程",
@@ -132,6 +142,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-port-diagnostics",
+            icon: IconName::Search,
             title: t(
                 lang,
                 "端口反查诊断 (:port)",
@@ -147,6 +158,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-toggle-theme",
+            icon: IconName::Sun,
             title: t(lang, "切换深色 / 浅色外观主题", "Toggle Dark / Light Theme"),
             subtitle: t(
                 lang,
@@ -158,6 +170,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-check-updates",
+            icon: IconName::CircleArrowUp,
             title: t(
                 lang,
                 "检查软件更新 (Stable / Preview 双通道)",
@@ -173,6 +186,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
         },
         PaletteActionItem {
             id: "cmd-open-settings",
+            icon: IconName::Settings,
             title: t(
                 lang,
                 "打开偏好设置 (语言 / 采样率 / 渲染帧率)",
@@ -264,6 +278,16 @@ where
                         .gap(px(8.0))
                         .child(
                             div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(14.5))
+                                .text_color(theme.text_muted)
+                                .child(IconName::Search),
+                        )
+                        .child(
+                            div()
                                 .flex_1()
                                 .min_w_0()
                                 .child(Input::new(palette_input).appearance(false)),
@@ -275,7 +299,10 @@ where
                                 .py(px(2.0))
                                 .rounded(px(SHAPE_XS))
                                 .bg(theme.surface_low)
-                                .text_size(px(10.0))
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .font_family(mono_font_family())
+                                .text_size(px(11.0))
                                 .text_color(theme.text_muted)
                                 .child("ESC"),
                         ),
@@ -290,25 +317,79 @@ where
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
+                        .children(items.is_empty().then(|| {
+                            div()
+                                .id("command-palette-empty")
+                                .w_full()
+                                .py(px(28.0))
+                                .px(px(16.0))
+                                .flex()
+                                .flex_col()
+                                .items_center()
+                                .justify_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .w(px(34.0))
+                                        .h(px(34.0))
+                                        .rounded_full()
+                                        .bg(theme.surface_container)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(16.0))
+                                        .text_color(theme.text_muted)
+                                        .child(IconName::Search),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_secondary)
+                                        .child(t(lang, "未找到匹配指令", "No matching commands")),
+                                )
+                        }))
                         .children(items.into_iter().map(|item| {
                             let cmd = item.command.clone();
                             let on_select = on_select.clone();
                             let hover_bg = theme.surface_highest;
+                            let hover_border = theme.border_subtle;
+                            let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
                             div()
                                 .id(item.id)
                                 .px(px(12.0))
                                 .py(px(9.0))
                                 .rounded(px(SHAPE_MD))
+                                .border_1()
+                                .border_color(transparent)
                                 .cursor_pointer()
-                                .hover(move |s| s.bg(hover_bg))
+                                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(8.0))
+                                .gap(px(10.0))
                                 .on_click(move |_ev, window, cx| {
                                     on_select(cmd.clone(), window, cx);
                                 })
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .w(px(26.0))
+                                        .h(px(26.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(theme.surface_container)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(14.0))
+                                        .text_color(theme.accent)
+                                        .child(item.icon),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
@@ -318,7 +399,7 @@ where
                                         .gap(px(2.0))
                                         .child(
                                             div()
-                                                .text_size(px(13.0))
+                                                .text_size(px(13.5))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.text_primary)
                                                 .truncate()
@@ -326,7 +407,7 @@ where
                                         )
                                         .child(
                                             div()
-                                                .text_size(px(11.0))
+                                                .text_size(px(11.5))
                                                 .text_color(theme.text_muted)
                                                 .truncate()
                                                 .child(item.subtitle),
@@ -339,11 +420,85 @@ where
                                         .py(px(2.0))
                                         .rounded(px(SHAPE_XS))
                                         .bg(theme.surface_container)
-                                        .text_size(px(10.0))
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .font_family(mono_font_family())
+                                        .text_size(px(11.0))
                                         .text_color(theme.text_secondary)
                                         .child(item.shortcut),
                                 )
                         })),
+                )
+                // Subtle bottom keyboard-hint footer bar
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .pt(px(8.0))
+                        .border_t_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(12.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(
+                                            div()
+                                                .px(px(5.5))
+                                                .py(px(1.5))
+                                                .rounded(px(SHAPE_XS))
+                                                .bg(theme.surface_container)
+                                                .border_1()
+                                                .border_color(theme.border_subtle)
+                                                .font_family(mono_font_family())
+                                                .text_size(px(10.5))
+                                                .text_color(theme.text_secondary)
+                                                .child("Enter"),
+                                        )
+                                        .child(t(lang, "执行选中", "Select")),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(
+                                            div()
+                                                .px(px(5.5))
+                                                .py(px(1.5))
+                                                .rounded(px(SHAPE_XS))
+                                                .bg(theme.surface_container)
+                                                .border_1()
+                                                .border_color(theme.border_subtle)
+                                                .font_family(mono_font_family())
+                                                .text_size(px(10.5))
+                                                .text_color(theme.text_secondary)
+                                                .child("ESC"),
+                                        )
+                                        .child(t(lang, "关闭面板", "Close")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font_family())
+                                .text_size(px(10.5))
+                                .text_color(theme.text_muted)
+                                .child("Ctrl+K"),
+                        ),
                 )
                 .with_animation(
                     "command-palette-entrance",

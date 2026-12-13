@@ -3,7 +3,7 @@ use coolview_core::model::{ServiceScope, StartupEntry, SystemdUnit};
 use coolview_view_logic::format_bytes;
 use gpui_kit::{
     Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, assets::IconName, div, px,
 };
 
 use crate::i18n::t;
@@ -46,10 +46,29 @@ impl ServicesView {
         cx.notify();
     }
 
+    fn render_header_badge(icon: IconName, fg: Hsla, bg: Hsla) -> impl IntoElement {
+        div()
+            .w(px(22.0))
+            .h(px(22.0))
+            .rounded(px(SHAPE_SM))
+            .bg(bg)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.5))
+            .text_color(fg)
+            .flex_shrink_0()
+            .child(icon)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_kpi_card(
         label: &'static str,
         value: String,
         value_color: Hsla,
+        icon: IconName,
+        icon_fg: Hsla,
+        icon_bg: Hsla,
         density: UiDensity,
         theme: &ThemePalette,
     ) -> impl IntoElement {
@@ -58,22 +77,50 @@ impl ServicesView {
             UiDensity::Standard => 20.5,
             UiDensity::Spacious => 22.0,
         };
+        let hover_border = theme.border_strong;
         div()
             .flex_1()
             .min_w_0()
             .p(px(density.card_pad()))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .hover(move |s| s.border_color(hover_border))
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(px(6.0))
             .child(
                 div()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(label),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .w(px(20.0))
+                            .h(px(20.0))
+                            .rounded(px(SHAPE_SM))
+                            .bg(icon_bg)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.5))
+                            .text_color(icon_fg)
+                            .flex_shrink_0()
+                            .child(icon),
+                    ),
             )
             .child(
                 div()
@@ -97,10 +144,14 @@ impl ServicesView {
         lang: AppLanguage,
         theme: &ThemePalette,
     ) -> impl IntoElement {
-        let failed_color = if failed_units > 0 {
-            theme.status_critical
+        let (failed_color, failed_icon_fg, failed_icon_bg) = if failed_units > 0 {
+            (
+                theme.status_critical,
+                theme.status_critical,
+                theme.err_container,
+            )
         } else {
-            theme.text_primary
+            (theme.text_primary, theme.text_muted, theme.surface_high)
         };
         div()
             .flex_shrink_0()
@@ -111,6 +162,9 @@ impl ServicesView {
                 t(lang, "服务单元总数", "Total Units"),
                 total_units.to_string(),
                 theme.text_primary,
+                IconName::ServerCog,
+                theme.accent,
+                theme.primary_container,
                 density,
                 theme,
             ))
@@ -118,6 +172,9 @@ impl ServicesView {
                 t(lang, "运行中", "Active"),
                 active_units.to_string(),
                 theme.status_healthy,
+                IconName::Play,
+                theme.status_healthy,
+                theme.status_healthy_bg,
                 density,
                 theme,
             ))
@@ -125,6 +182,9 @@ impl ServicesView {
                 t(lang, "异常失败", "Failed"),
                 failed_units.to_string(),
                 failed_color,
+                IconName::TriangleAlert,
+                failed_icon_fg,
+                failed_icon_bg,
                 density,
                 theme,
             ))
@@ -132,9 +192,57 @@ impl ServicesView {
                 t(lang, "开机自启", "Autostart"),
                 format!("{enabled_startups} / {total_startups}"),
                 theme.accent,
+                IconName::Zap,
+                theme.accent,
+                theme.primary_container,
                 density,
                 theme,
             ))
+    }
+
+    fn render_empty_state(
+        id: &'static str,
+        icon: IconName,
+        message: &'static str,
+        bg: Hsla,
+        theme: &ThemePalette,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .flex_1()
+            .min_h_0()
+            .rounded(px(SHAPE_MD))
+            .bg(bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .p(px(24.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w(px(36.0))
+                    .h(px(36.0))
+                    .rounded_full()
+                    .bg(theme.surface_high)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(16.0))
+                    .text_color(theme.text_muted)
+                    .child(icon),
+            )
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_muted)
+                    .child(message),
+            )
     }
 
     fn render_filter_chips(
@@ -151,6 +259,7 @@ impl ServicesView {
         ];
         let current = self.unit_filter;
         let hover_bg = theme.surface_high;
+        let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
         div()
             .flex()
@@ -169,6 +278,12 @@ impl ServicesView {
                             .px(px(10.0))
                             .py(px(4.5))
                             .rounded(px(SHAPE_SM))
+                            .border_1()
+                            .border_color(if active {
+                                transparent
+                            } else {
+                                theme.border_subtle
+                            })
                             .cursor_pointer()
                             .text_size(px(12.0))
                             .whitespace_nowrap()
@@ -196,11 +311,7 @@ impl ServicesView {
                             chip = chip.hover(move |s| s.bg(hover_bg));
                         }
 
-                        chip.child(if active {
-                            format!("✓ {label}")
-                        } else {
-                            label.to_string()
-                        })
+                        chip.child(label)
                     }),
             )
     }
@@ -214,11 +325,15 @@ impl ServicesView {
         let hover_bg = theme.surface_highest;
         div()
             .id("svc-refresh-btn")
-            .px(px(13.0))
+            .px(px(12.0))
             .py(px(5.0))
             .rounded_full()
             .bg(theme.secondary_container)
             .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.0))
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.on_secondary_container)
@@ -230,6 +345,14 @@ impl ServicesView {
                     cx.notify();
                 });
             }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .child(IconName::RefreshCw),
+            )
             .child(t(lang, "刷新列表", "Refresh"))
     }
 
@@ -244,6 +367,66 @@ impl ServicesView {
     ) -> impl IntoElement + use<> {
         let count = units.len();
         let hover_bg = theme.row_hover;
+        let hover_border = theme.border_subtle;
+        let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
+        let mono_font = mono_font_family();
+
+        let start_border = gpui_kit::hsla(
+            theme.status_healthy.h,
+            theme.status_healthy.s,
+            theme.status_healthy.l,
+            if theme.is_dark { 0.22 } else { 0.18 },
+        );
+        let start_hover_bg = gpui_kit::hsla(
+            theme.status_healthy.h,
+            theme.status_healthy.s,
+            theme.status_healthy.l,
+            if theme.is_dark { 0.28 } else { 0.16 },
+        );
+        let start_hover_border = gpui_kit::hsla(
+            theme.status_healthy.h,
+            theme.status_healthy.s,
+            theme.status_healthy.l,
+            if theme.is_dark { 0.45 } else { 0.35 },
+        );
+
+        let restart_border = gpui_kit::hsla(
+            theme.accent.h,
+            theme.accent.s,
+            theme.accent.l,
+            if theme.is_dark { 0.22 } else { 0.18 },
+        );
+        let restart_hover_bg = gpui_kit::hsla(
+            theme.accent.h,
+            theme.accent.s,
+            theme.accent.l,
+            if theme.is_dark { 0.28 } else { 0.16 },
+        );
+        let restart_hover_border = gpui_kit::hsla(
+            theme.accent.h,
+            theme.accent.s,
+            theme.accent.l,
+            if theme.is_dark { 0.45 } else { 0.35 },
+        );
+
+        let stop_border = gpui_kit::hsla(
+            theme.danger.h,
+            theme.danger.s,
+            theme.danger.l,
+            if theme.is_dark { 0.22 } else { 0.18 },
+        );
+        let stop_hover_bg = gpui_kit::hsla(
+            theme.danger.h,
+            theme.danger.s,
+            theme.danger.l,
+            if theme.is_dark { 0.28 } else { 0.16 },
+        );
+        let stop_hover_border = gpui_kit::hsla(
+            theme.danger.h,
+            theme.danger.s,
+            theme.danger.l,
+            if theme.is_dark { 0.45 } else { 0.35 },
+        );
 
         let mut top_bar = div()
             .flex()
@@ -256,13 +439,25 @@ impl ServicesView {
         if show_header_title {
             top_bar = top_bar.child(
                 div()
-                    .text_size(px(14.5))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(theme.text_primary)
-                    .child(format!(
-                        "{} ({count})",
-                        t(lang, "systemd 服务", "systemd Services")
-                    )),
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(Self::render_header_badge(
+                        IconName::ServerCog,
+                        theme.accent,
+                        theme.primary_container,
+                    ))
+                    .child(
+                        div()
+                            .text_size(px(14.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .child(format!(
+                                "{} ({count})",
+                                t(lang, "systemd 服务", "systemd Services")
+                            )),
+                    ),
             );
         }
 
@@ -293,28 +488,35 @@ impl ServicesView {
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.text_muted)
-            .child(div().flex_1().min_w_0().child(t(
-                lang,
-                "服务单元与状态",
-                "Service Unit & Status",
-            )))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(t(lang, "服务单元", "Service Unit")),
+            )
+            .child(
+                div()
+                    .w(px(128.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .child(t(lang, "状态", "Status")),
+            )
             .child(div().flex_shrink_0().child(t(lang, "快捷操作", "Actions")));
 
         let list_body = if units.is_empty() {
-            div()
-                .id("services-list-scroll")
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.5))
-                .text_color(theme.text_muted)
-                .child(t(
+            Self::render_empty_state(
+                "services-list-scroll",
+                IconName::ServerCog,
+                t(
                     lang,
                     "没有匹配的 systemd 服务单元",
                     "No matching systemd units",
-                ))
+                ),
+                theme.surface_container,
+                theme,
+            )
+            .into_any_element()
         } else {
             div()
                 .id("services-list-scroll")
@@ -343,6 +545,72 @@ impl ServicesView {
                     let unit_name_restart = unit.name.clone();
                     let scope = unit.scope;
 
+                    let mut title_row = div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .truncate()
+                                .child(SharedString::from(unit.name.clone())),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(6.0))
+                                .py(px(1.5))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_container)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .font_family(mono_font)
+                                .text_size(px(11.0))
+                                .text_color(theme.text_muted)
+                                .whitespace_nowrap()
+                                .child(scope_label),
+                        );
+
+                    if let Some(pid) = unit.main_pid {
+                        title_row = title_row.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(6.0))
+                                .py(px(1.5))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_container)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .font_family(mono_font)
+                                .text_size(px(11.0))
+                                .text_color(theme.text_secondary)
+                                .whitespace_nowrap()
+                                .child(format!("PID {pid}")),
+                        );
+                    }
+
+                    if let Some(mem) = unit.memory_bytes {
+                        title_row = title_row.child(
+                            div()
+                                .flex_shrink_0()
+                                .px(px(6.0))
+                                .py(px(1.5))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_container)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .font_family(mono_font)
+                                .text_size(px(11.0))
+                                .text_color(theme.text_secondary)
+                                .whitespace_nowrap()
+                                .child(format!("{} {}", t(lang, "内存", "Mem"), format_bytes(mem))),
+                        );
+                    }
+
                     div()
                         .min_h(px(36.0))
                         .flex_shrink_0()
@@ -353,7 +621,9 @@ impl ServicesView {
                         .px(px(12.0))
                         .py(px(6.0))
                         .rounded(px(10.0))
-                        .hover(move |s| s.bg(hover_bg))
+                        .border_1()
+                        .border_color(transparent)
+                        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                         .gap(px(10.0))
                         .child(
                             div()
@@ -362,65 +632,36 @@ impl ServicesView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(2.0))
+                                .child(title_row)
                                 .child(
                                     div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .text_size(px(13.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .truncate()
-                                                .child(SharedString::from(unit.name.clone())),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .px(px(6.0))
-                                                .py(px(1.5))
-                                                .rounded(px(SHAPE_SM))
-                                                .bg(theme.surface_container)
-                                                .text_size(px(11.5))
-                                                .text_color(theme.text_muted)
-                                                .whitespace_nowrap()
-                                                .child(scope_label),
-                                        )
-                                        .child(
-                                            div()
-                                                .flex_shrink_0()
-                                                .px(px(6.0))
-                                                .py(px(1.5))
-                                                .rounded(px(SHAPE_SM))
-                                                .bg(status_bg)
-                                                .text_size(px(11.5))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(status_fg)
-                                                .whitespace_nowrap()
-                                                .child(format!(
-                                                    "{} ({})",
-                                                    unit.active_state, unit.sub_state
-                                                )),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
+                                        .text_size(px(12.0))
                                         .text_color(theme.text_muted)
                                         .truncate()
+                                        .child(SharedString::from(unit.description)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .w(px(128.0))
+                                .flex_shrink_0()
+                                .flex()
+                                .justify_end()
+                                .child(
+                                    div()
+                                        .max_w_full()
+                                        .px(px(7.0))
+                                        .py(px(2.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(status_bg)
+                                        .font_family(mono_font)
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(status_fg)
+                                        .truncate()
                                         .child(format!(
-                                            "{}{}",
-                                            unit.description,
-                                            unit.memory_bytes
-                                                .map(|m| format!(
-                                                    " · {} {}",
-                                                    t(lang, "内存", "Mem"),
-                                                    format_bytes(m)
-                                                ))
-                                                .unwrap_or_default()
+                                            "{} ({})",
+                                            unit.active_state, unit.sub_state
                                         )),
                                 ),
                         )
@@ -429,19 +670,29 @@ impl ServicesView {
                                 .flex_shrink_0()
                                 .flex()
                                 .flex_row()
+                                .items_center()
                                 .gap(px(5.0))
                                 .child(
                                     div()
                                         .id(("svc-start", idx))
-                                        .px(px(10.0))
+                                        .px(px(9.0))
                                         .py(px(4.0))
                                         .rounded_full()
                                         .bg(theme.status_healthy_bg)
+                                        .border_1()
+                                        .border_color(start_border)
                                         .cursor_pointer()
-                                        .text_size(px(12.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.status_healthy)
                                         .whitespace_nowrap()
+                                        .hover(move |s| {
+                                            s.bg(start_hover_bg).border_color(start_hover_border)
+                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.telemetry.update(cx, |s, cx| {
                                                 s.control_service(
@@ -452,20 +703,38 @@ impl ServicesView {
                                                 );
                                             });
                                         }))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(11.0))
+                                                .child(IconName::Play),
+                                        )
                                         .child(t(lang, "启动", "Start")),
                                 )
                                 .child(
                                     div()
                                         .id(("svc-restart", idx))
-                                        .px(px(10.0))
+                                        .px(px(9.0))
                                         .py(px(4.0))
                                         .rounded_full()
                                         .bg(theme.primary_container)
+                                        .border_1()
+                                        .border_color(restart_border)
                                         .cursor_pointer()
-                                        .text_size(px(12.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.on_primary_container)
                                         .whitespace_nowrap()
+                                        .hover(move |s| {
+                                            s.bg(restart_hover_bg)
+                                                .border_color(restart_hover_border)
+                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.telemetry.update(cx, |s, cx| {
                                                 s.control_service(
@@ -476,20 +745,37 @@ impl ServicesView {
                                                 );
                                             });
                                         }))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(11.0))
+                                                .child(IconName::RefreshCw),
+                                        )
                                         .child(t(lang, "重启", "Restart")),
                                 )
                                 .child(
                                     div()
                                         .id(("svc-stop", idx))
-                                        .px(px(10.0))
+                                        .px(px(9.0))
                                         .py(px(4.0))
                                         .rounded_full()
                                         .bg(theme.err_container)
+                                        .border_1()
+                                        .border_color(stop_border)
                                         .cursor_pointer()
-                                        .text_size(px(12.0))
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.danger)
                                         .whitespace_nowrap()
+                                        .hover(move |s| {
+                                            s.bg(stop_hover_bg).border_color(stop_hover_border)
+                                        })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.telemetry.update(cx, |s, cx| {
                                                 s.control_service(
@@ -500,10 +786,19 @@ impl ServicesView {
                                                 );
                                             });
                                         }))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(11.0))
+                                                .child(IconName::Pause),
+                                        )
                                         .child(t(lang, "停止", "Stop")),
                                 ),
                         )
                 }))
+                .into_any_element()
         };
 
         div()
@@ -563,16 +858,31 @@ impl ServicesView {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join(" · ");
+            let failed_border = gpui_kit::hsla(
+                theme.status_critical.h,
+                theme.status_critical.s,
+                theme.status_critical.l,
+                if theme.is_dark { 0.34 } else { 0.28 },
+            );
+            let failed_hover_border = gpui_kit::hsla(
+                theme.status_critical.h,
+                theme.status_critical.s,
+                theme.status_critical.l,
+                if theme.is_dark { 0.55 } else { 0.48 },
+            );
             container = container.child(
                 div()
                     .id("svc-failed-callout")
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.err_container)
+                    .border_1()
+                    .border_color(failed_border)
                     .cursor_pointer()
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
+                    .hover(move |s| s.border_color(failed_hover_border))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.unit_filter = ServiceUnitFilter::Failed;
                         this.active_tab = ServicesTab::SystemdUnits;
@@ -586,13 +896,25 @@ impl ServicesView {
                             .justify_between()
                             .child(
                                 div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(5.5))
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.status_critical)
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.5))
+                                            .child(IconName::TriangleAlert),
+                                    )
                                     .child(if lang.is_zh() {
-                                        format!("⚠ {failed_count} 个异常失败单元")
+                                        format!("{failed_count} 个异常失败单元")
                                     } else {
-                                        format!("⚠ {failed_count} failed unit(s)")
+                                        format!("{failed_count} failed unit(s)")
                                     }),
                             )
                             .child(
@@ -620,44 +942,63 @@ impl ServicesView {
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(
                         div()
-                            .text_size(px(14.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .child(format!(
-                                "{} ({count})",
-                                t(lang, "XDG 桌面开机自启", "XDG Desktop Autostart")
-                            )),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .min_w_0()
+                            .child(Self::render_header_badge(
+                                IconName::Play,
+                                theme.status_healthy,
+                                theme.status_healthy_bg,
+                            ))
+                            .child(
+                                div()
+                                    .text_size(px(14.5))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(format!(
+                                        "{} ({count})",
+                                        t(lang, "XDG 桌面开机自启", "XDG Desktop Autostart")
+                                    )),
+                            ),
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .px(px(8.0))
                             .py(px(2.5))
                             .rounded(px(SHAPE_SM))
                             .bg(card_bg)
-                            .text_size(px(11.5))
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .font_family(mono_font_family())
+                            .text_size(px(11.0))
                             .text_color(theme.text_muted)
                             .child("autostart"),
                     ),
             );
         }
 
+        let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
         let list = if startups.is_empty() {
-            div()
-                .id("autostart-list-scroll")
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px(12.5))
-                .text_color(theme.text_muted)
-                .child(t(
+            Self::render_empty_state(
+                "autostart-list-scroll",
+                IconName::Play,
+                t(
                     lang,
                     "没有匹配的开机自启项",
                     "No matching autostart entries",
-                ))
+                ),
+                card_bg,
+                theme,
+            )
+            .into_any_element()
         } else {
             div()
                 .id("autostart-list-scroll")
@@ -678,6 +1019,9 @@ impl ServicesView {
                         .py(px(10.0))
                         .rounded(px(SHAPE_MD))
                         .bg(card_bg)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                         .child(
                             div()
                                 .flex_1()
@@ -695,7 +1039,8 @@ impl ServicesView {
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .font_family(mono_font_family())
+                                        .text_size(px(11.5))
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(format!("{} · {}", entry.exec, entry.source_path)),
@@ -727,6 +1072,7 @@ impl ServicesView {
                                 }),
                         )
                 }))
+                .into_any_element()
         };
 
         container.child(list)
@@ -875,6 +1221,7 @@ impl Render for ServicesView {
             let hover_bg = theme.row_hover;
 
             let top_bar = div()
+                .flex_shrink_0()
                 .flex()
                 .flex_row()
                 .flex_wrap()
@@ -925,11 +1272,7 @@ impl Render for ServicesView {
                             if !active {
                                 seg = seg.hover(move |s| s.bg(hover_bg));
                             }
-                            seg.child(if active {
-                                format!("✓ {label}")
-                            } else {
-                                label
-                            })
+                            seg.child(label)
                         })),
                 )
                 .child(self.render_refresh_button(lang, &theme, cx));

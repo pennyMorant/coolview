@@ -4,9 +4,9 @@ use coolview_app::{
     AppLanguage, AppSettings, BuildInfo, ChartRefreshMode, InstallKind, UpdateChannel, UpdateStatus,
 };
 use gpui_kit::{
-    App, AppContext, Context, Entity, Focusable, FontWeight, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Task,
-    Window,
+    App, AppContext, ClipboardItem, Context, Entity, Focusable, FontWeight, Hsla,
+    InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    StatefulInteractiveElement, Styled, Subscription, Task, Window,
     assets::IconName,
     component::input::{Input, InputEvent, InputState},
     div, hsla, px,
@@ -86,6 +86,36 @@ impl SettingsSection {
     }
 }
 
+const MCP_CONFIG_SNIPPET: &str = r#"{ "command": "coolview", "args": ["--mcp"] }"#;
+
+fn primary_button_hover(theme: ThemePalette) -> Hsla {
+    let mut bg = theme.primary_container;
+    bg.l = if theme.is_dark {
+        (bg.l + 0.06).min(1.0)
+    } else {
+        (bg.l - 0.05).max(0.0)
+    };
+    bg
+}
+
+fn card_hover_border(theme: ThemePalette) -> Hsla {
+    hsla(
+        theme.accent.h,
+        theme.accent.s,
+        theme.accent.l,
+        if theme.is_dark { 0.24 } else { 0.22 },
+    )
+}
+
+fn render_status_dot(color: Hsla, filled: bool) -> impl IntoElement {
+    let dot = div().flex_shrink_0().w(px(6.0)).h(px(6.0)).rounded_full();
+    if filled {
+        dot.bg(color)
+    } else {
+        dot.border_1().border_color(color)
+    }
+}
+
 fn render_toggle_switch<FToggle>(
     id: &'static str,
     enabled: bool,
@@ -105,6 +135,25 @@ where
     } else {
         theme.border_strong
     };
+    let hover_track_bg = if enabled {
+        hsla(
+            theme.accent.h,
+            theme.accent.s,
+            if theme.is_dark {
+                (theme.accent.l + 0.05).min(1.0)
+            } else {
+                (theme.accent.l - 0.05).max(0.0)
+            },
+            theme.accent.a,
+        )
+    } else {
+        theme.surface_high
+    };
+    let hover_track_border = if enabled {
+        hover_track_bg
+    } else {
+        theme.accent
+    };
 
     let switch = div()
         .id(id)
@@ -117,6 +166,7 @@ where
         .bg(track_bg)
         .border_1()
         .border_color(track_border)
+        .hover(move |s| s.bg(hover_track_bg).border_color(hover_track_border))
         .flex()
         .flex_row()
         .items_center()
@@ -146,6 +196,8 @@ pub struct SettingsView {
     token_visible: bool,
     token_saved_flash: bool,
     token_flash_task: Option<Task<()>>,
+    mcp_copied_flash: bool,
+    mcp_flash_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -206,6 +258,8 @@ impl SettingsView {
             token_visible: false,
             token_saved_flash: false,
             token_flash_task: None,
+            mcp_copied_flash: false,
+            mcp_flash_task: None,
             _subs: subs,
         }
     }
@@ -263,6 +317,20 @@ impl SettingsView {
         cx.notify();
     }
 
+    fn copy_mcp_config(&mut self, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(MCP_CONFIG_SNIPPET.to_string()));
+        self.mcp_copied_flash = true;
+        self.mcp_flash_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = this.update(cx, |view, cx| {
+                view.mcp_copied_flash = false;
+                view.mcp_flash_task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
     fn render_section_rail(
         &self,
         wide: bool,
@@ -286,7 +354,9 @@ impl SettingsView {
                 .w(px(rail_w))
                 .flex_shrink_0()
                 .h_full()
-                .p(px(14.0))
+                .px(px(12.0))
+                .py(px(16.0))
+                .bg(theme.surface_low)
                 .border_r_1()
                 .border_color(theme.border_subtle)
                 .flex()
@@ -294,7 +364,7 @@ impl SettingsView {
                 .gap(px(4.0))
                 .child(
                     div()
-                        .px(px(10.0))
+                        .px(px(12.0))
                         .pb(px(8.0))
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
@@ -309,12 +379,20 @@ impl SettingsView {
                             let active = self.active_section == section;
                             div()
                                 .id(("settings-rail-item", idx))
+                                .relative()
                                 .h(px(40.0))
                                 .px(px(12.0))
+                                .pl(px(if active { 14.0 } else { 12.0 }))
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(if active {
                                     theme.secondary_container
+                                } else {
+                                    transparent
+                                })
+                                .border_1()
+                                .border_color(if active {
+                                    theme.border_subtle
                                 } else {
                                     transparent
                                 })
@@ -337,6 +415,16 @@ impl SettingsView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.active_section = section;
                                     cx.notify();
+                                }))
+                                .children(active.then(|| {
+                                    div()
+                                        .absolute()
+                                        .left(px(4.0))
+                                        .top(px(10.0))
+                                        .bottom(px(10.0))
+                                        .w(px(3.0))
+                                        .rounded_full()
+                                        .bg(theme.accent)
                                 }))
                                 .child(
                                     div()
@@ -369,6 +457,7 @@ impl SettingsView {
                 .flex_shrink_0()
                 .px(px(16.0))
                 .py(px(10.0))
+                .bg(theme.surface_low)
                 .border_b_1()
                 .border_color(theme.border_subtle)
                 .flex()
@@ -392,6 +481,12 @@ impl SettingsView {
                                     theme.secondary_container
                                 } else {
                                     theme.surface_container
+                                })
+                                .border_1()
+                                .border_color(if active {
+                                    transparent
+                                } else {
+                                    theme.border_subtle
                                 })
                                 .text_color(if active {
                                     theme.on_secondary_container
@@ -447,11 +542,12 @@ impl SettingsView {
         let dark_mode = settings.dark_mode;
         let language = settings.language;
         let hover_bg = theme.row_hover;
+        let card_hover = card_hover_border(theme);
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
-        let appearance_options: [(bool, &'static str); 2] = [
-            (true, t(lang, "☾ 深色", "☾ Dark")),
-            (false, t(lang, "☀ 浅色", "☀ Light")),
+        let appearance_options: [(bool, IconName, &'static str); 2] = [
+            (true, IconName::Moon, t(lang, "深色", "Dark")),
+            (false, IconName::Sun, t(lang, "浅色", "Light")),
         ];
         let language_options: [(AppLanguage, &'static str); 3] = [
             (AppLanguage::System, t(lang, "跟随系统", "System")),
@@ -469,6 +565,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -512,19 +611,19 @@ impl SettingsView {
                             .border_1()
                             .border_color(theme.outline_variant)
                             .children(appearance_options.into_iter().enumerate().map(
-                                |(idx, (is_dark_opt, label))| {
+                                |(idx, (is_dark_opt, icon, label))| {
                                     let active = dark_mode == is_dark_opt;
-                                    let pill_text = if active {
-                                        format!("✓ {label}")
-                                    } else {
-                                        label.to_string()
-                                    };
+                                    let pill_text = label.to_string();
                                     div()
                                         .id(("settings-theme-pill", idx))
                                         .px(px(12.0))
                                         .py(px(5.0))
                                         .rounded_full()
                                         .cursor_pointer()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.5))
                                         .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
@@ -553,6 +652,14 @@ impl SettingsView {
                                                 s.set_dark_mode(is_dark_opt, cx)
                                             });
                                         }))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(13.0))
+                                                .child(icon),
+                                        )
                                         .child(SharedString::from(pill_text))
                                 },
                             )),
@@ -564,6 +671,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -609,11 +719,7 @@ impl SettingsView {
                             .children(language_options.into_iter().enumerate().map(
                                 |(idx, (lang_opt, label))| {
                                     let active = language == lang_opt;
-                                    let pill_text = if active {
-                                        format!("✓ {label}")
-                                    } else {
-                                        label.to_string()
-                                    };
+                                    let pill_text = label.to_string();
                                     div()
                                         .id(("settings-lang-pill", idx))
                                         .px(px(12.0))
@@ -666,23 +772,27 @@ impl SettingsView {
         let current_interval = settings.sample_interval_ms;
         let chart_refresh_mode = settings.chart_refresh_mode;
         let hover_bg = theme.row_hover;
+        let card_hover = card_hover_border(theme);
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
         let interval_options: [(u64, &'static str); 4] =
             [(500, "500ms"), (1000, "1s"), (2000, "2s"), (5000, "5s")];
 
-        let refresh_mode_options: [(ChartRefreshMode, &'static str); 3] = [
+        let refresh_mode_options: [(ChartRefreshMode, IconName, &'static str); 3] = [
             (
                 ChartRefreshMode::Eco1Hz,
-                t(lang, "🍃 省电 1Hz", "🍃 Eco 1Hz"),
+                IconName::Leaf,
+                t(lang, "省电 1Hz", "Eco 1Hz"),
             ),
             (
                 ChartRefreshMode::Balanced30Hz,
-                t(lang, "⚡ 均衡 30Hz", "⚡ Balanced 30Hz"),
+                IconName::Zap,
+                t(lang, "均衡 30Hz", "Balanced 30Hz"),
             ),
             (
                 ChartRefreshMode::NativeDisplay,
-                t(lang, "🖥 跟随显示器", "🖥 Display VSync"),
+                IconName::Monitor,
+                t(lang, "跟随显示器", "Display VSync"),
             ),
         ];
 
@@ -696,6 +806,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -741,17 +854,14 @@ impl SettingsView {
                             .children(interval_options.into_iter().enumerate().map(
                                 |(idx, (ms, label))| {
                                     let active = current_interval == ms;
-                                    let pill_text = if active {
-                                        format!("✓ {label}")
-                                    } else {
-                                        label.to_string()
-                                    };
+                                    let pill_text = label.to_string();
                                     div()
                                         .id(("settings-interval-pill", idx))
                                         .px(px(12.0))
                                         .py(px(5.0))
                                         .rounded_full()
                                         .cursor_pointer()
+                                        .font_family(mono_font_family())
                                         .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
@@ -791,6 +901,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
@@ -830,19 +943,18 @@ impl SettingsView {
                             .border_1()
                             .border_color(theme.outline_variant)
                             .children(refresh_mode_options.into_iter().enumerate().map(
-                                |(idx, (mode_opt, label))| {
+                                |(idx, (mode_opt, icon, label))| {
                                     let active = chart_refresh_mode == mode_opt;
-                                    let pill_text = if active {
-                                        format!("✓ {label}")
-                                    } else {
-                                        label.to_string()
-                                    };
                                     div()
                                         .id(("settings-refresh-mode-pill", idx))
                                         .px(px(12.0))
                                         .py(px(6.0))
                                         .rounded_full()
                                         .cursor_pointer()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.5))
                                         .text_size(px(12.5))
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
@@ -871,7 +983,15 @@ impl SettingsView {
                                                 s.set_chart_refresh_mode(mode_opt, cx)
                                             });
                                         }))
-                                        .child(SharedString::from(pill_text))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(13.0))
+                                                .child(icon),
+                                        )
+                                        .child(label)
                                 },
                             )),
                     ),
@@ -891,23 +1011,35 @@ impl SettingsView {
             .as_deref()
             .is_some_and(|tok| !tok.trim().is_empty());
         let hover_bg = theme.row_hover;
+        let card_hover = card_hover_border(theme);
+        let primary_hover = primary_button_hover(theme);
         let text_primary = theme.text_primary;
 
-        let (status_badge_text, status_fg, status_bg) = if self.token_saved_flash {
+        enum TokenStatusKind {
+            Saved,
+            Configured,
+            Anonymous,
+        }
+
+        let (token_status_kind, status_badge_text, status_fg, status_bg) = if self.token_saved_flash
+        {
             (
-                t(lang, "✓ 已保存至配置", "✓ Saved"),
+                TokenStatusKind::Saved,
+                t(lang, "已保存至配置", "Saved"),
                 theme.status_healthy,
                 theme.status_healthy_bg,
             )
         } else if has_saved_token {
             (
-                t(lang, "● 已配置 (5000/hr)", "● Configured (5000/hr)"),
+                TokenStatusKind::Configured,
+                t(lang, "已配置 (5000/hr)", "Configured (5000/hr)"),
                 theme.status_healthy,
                 theme.status_healthy_bg,
             )
         } else {
             (
-                t(lang, "○ 匿名模式 (60/hr)", "○ Anonymous (60/hr)"),
+                TokenStatusKind::Anonymous,
+                t(lang, "匿名模式 (60/hr)", "Anonymous (60/hr)"),
                 theme.text_muted,
                 theme.surface_low,
             )
@@ -924,6 +1056,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
@@ -970,10 +1105,30 @@ impl SettingsView {
                                     .py(px(4.0))
                                     .rounded(px(SHAPE_SM))
                                     .bg(status_bg)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
                                     .font_family(mono_font_family())
                                     .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(status_fg)
+                                    .child(match token_status_kind {
+                                        TokenStatusKind::Saved => div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(12.5))
+                                            .child(IconName::Check),
+                                        TokenStatusKind::Configured => {
+                                            div().child(render_status_dot(status_fg, true))
+                                        }
+                                        TokenStatusKind::Anonymous => {
+                                            div().child(render_status_dot(status_fg, false))
+                                        }
+                                    })
                                     .child(status_badge_text),
                             ),
                     )
@@ -1020,7 +1175,7 @@ impl SettingsView {
                                     .id("settings-token-toggle-vis")
                                     .flex_shrink_0()
                                     .h(px(36.0))
-                                    .px(px(12.0))
+                                    .px(px(14.0))
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.surface_low)
@@ -1062,19 +1217,32 @@ impl SettingsView {
                                         div()
                                             .id("settings-token-save")
                                             .h(px(34.0))
-                                            .px(px(16.0))
+                                            .px(px(14.0))
                                             .rounded_full()
                                             .cursor_pointer()
                                             .bg(theme.primary_container)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .hover(move |s| s.bg(primary_hover))
                                             .text_size(px(12.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.on_primary_container)
                                             .flex()
+                                            .flex_row()
                                             .items_center()
                                             .justify_center()
+                                            .gap(px(6.0))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.save_github_token(cx);
                                             }))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_size(px(13.5))
+                                                    .child(IconName::Check),
+                                            )
                                             .child(t(lang, "保存", "Save")),
                                     )
                                     .child(
@@ -1094,11 +1262,21 @@ impl SettingsView {
                                                 s.bg(hover_bg).text_color(text_primary)
                                             })
                                             .flex()
+                                            .flex_row()
                                             .items_center()
                                             .justify_center()
+                                            .gap(px(6.0))
                                             .on_click(cx.listener(|this, _, window, cx| {
                                                 this.clear_github_token(window, cx);
                                             }))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_size(px(13.0))
+                                                    .child(IconName::Trash),
+                                            )
                                             .child(t(lang, "清除", "Clear")),
                                     ),
                             )
@@ -1119,6 +1297,8 @@ impl SettingsView {
                             .p(px(12.0))
                             .rounded(px(SHAPE_MD))
                             .bg(theme.surface_lowest)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
@@ -1151,19 +1331,21 @@ impl SettingsView {
         card_pad: f32,
         lang: AppLanguage,
         theme: ThemePalette,
+        cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let close_to_tray = settings.close_to_tray;
         let mcp_enabled = settings.mcp_enabled;
+        let tray_available = self.tray_caps.status_notifier_available;
+        let hover_bg = theme.row_hover;
+        let card_hover = card_hover_border(theme);
+        let text_primary = theme.text_primary;
 
-        let (tray_note_text, tray_note_fg, tray_note_bg) = if self
-            .tray_caps
-            .status_notifier_available
-        {
+        let (tray_note_text, tray_note_fg, tray_note_bg) = if tray_available {
             (
                 t(
                     lang,
-                    "● 已检测到 D-Bus StatusNotifierWatcher 系统托盘宿主，可安全驻留后台",
-                    "● D-Bus StatusNotifierWatcher tray host detected — safe to run in background",
+                    "已检测到 D-Bus StatusNotifierWatcher 系统托盘宿主，可安全驻留后台",
+                    "D-Bus StatusNotifierWatcher tray host detected — safe to run in background",
                 ),
                 theme.status_healthy,
                 theme.status_healthy_bg,
@@ -1172,8 +1354,8 @@ impl SettingsView {
             (
                 t(
                     lang,
-                    "⚠ 当前桌面未检测到系统托盘宿主，已自动启用防幽灵驻留保护",
-                    "⚠ No system tray host detected — ghost-process protection enabled automatically",
+                    "当前桌面未检测到系统托盘宿主，已自动启用防幽灵驻留保护",
+                    "No system tray host detected — ghost-process protection enabled automatically",
                 ),
                 theme.status_warning,
                 theme.status_warning_bg,
@@ -1182,6 +1364,7 @@ impl SettingsView {
 
         let telemetry_tray = self.telemetry.clone();
         let telemetry_mcp = self.telemetry.clone();
+        let mcp_copied = self.mcp_copied_flash;
 
         div()
             .flex()
@@ -1193,6 +1376,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
@@ -1248,9 +1434,26 @@ impl SettingsView {
                             .py(px(8.0))
                             .rounded(px(SHAPE_SM))
                             .bg(tray_note_bg)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
                             .text_size(px(12.5))
                             .text_color(tray_note_fg)
-                            .child(tray_note_text),
+                            .child(if tray_available {
+                                div().child(render_status_dot(tray_note_fg, true))
+                            } else {
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(14.0))
+                                    .child(IconName::TriangleAlert)
+                            })
+                            .child(div().flex_1().min_w_0().child(tray_note_text)),
                     ),
             )
             // Card 2: AI Diagnostics Interface (Read-Only MCP Server)
@@ -1259,6 +1462,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
@@ -1329,42 +1535,147 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .p(px(12.0))
                             .rounded(px(SHAPE_MD))
                             .bg(theme.surface_lowest)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
-                            .gap(px(6.0))
+                            // Crisp top header strip
                             .child(
                                 div()
+                                    .px(px(12.0))
+                                    .py(px(8.0))
+                                    .bg(theme.surface_low)
+                                    .border_b_1()
+                                    .border_color(theme.border_subtle)
                                     .flex()
                                     .flex_row()
+                                    .flex_wrap()
                                     .items_center()
                                     .justify_between()
                                     .gap(px(8.0))
-                                    .text_size(px(12.0))
-                                    .text_color(theme.text_muted)
-                                    .child(t(
-                                        lang,
-                                        "Claude / Cursor MCP 配置片段 (mcpServers.coolview)",
-                                        "Claude / Cursor MCP Snippet (mcpServers.coolview)",
-                                    ))
                                     .child(
                                         div()
-                                            .text_color(if mcp_enabled {
+                                            .flex()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_size(px(13.0))
+                                                    .text_color(theme.text_muted)
+                                                    .child(IconName::Terminal),
+                                            )
+                                            .child(
+                                                div()
+                                                    .font_family(mono_font_family())
+                                                    .text_size(px(11.5))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.text_secondary)
+                                                    .truncate()
+                                                    .child("claude_desktop_config.json / mcp.json"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .flex()
+                                                    .flex_row()
+                                                    .items_center()
+                                                    .gap(px(5.0))
+                                                    .text_size(px(11.5))
+                                                    .text_color(if mcp_enabled {
+                                                        theme.status_healthy
+                                                    } else {
+                                                        theme.text_muted
+                                                    })
+                                                    .child(render_status_dot(
+                                                        if mcp_enabled {
+                                                            theme.status_healthy
+                                                        } else {
+                                                            theme.text_muted
+                                                        },
+                                                        mcp_enabled,
+                                                    ))
+                                                    .child(if mcp_enabled {
+                                                        t(lang, "stdio 接口已就绪", "stdio Ready")
+                                                    } else {
+                                                        t(lang, "接口已关闭", "Disabled")
+                                                    }),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("settings-mcp-copy-btn")
+                                            .flex_shrink_0()
+                                            .h(px(28.0))
+                                            .px(px(11.0))
+                                            .rounded_full()
+                                            .cursor_pointer()
+                                            .bg(if mcp_copied {
+                                                theme.status_healthy_bg
+                                            } else {
+                                                theme.surface_container
+                                            })
+                                            .border_1()
+                                            .border_color(if mcp_copied {
                                                 theme.status_healthy
                                             } else {
-                                                theme.text_muted
+                                                theme.outline_variant
                                             })
-                                            .child(if mcp_enabled {
-                                                t(lang, "● stdio 接口已就绪", "● stdio Ready")
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(if mcp_copied {
+                                                theme.status_healthy
                                             } else {
-                                                t(lang, "○ 接口已关闭", "○ Disabled")
+                                                theme.text_secondary
+                                            })
+                                            .hover(move |s| {
+                                                if mcp_copied {
+                                                    s
+                                                } else {
+                                                    s.bg(hover_bg).text_color(text_primary)
+                                                }
+                                            })
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .justify_center()
+                                            .gap(px(5.0))
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.copy_mcp_config(cx);
+                                            }))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_size(px(12.0))
+                                                    .child(if mcp_copied {
+                                                        IconName::Check
+                                                    } else {
+                                                        IconName::Copy
+                                                    }),
+                                            )
+                                            .child(if mcp_copied {
+                                                t(lang, "已复制", "Copied")
+                                            } else {
+                                                t(lang, "复制配置", "Copy")
                                             }),
                                     ),
                             )
+                            // Code body
                             .child(
                                 div()
+                                    .px(px(12.0))
+                                    .py(px(10.0))
                                     .font_family(mono_font_family())
                                     .text_size(px(12.5))
                                     .text_color(if mcp_enabled {
@@ -1372,7 +1683,7 @@ impl SettingsView {
                                     } else {
                                         theme.text_muted
                                     })
-                                    .child(r#"{ "command": "coolview", "args": ["--mcp"] }"#),
+                                    .child(MCP_CONFIG_SNIPPET),
                             ),
                     ),
             )
@@ -1393,6 +1704,8 @@ impl SettingsView {
         let auto_check_updates = settings.auto_check_updates;
         let update_channel = settings.update_channel;
         let hover_bg = theme.row_hover;
+        let card_hover = card_hover_border(theme);
+        let primary_hover = primary_button_hover(theme);
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
         let channel_options: [(UpdateChannel, &'static str); 2] = [
@@ -1407,121 +1720,135 @@ impl SettingsView {
             Relaunch,
         }
 
-        let (update_summary, update_fg, update_cta) = match update_status {
-            UpdateStatus::Idle => (
-                t(
-                    lang,
-                    "尚未执行手动检查（后台自动检查已待命）",
-                    "No manual check yet (background auto-check standing by)",
-                )
-                .to_string(),
-                theme.text_muted,
-                Some((t(lang, "立即检查", "Check Now"), UpdateCta::Check)),
-            ),
-            UpdateStatus::Checking => (
-                t(
-                    lang,
-                    "⟳ 正在连接 GitHub Releases 检查最新构建…",
-                    "⟳ Checking GitHub Releases for latest build…",
-                )
-                .to_string(),
-                theme.accent,
-                None,
-            ),
-            UpdateStatus::UpToDate { checked_version } => (
-                if lang.is_zh() {
-                    format!("✓ 已是最新版本 ({checked_version})")
-                } else {
-                    format!("✓ Up to date ({checked_version})")
-                },
-                theme.status_healthy,
-                Some((t(lang, "重新检查", "Recheck"), UpdateCta::Check)),
-            ),
-            UpdateStatus::Available(c) => (
-                if lang.is_zh() {
-                    format!("↑ 发现可用更新 {} ({})", c.version_label, c.asset_name)
-                } else {
-                    format!("↑ Update available {} ({})", c.version_label, c.asset_name)
-                },
-                theme.accent,
-                Some((
-                    t(lang, "一键下载更新", "Download Update"),
-                    UpdateCta::Install,
-                )),
-            ),
-            UpdateStatus::Downloading {
-                candidate,
-                progress_hint,
-            } => (
-                if lang.is_zh() {
-                    format!("⟳ 正在下载 {} · {progress_hint}", candidate.version_label)
-                } else {
-                    format!(
-                        "⟳ Downloading {} · {progress_hint}",
-                        candidate.version_label
+        let (update_icon, update_summary, update_mono_detail, update_fg, update_cta) =
+            match update_status {
+                UpdateStatus::Idle => (
+                    IconName::Clock,
+                    t(
+                        lang,
+                        "尚未执行手动检查（后台自动检查已待命）",
+                        "No manual check yet (background auto-check standing by)",
                     )
-                },
-                theme.accent,
-                None,
-            ),
-            UpdateStatus::Verifying { candidate } => (
-                if lang.is_zh() {
-                    format!(
-                        "⟳ 正在校验 {} 的 SHA-256 哈希签名…",
-                        candidate.version_label
+                    .to_string(),
+                    None,
+                    theme.text_muted,
+                    Some((
+                        IconName::RefreshCw,
+                        t(lang, "立即检查", "Check Now"),
+                        UpdateCta::Check,
+                    )),
+                ),
+                UpdateStatus::Checking => (
+                    IconName::RefreshCw,
+                    t(
+                        lang,
+                        "正在连接 GitHub Releases 检查最新构建…",
+                        "Checking GitHub Releases for latest build…",
                     )
-                } else {
-                    format!(
-                        "⟳ Verifying SHA-256 checksum for {}…",
-                        candidate.version_label
+                    .to_string(),
+                    None,
+                    theme.accent,
+                    None,
+                ),
+                UpdateStatus::UpToDate { checked_version } => (
+                    IconName::Check,
+                    t(lang, "已是最新版本", "Up to date").to_string(),
+                    Some(checked_version.clone()),
+                    theme.status_healthy,
+                    Some((
+                        IconName::RefreshCw,
+                        t(lang, "重新检查", "Recheck"),
+                        UpdateCta::Check,
+                    )),
+                ),
+                UpdateStatus::Available(c) => (
+                    IconName::CircleArrowUp,
+                    t(lang, "发现可用更新", "Update available").to_string(),
+                    Some(format!("{} ({})", c.version_label, c.asset_name)),
+                    theme.accent,
+                    Some((
+                        IconName::Download,
+                        t(lang, "一键下载更新", "Download Update"),
+                        UpdateCta::Install,
+                    )),
+                ),
+                UpdateStatus::Downloading {
+                    candidate,
+                    progress_hint,
+                } => (
+                    IconName::Download,
+                    t(lang, "正在下载", "Downloading").to_string(),
+                    Some(format!("{} · {progress_hint}", candidate.version_label)),
+                    theme.accent,
+                    None,
+                ),
+                UpdateStatus::Verifying { candidate } => (
+                    IconName::Shield,
+                    t(
+                        lang,
+                        "正在校验 SHA-256 哈希签名…",
+                        "Verifying SHA-256 checksum…",
                     )
-                },
-                theme.accent,
-                None,
-            ),
-            UpdateStatus::InstallingPackage { candidate } => (
-                if lang.is_zh() {
-                    format!("⟳ 正在调用系统包管理器安装 {}…", candidate.version_label)
-                } else {
-                    format!(
-                        "⟳ Installing {} via system package manager…",
-                        candidate.version_label
+                    .to_string(),
+                    Some(candidate.version_label.clone()),
+                    theme.accent,
+                    None,
+                ),
+                UpdateStatus::InstallingPackage { candidate } => (
+                    IconName::Package,
+                    t(
+                        lang,
+                        "正在调用系统包管理器安装…",
+                        "Installing via system package manager…",
                     )
-                },
-                theme.accent,
-                None,
-            ),
-            UpdateStatus::ReadyToRestart { candidate, .. } => (
-                if lang.is_zh() {
-                    format!("✓ {} 已验证就绪，重启即可生效", candidate.version_label)
-                } else {
-                    format!(
-                        "✓ {} verified and ready — restart to apply",
-                        candidate.version_label
+                    .to_string(),
+                    Some(candidate.version_label.clone()),
+                    theme.accent,
+                    None,
+                ),
+                UpdateStatus::ReadyToRestart { candidate, .. } => (
+                    IconName::Check,
+                    t(
+                        lang,
+                        "已验证就绪，重启即可生效",
+                        "Verified and ready — restart to apply",
                     )
-                },
-                theme.status_healthy,
-                Some((t(lang, "立即重启", "Restart Now"), UpdateCta::Relaunch)),
-            ),
-            UpdateStatus::ManualUpdateRequired { instruction, .. } => (
-                if lang.is_zh() {
-                    format!("请执行: {instruction}")
-                } else {
-                    format!("Run: {instruction}")
-                },
-                theme.status_warning,
-                Some((t(lang, "重新检查", "Recheck"), UpdateCta::Check)),
-            ),
-            UpdateStatus::Failed { message } => (
-                if lang.is_zh() {
-                    format!("⚠ 检查/更新失败: {message}")
-                } else {
-                    format!("⚠ Update check failed: {message}")
-                },
-                theme.status_warning,
-                Some((t(lang, "重试检查", "Retry"), UpdateCta::Check)),
-            ),
-        };
+                    .to_string(),
+                    Some(candidate.version_label.clone()),
+                    theme.status_healthy,
+                    Some((
+                        IconName::CircleArrowUp,
+                        t(lang, "立即重启", "Restart Now"),
+                        UpdateCta::Relaunch,
+                    )),
+                ),
+                UpdateStatus::ManualUpdateRequired { instruction, .. } => (
+                    IconName::Terminal,
+                    t(lang, "请执行命令更新", "Run manual update command").to_string(),
+                    Some(instruction.clone()),
+                    theme.status_warning,
+                    Some((
+                        IconName::RefreshCw,
+                        t(lang, "重新检查", "Recheck"),
+                        UpdateCta::Check,
+                    )),
+                ),
+                UpdateStatus::Failed { message } => (
+                    IconName::TriangleAlert,
+                    if lang.is_zh() {
+                        format!("检查/更新失败: {message}")
+                    } else {
+                        format!("Update check failed: {message}")
+                    },
+                    None,
+                    theme.status_warning,
+                    Some((
+                        IconName::RefreshCw,
+                        t(lang, "重试检查", "Retry"),
+                        UpdateCta::Check,
+                    )),
+                ),
+            };
 
         let telemetry_auto = self.telemetry.clone();
         let version_badge = build_info.display_badge();
@@ -1538,6 +1865,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
@@ -1592,11 +1922,7 @@ impl SettingsView {
                                     .children(channel_options.into_iter().enumerate().map(
                                         |(idx, (ch_opt, label))| {
                                             let active = update_channel == ch_opt;
-                                            let pill_text = if active {
-                                                format!("✓ {label}")
-                                            } else {
-                                                label.to_string()
-                                            };
+                                            let pill_text = label.to_string();
                                             div()
                                                 .id(("settings-channel-pill", idx))
                                                 .px(px(12.0))
@@ -1673,6 +1999,8 @@ impl SettingsView {
                             .p(px(12.0))
                             .rounded(px(SHAPE_MD))
                             .bg(theme.surface_lowest)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .flex()
                             .flex_row()
                             .flex_wrap()
@@ -1683,22 +2011,57 @@ impl SettingsView {
                                 div()
                                     .flex_1()
                                     .min_w(px(200.0))
+                                    .flex()
+                                    .flex_row()
+                                    .flex_wrap()
+                                    .items_center()
+                                    .gap(px(8.0))
                                     .text_size(px(12.5))
                                     .text_color(update_fg)
-                                    .child(SharedString::from(update_summary)),
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(14.0))
+                                            .child(update_icon),
+                                    )
+                                    .child(SharedString::from(update_summary))
+                                    .children(update_mono_detail.map(|detail| {
+                                        div()
+                                            .px(px(8.0))
+                                            .py(px(2.0))
+                                            .rounded(px(SHAPE_SM))
+                                            .bg(theme.surface_container)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .font_family(mono_font_family())
+                                            .text_size(px(12.0))
+                                            .text_color(update_fg)
+                                            .child(SharedString::from(detail))
+                                    })),
                             )
-                            .children(update_cta.map(|(cta_text, cta_kind)| {
+                            .children(update_cta.map(|(cta_icon, cta_text, cta_kind)| {
                                 div()
                                     .id("settings-update-cta-btn")
                                     .flex_shrink_0()
+                                    .h(px(34.0))
                                     .px(px(14.0))
-                                    .py(px(6.0))
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(theme.primary_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .hover(move |s| s.bg(primary_hover))
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.on_primary_container)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.0))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.telemetry.update(cx, |s, cx| match cta_kind {
                                             UpdateCta::Check => s.trigger_update_check(cx),
@@ -1706,6 +2069,14 @@ impl SettingsView {
                                             UpdateCta::Relaunch => s.relaunch_into_update(cx),
                                         });
                                     }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.0))
+                                            .child(cta_icon),
+                                    )
                                     .child(cta_text)
                             })),
                     ),
@@ -1716,6 +2087,9 @@ impl SettingsView {
                     .p(px(card_pad))
                     .rounded(px(SHAPE_LG))
                     .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.border_color(card_hover))
                     .flex()
                     .flex_col()
                     .gap(px(10.0))
@@ -1730,20 +2104,22 @@ impl SettingsView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(8.0))
                             .child(Self::render_meta_row(
                                 t(lang, "构建版本", "Build Version"),
                                 format!("Coolview {version_badge}"),
+                                true,
                                 theme,
                             ))
                             .child(Self::render_meta_row(
                                 t(lang, "安装形态", "Install Kind"),
                                 install_label,
+                                true,
                                 theme,
                             ))
                             .child(Self::render_meta_row(
                                 t(lang, "配置文件", "Config File"),
                                 config_path,
+                                false,
                                 theme,
                             )),
                     ),
@@ -1753,36 +2129,38 @@ impl SettingsView {
     fn render_meta_row(
         label: &'static str,
         value: String,
+        show_divider: bool,
         theme: ThemePalette,
     ) -> impl IntoElement {
-        div()
+        let mut row = div()
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .py(px(4.0))
-            .border_b_1()
-            .border_color(theme.border_subtle)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_size(px(12.5))
-                    .text_color(theme.text_muted)
-                    .child(label),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .justify_end()
-                    .font_family(mono_font_family())
-                    .text_size(px(12.5))
-                    .text_color(theme.text_secondary)
-                    .truncate()
-                    .child(SharedString::from(value)),
-            )
+            .py(px(8.0));
+        if show_divider {
+            row = row.border_b_1().border_color(theme.border_subtle);
+        }
+        row.child(
+            div()
+                .flex_shrink_0()
+                .text_size(px(12.5))
+                .text_color(theme.text_muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .justify_end()
+                .font_family(mono_font_family())
+                .text_size(px(12.5))
+                .text_color(theme.text_secondary)
+                .truncate()
+                .child(SharedString::from(value)),
+        )
     }
 }
 
@@ -1834,7 +2212,7 @@ impl Render for SettingsView {
                     div().child(self.render_market_section(&settings, card_pad, lang, theme, cx))
                 }
                 SettingsSection::System => {
-                    div().child(self.render_system_section(&settings, card_pad, lang, theme))
+                    div().child(self.render_system_section(&settings, card_pad, lang, theme, cx))
                 }
                 SettingsSection::Updates => div().child(self.render_updates_section(
                     &settings,
@@ -1868,21 +2246,49 @@ impl Render for SettingsView {
                 // Section Header
                 .child(
                     div()
+                        .pb(px(14.0))
+                        .border_b_1()
+                        .border_color(theme.border_subtle)
                         .flex()
-                        .flex_col()
-                        .gap(px(4.0))
+                        .flex_row()
+                        .items_center()
+                        .gap(px(12.0))
                         .child(
                             div()
-                                .text_size(px(20.0))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(theme.text_primary)
-                                .child(active.label(lang)),
+                                .flex_shrink_0()
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .rounded(px(SHAPE_MD))
+                                .bg(theme.secondary_container)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(17.0))
+                                .text_color(theme.on_secondary_container)
+                                .child(active.icon()),
                         )
                         .child(
                             div()
-                                .text_size(px(13.0))
-                                .text_color(theme.text_muted)
-                                .child(active.description(lang)),
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(3.0))
+                                .child(
+                                    div()
+                                        .text_size(px(19.0))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(theme.text_primary)
+                                        .child(active.label(lang)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .text_color(theme.text_muted)
+                                        .child(active.description(lang)),
+                                ),
                         ),
                 )
                 // Active Section Cards

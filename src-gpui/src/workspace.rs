@@ -746,8 +746,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(12.0))
-                                .font_weight(FontWeight::BOLD)
+                                .text_size(px(13.5))
                                 .text_color(if is_frozen {
                                     theme.status_warning
                                 } else {
@@ -756,7 +755,11 @@ impl WorkspaceView {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
                                 }))
-                                .child(if is_frozen { "⏸" } else { "●" }),
+                                .child(if is_frozen {
+                                    IconName::Pause
+                                } else {
+                                    IconName::Play
+                                }),
                         )
                         .child(
                             div()
@@ -822,19 +825,19 @@ impl WorkspaceView {
         }
 
         let pace_label = if is_frozen {
-            t(lang, "⏸ 已冻结", "⏸ Frozen").to_string()
+            t(lang, "已冻结", "Frozen").to_string()
         } else {
             format!(
-                "● {} {}",
+                "{} {}",
                 format_sample_pace(sample_interval_ms),
                 t(lang, "实时", "Live")
             )
         };
 
         let psi_alert_text = if lang.is_zh() {
-            format!("⚠ PSI 阻塞 {max_psi:.1}% · 点击排查")
+            format!("PSI 阻塞 {max_psi:.1}% · 点击排查")
         } else {
-            format!("⚠ PSI Stall {max_psi:.1}% · Inspect")
+            format!("PSI Stall {max_psi:.1}% · Inspect")
         };
 
         // Expanded 216px Inset Control Spine
@@ -913,6 +916,8 @@ impl WorkspaceView {
                                     .py(px(1.5))
                                     .rounded(px(SHAPE_XS))
                                     .bg(theme.shell_bg)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
                                     .font_family(mono_font_family())
                                     .text_size(px(11.0))
                                     .text_color(theme.text_muted)
@@ -931,8 +936,10 @@ impl WorkspaceView {
                                 };
                                 div()
                                     .id(("spine-nav-item", idx))
+                                    .relative()
                                     .h(px(40.0))
                                     .px(px(14.0))
+                                    .pl(px(if active { 16.0 } else { 14.0 }))
                                     .rounded_full()
                                     .cursor_pointer()
                                     .bg(if active {
@@ -960,6 +967,16 @@ impl WorkspaceView {
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.telemetry
                                             .update(cx, |s, cx| s.set_active_page(page, cx));
+                                    }))
+                                    .children(active.then(|| {
+                                        div()
+                                            .absolute()
+                                            .left(px(5.0))
+                                            .top(px(10.0))
+                                            .bottom(px(10.0))
+                                            .w(px(3.0))
+                                            .rounded_full()
+                                            .bg(theme.accent)
                                     }))
                                     .child(
                                         div()
@@ -1000,6 +1017,12 @@ impl WorkspaceView {
                                             .py(px(1.5))
                                             .rounded(px(SHAPE_SM))
                                             .bg(badge_bg)
+                                            .border_1()
+                                            .border_color(if active {
+                                                transparent
+                                            } else {
+                                                theme.border_subtle
+                                            })
                                             .font_family(mono_font_family())
                                             .text_size(px(11.5))
                                             .child(n.to_string())
@@ -1014,6 +1037,8 @@ impl WorkspaceView {
                     .w_full()
                     .bg(theme.surface_container)
                     .rounded(px(SHAPE_LG))
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .p(px(12.0))
                     .flex()
                     .flex_col()
@@ -1104,10 +1129,14 @@ impl WorkspaceView {
                             .py(px(5.0))
                             .rounded(px(SHAPE_SM))
                             .bg(psi_bg)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .cursor_pointer()
                             .flex()
+                            .flex_row()
                             .items_center()
                             .justify_center()
+                            .gap(px(5.0))
                             .font_family(mono_font_family())
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -1117,7 +1146,16 @@ impl WorkspaceView {
                                     s.set_active_page(ActivePage::Diagnostics, cx)
                                 });
                             }))
-                            .child(SharedString::from(psi_alert_text))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(12.5))
+                                    .child(IconName::TriangleAlert),
+                            )
+                            .child(div().truncate().child(SharedString::from(psi_alert_text)))
                     }))
                     // Bottom controls row: pace_pill + ☀/☾ + ⚙
                     .child(
@@ -1145,8 +1183,10 @@ impl WorkspaceView {
                                         theme.status_healthy_bg
                                     })
                                     .flex()
+                                    .flex_row()
                                     .items_center()
                                     .justify_center()
+                                    .gap(px(5.0))
                                     .font_family(mono_font_family())
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::BOLD)
@@ -1158,7 +1198,23 @@ impl WorkspaceView {
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
                                     }))
-                                    .child(SharedString::from(pace_label)),
+                                    .child(if is_frozen {
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(12.0))
+                                            .child(IconName::Pause)
+                                    } else {
+                                        div()
+                                            .flex_shrink_0()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(theme.status_healthy)
+                                    })
+                                    .child(div().truncate().child(SharedString::from(pace_label))),
                             )
                             .child(
                                 div()
@@ -1428,6 +1484,10 @@ impl WorkspaceView {
                     // Contextual Search Pill (Processes, Apps, Services, Diagnostics)
                     .children(show_search.then(|| {
                         let has_query = !self.search_query.is_empty();
+                        let border_subtle = theme.border_subtle;
+                        let border_strong = theme.border_strong;
+                        let accent = theme.accent;
+                        let surface_high = theme.surface_high;
                         div()
                             .id("stage-search-pill")
                             .h(px(30.0))
@@ -1435,9 +1495,22 @@ impl WorkspaceView {
                             .px(px(12.0))
                             .rounded_full()
                             .bg(if search_focused {
-                                theme.surface_high
+                                surface_high
                             } else {
                                 theme.surface_container
+                            })
+                            .border_1()
+                            .border_color(if search_focused {
+                                accent
+                            } else {
+                                border_subtle
+                            })
+                            .hover(move |s| {
+                                if search_focused {
+                                    s
+                                } else {
+                                    s.bg(surface_high).border_color(border_strong)
+                                }
                             })
                             .text_size(px(12.5))
                             .flex()
@@ -1460,7 +1533,7 @@ impl WorkspaceView {
                                     .justify_center()
                                     .text_size(px(14.0))
                                     .text_color(if search_focused {
-                                        theme.text_primary
+                                        accent
                                     } else {
                                         theme.text_muted
                                     })
@@ -1483,7 +1556,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(11.5))
+                                    .text_size(px(12.5))
                                     .text_color(theme.text_muted)
                                     .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1494,7 +1567,7 @@ impl WorkspaceView {
                                         this.sync_search_to_views(cx);
                                         cx.notify();
                                     }))
-                                    .child("✕")
+                                    .child(IconName::X)
                             }))
                             .children((!has_query && !search_focused && vw >= 1100.0).then(|| {
                                 div()
@@ -1503,6 +1576,8 @@ impl WorkspaceView {
                                     .py(px(1.0))
                                     .rounded(px(SHAPE_XS))
                                     .bg(theme.shell_bg)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
                                     .font_family(mono_font_family())
                                     .text_size(px(11.0))
                                     .text_color(theme.text_muted)
@@ -1513,7 +1588,8 @@ impl WorkspaceView {
                     .children({
                         let pill_meta = match &update_status {
                             UpdateStatus::Available(c) => Some((
-                                format!("{} {}", t(lang, "↑ 新版本", "↑ New"), c.version_label),
+                                IconName::CircleArrowUp,
+                                format!("{} {}", t(lang, "新版本", "New"), c.version_label),
                                 theme.on_primary_container,
                                 theme.primary_container,
                             )),
@@ -1521,34 +1597,41 @@ impl WorkspaceView {
                             | UpdateStatus::Verifying { .. }
                             | UpdateStatus::InstallingPackage { .. }
                             | UpdateStatus::Checking => Some((
-                                t(lang, "⟳ 更新中…", "⟳ Updating…").to_string(),
+                                IconName::RefreshCw,
+                                t(lang, "更新中…", "Updating…").to_string(),
                                 theme.on_primary_container,
                                 theme.primary_container,
                             )),
                             UpdateStatus::ReadyToRestart { .. } => Some((
-                                t(lang, "✓ 重启生效", "✓ Restart to Update").to_string(),
+                                IconName::Check,
+                                t(lang, "重启生效", "Restart to Update").to_string(),
                                 theme.status_healthy,
                                 theme.status_healthy_bg,
                             )),
                             UpdateStatus::ManualUpdateRequired { candidate, .. } => Some((
-                                format!("↑ {}", candidate.version_label),
+                                IconName::CircleArrowUp,
+                                candidate.version_label.clone(),
                                 theme.on_primary_container,
                                 theme.primary_container,
                             )),
                             UpdateStatus::Failed { .. } if update_popover_open => Some((
-                                t(lang, "⚠ 更新异常", "⚠ Update Failed").to_string(),
+                                IconName::TriangleAlert,
+                                t(lang, "更新异常", "Update Failed").to_string(),
                                 theme.status_warning,
                                 theme.status_warning_bg,
                             )),
                             _ if update_popover_open => Some((
-                                t(lang, "↑ 更新中心", "↑ Updates").to_string(),
+                                IconName::CircleArrowUp,
+                                t(lang, "更新中心", "Updates").to_string(),
                                 theme.on_primary_container,
                                 theme.primary_container,
                             )),
                             _ => None,
                         };
 
-                        pill_meta.map(|(label, fg, bg)| {
+                        pill_meta.map(|(icon, label, fg, bg)| {
+                            let border_subtle = theme.border_subtle;
+                            let border_strong = theme.border_strong;
                             div()
                                 .id("stage-update-pill")
                                 .h(px(28.0))
@@ -1556,9 +1639,14 @@ impl WorkspaceView {
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(bg)
+                                .border_1()
+                                .border_color(border_subtle)
+                                .hover(move |s| s.border_color(border_strong).opacity(0.90))
                                 .flex()
+                                .flex_row()
                                 .items_center()
                                 .justify_center()
+                                .gap(px(5.0))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(fg)
@@ -1569,6 +1657,14 @@ impl WorkspaceView {
                                     }
                                     cx.notify();
                                 }))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(13.0))
+                                        .child(icon),
+                                )
                                 .child(SharedString::from(label))
                         })
                     })

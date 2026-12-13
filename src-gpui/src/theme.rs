@@ -228,8 +228,8 @@ impl ThemePalette {
             window_bg,
             pill_track_bg: surface_lowest,
 
-            border_subtle: hex_rgba(0xFFFFFF, 0.068),
-            border_strong: hex_rgba(0x6BA8FF, 0.30),
+            border_subtle: hex_rgba(0xFFFFFF, 0.075),
+            border_strong: hex_rgba(0x6BA8FF, 0.32),
             grid_line: hex_rgba(0xFFFFFF, 0.055),
 
             row_hover: hex_rgba(0xFFFFFF, 0.048),
@@ -237,7 +237,7 @@ impl ThemePalette {
 
             text_primary: hex_rgba(0xF1F4F9, 1.0),
             text_secondary: hex_rgba(0xB4BCCB, 1.0),
-            text_muted: hex_rgba(0x848E9F, 1.0),
+            text_muted: hex_rgba(0x8C96A8, 1.0),
 
             cpu_blue: hex_rgba(0x6BA8FF, 1.0),
             cpu_blue_fill: hex_rgba(0x6BA8FF, 0.18),
@@ -281,7 +281,7 @@ impl ThemePalette {
         let on_secondary_container = hex_rgba(0x1D4ED8, 1.0);
         let warn_container = hex_rgba(0xFEF3C7, 1.0);
         let err_container = hex_rgba(0xFEE2E2, 1.0);
-        let outline_variant = hex_rgba(0x111827, 0.10);
+        let outline_variant = hex_rgba(0x111827, 0.12);
 
         Self {
             is_dark: false,
@@ -305,16 +305,16 @@ impl ThemePalette {
             window_bg,
             pill_track_bg: surface_high,
 
-            border_subtle: hex_rgba(0x111827, 0.08),
-            border_strong: hex_rgba(0x1D4ED8, 0.28),
-            grid_line: hex_rgba(0x111827, 0.06),
+            border_subtle: hex_rgba(0x111827, 0.10),
+            border_strong: hex_rgba(0x1D4ED8, 0.32),
+            grid_line: hex_rgba(0x111827, 0.065),
 
             row_hover: hex_rgba(0x111827, 0.042),
             row_selected: hex_rgba(0x1D4ED8, 0.095),
 
             text_primary: hex_rgba(0x111827, 1.0),
             text_secondary: hex_rgba(0x4B5563, 1.0),
-            text_muted: hex_rgba(0x6B7280, 1.0),
+            text_muted: hex_rgba(0x5E6674, 1.0),
 
             cpu_blue: hex_rgba(0x2563EB, 1.0),
             cpu_blue_fill: hex_rgba(0x2563EB, 0.14),
@@ -476,8 +476,8 @@ impl UiDensity {
     /// Progress bar thickness for hardware companion cards.
     pub fn bar_height(self) -> f32 {
         match self {
-            Self::Compact => 5.0,
-            Self::Standard => 5.5,
+            Self::Compact => 4.0,
+            Self::Standard => 5.0,
             Self::Spacious => 6.0,
         }
     }
@@ -504,7 +504,7 @@ pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
         theme.window_border = if dark {
             hex_rgba(0x272B34, 0.95)
         } else {
-            palette.border_strong
+            hex_rgba(0xC5CDD8, 0.95)
         };
     });
 }

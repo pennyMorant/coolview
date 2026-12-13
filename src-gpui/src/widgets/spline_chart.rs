@@ -76,12 +76,18 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 return;
             }
 
-            let pad_top = 10.0_f32;
-            let pad_bottom = 8.0_f32;
+            // Symmetric 10px vertical padding ensures neither the 2.0px stroke, 3.0px glow,
+            // 7.2px hover beacon, nor 8.5px pulsing live halo clip at 0% or 100%.
+            let pad_top = 10.0_f32.min((height * 0.25).max(4.0));
+            let pad_bottom = 10.0_f32.min((height * 0.25).max(4.0));
             let usable_h = (height - pad_top - pad_bottom).max(1.0);
             let bottom_y = top + height - pad_bottom;
 
             // 1. Hairline horizontal guides (25%, 50%, 75%) + subtle 0% baseline + faint vertical quarter guides
+            let snapped_left = left.round();
+            let snapped_width = width.round().max(1.0);
+            let snapped_top = (top + pad_top).round();
+            let snapped_usable_h = usable_h.round().max(1.0);
             let v_grid_color = hsla(
                 cfg.grid_color.h,
                 cfg.grid_color.s,
@@ -90,17 +96,20 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             );
             for step in 1..=3 {
                 let frac = step as f32 / 4.0;
-                let y = top + pad_top + frac * usable_h;
+                let y = (top + pad_top + frac * usable_h).round();
                 window.paint_quad(fill(
-                    Bounds::new(Point::new(px(left), px(y)), Size::new(px(width), px(1.0))),
+                    Bounds::new(
+                        Point::new(px(snapped_left), px(y)),
+                        Size::new(px(snapped_width), px(1.0)),
+                    ),
                     cfg.grid_color,
                 ));
 
-                let x = left + frac * width;
+                let x = (left + frac * width).round();
                 window.paint_quad(fill(
                     Bounds::new(
-                        Point::new(px(x), px(top + pad_top)),
-                        Size::new(px(1.0), px(usable_h)),
+                        Point::new(px(x), px(snapped_top)),
+                        Size::new(px(1.0), px(snapped_usable_h)),
                     ),
                     v_grid_color,
                 ));
@@ -108,8 +117,8 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             // Subtle 0% baseline quad at bottom_y
             window.paint_quad(fill(
                 Bounds::new(
-                    Point::new(px(left), px(bottom_y)),
-                    Size::new(px(width), px(1.0)),
+                    Point::new(px(snapped_left), px(bottom_y.round())),
+                    Size::new(px(snapped_width), px(1.0)),
                 ),
                 hsla(
                     cfg.grid_color.h,
@@ -241,19 +250,40 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 let r = ratio.clamp(0.0, 1.0);
                 let cx_pos = left + r * width;
 
-                // Crisp 1.0px pixel-aligned vertical crosshair line
+                // Crisp 1.0px pixel-aligned vertical crosshair line (balanced contrast in Light & Dark)
+                let v_guide_color = hsla(
+                    cfg.crosshair_color.h,
+                    cfg.crosshair_color.s,
+                    cfg.crosshair_color.l,
+                    (cfg.crosshair_color.a * 1.45).clamp(0.42, 0.72),
+                );
                 window.paint_quad(fill(
                     Bounds::new(
-                        Point::new(px(cx_pos.round()), px(top + pad_top)),
-                        Size::new(px(1.0), px(usable_h)),
+                        Point::new(px(cx_pos.round()), px(snapped_top)),
+                        Size::new(px(1.0), px(snapped_usable_h)),
                     ),
-                    cfg.crosshair_color,
+                    v_guide_color,
                 ));
 
                 let dot_y = sample_polyline_y_at_x(&smooth_pts, cx_pos).unwrap_or_else(|| {
                     let idx = ((r * (n - 1) as f32).round() as usize).min(n - 1);
                     raw_pts[idx].1
                 });
+
+                // Subtle 1.0px pixel-aligned horizontal tracking guide at hovered Y
+                let h_guide_color = hsla(
+                    cfg.crosshair_color.h,
+                    cfg.crosshair_color.s,
+                    cfg.crosshair_color.l,
+                    (cfg.crosshair_color.a * 0.85).clamp(0.24, 0.48),
+                );
+                window.paint_quad(fill(
+                    Bounds::new(
+                        Point::new(px(snapped_left), px(dot_y.round())),
+                        Size::new(px(snapped_width), px(1.0)),
+                    ),
+                    h_guide_color,
+                ));
 
                 // High-contrast dual-ring tracking dot
                 let halo_color = hsla(
