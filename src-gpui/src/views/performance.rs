@@ -44,11 +44,18 @@ struct LensCardData {
     spark_max: f32,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CpuMatrixMode {
+    PhysicalCores,
+    AllThreads,
+}
+
 /// Hardware Perspective ("硬件透视") — Horizontal Lens Deck + Asymmetric Dual-Canvas Cockpit.
 pub struct PerformanceView {
     telemetry: TelemetryEntity,
     metric: MetricKind,
     range: TimeRange,
+    cpu_matrix_mode: CpuMatrixMode,
     hover_ratio: Option<f32>,
     chart_bounds: ChartBoundsHandle,
 
@@ -76,6 +83,7 @@ impl PerformanceView {
             telemetry,
             metric: MetricKind::Cpu,
             range: TimeRange::Live60s,
+            cpu_matrix_mode: CpuMatrixMode::PhysicalCores,
             hover_ratio: None,
             chart_bounds: new_chart_bounds_handle(),
             last_rendered_normalized: Vec::new(),
@@ -645,6 +653,227 @@ impl PerformanceView {
             ))
     }
 
+    fn core_thermal_bg(usage_pct: f32, theme: &ThemePalette) -> Hsla {
+        if usage_pct >= 90.0 {
+            theme.err_container
+        } else if usage_pct >= 75.0 {
+            theme.warn_container
+        } else if usage_pct >= 40.0 {
+            hsla(
+                theme.cpu_blue.h,
+                theme.cpu_blue.s,
+                theme.cpu_blue.l,
+                if theme.is_dark { 0.22 } else { 0.16 },
+            )
+        } else if usage_pct >= 5.0 {
+            hsla(
+                theme.cpu_blue.h,
+                theme.cpu_blue.s,
+                theme.cpu_blue.l,
+                if theme.is_dark { 0.10 } else { 0.08 },
+            )
+        } else {
+            theme.stage_bg
+        }
+    }
+
+    fn render_cpu_mode_toggle(
+        &self,
+        theme: &ThemePalette,
+        lang: AppLanguage,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let modes = [
+            (CpuMatrixMode::PhysicalCores, t(lang, "物理核", "Cores")),
+            (CpuMatrixMode::AllThreads, t(lang, "全线程", "Threads")),
+        ];
+        let active_mode = self.cpu_matrix_mode;
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(2.0))
+            .rounded_full()
+            .bg(theme.surface_lowest)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex_shrink_0()
+            .children(modes.into_iter().enumerate().map(|(idx, (mode, label))| {
+                let active = active_mode == mode;
+                div()
+                    .id(("cpu-matrix-mode-pill", idx))
+                    .px(px(8.0))
+                    .py(px(2.5))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .bg(if active {
+                        theme.secondary_container
+                    } else {
+                        hsla(0.0, 0.0, 0.0, 0.0)
+                    })
+                    .text_color(if active {
+                        theme.on_secondary_container
+                    } else {
+                        theme.text_secondary
+                    })
+                    .hover(|s| if active { s } else { s.bg(theme.row_hover) })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.cpu_matrix_mode != mode {
+                            this.cpu_matrix_mode = mode;
+                            cx.notify();
+                        }
+                    }))
+                    .child(label)
+            }))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_physical_core_card(
+        &mut self,
+        phys_index: usize,
+        t0_index: usize,
+        t0_usage: f32,
+        t1_index: usize,
+        t1_usage: f32,
+        peak_freq_mhz: u32,
+        theme: &ThemePalette,
+        dt: f32,
+        animate_bars: bool,
+    ) -> AnyElement {
+        let combined_pct = ((t0_usage + t1_usage) * 0.5).clamp(0.0, 100.0);
+        let damped_t0 = self.damp_bar(
+            &format!("cpu:core:{t0_index}"),
+            t0_usage / 100.0,
+            dt,
+            animate_bars,
+        );
+        let damped_t1 = self.damp_bar(
+            &format!("cpu:core:{t1_index}"),
+            t1_usage / 100.0,
+            dt,
+            animate_bars,
+        );
+        let bar_color_t0 = theme.core_load_color(t0_usage);
+        let bar_color_t1 = theme.core_load_color(t1_usage);
+        let cell_bg = Self::core_thermal_bg(combined_pct, theme);
+        let usage_color = if combined_pct >= 75.0 {
+            theme.core_load_color(combined_pct)
+        } else {
+            theme.text_primary
+        };
+        let mono_font = mono_font_family();
+
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .px(px(10.0))
+            .py(px(8.0))
+            .rounded(px(SHAPE_SM))
+            .bg(cell_bg)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .child(format!("C{phys_index:02}")),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(compact_freq_ghz(peak_freq_mhz)),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(15.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(usage_color)
+                            .flex_shrink_0()
+                            .child(format!("{combined_pct:.0}%")),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.5))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .flex_shrink_0()
+                                            .child("T0"),
+                                    )
+                                    .child(div().flex_1().min_w_0().child(full_width_bar(
+                                        damped_t0,
+                                        bar_color_t0,
+                                        theme.surface_highest,
+                                        4.5,
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .flex_shrink_0()
+                                            .child("T1"),
+                                    )
+                                    .child(div().flex_1().min_w_0().child(full_width_bar(
+                                        damped_t1,
+                                        bar_color_t1,
+                                        theme.surface_highest,
+                                        4.5,
+                                    ))),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_core_tile(
         &mut self,
@@ -659,20 +888,14 @@ impl PerformanceView {
         let key = format!("cpu:core:{core_index}");
         let damped = self.damp_bar(&key, usage_pct / 100.0, dt, animate_bars);
         let bar_color = theme.core_load_color(usage_pct);
-        let cell_bg = if usage_pct >= 90.0 {
-            theme.err_container
-        } else if usage_pct >= 75.0 {
-            theme.warn_container
-        } else {
-            theme.stage_bg
-        };
+        let cell_bg = Self::core_thermal_bg(usage_pct, theme);
 
         div()
             .flex_1()
             .min_w(px(0.0))
             .h_full()
             .px(px(8.0))
-            .py(px(6.0))
+            .py(px(if compact_matrix { 5.0 } else { 6.0 }))
             .rounded(px(SHAPE_SM))
             .bg(cell_bg)
             .flex()
@@ -700,12 +923,12 @@ impl PerformanceView {
                             .child(format!("{usage_pct:.0}%")),
                     ),
             )
-            .child(
+            .children((!compact_matrix).then(|| {
                 div()
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
-                    .child(compact_freq_ghz(freq_mhz)),
-            )
+                    .child(compact_freq_ghz(freq_mhz))
+            }))
             .child(full_width_bar(
                 damped,
                 bar_color,
@@ -716,47 +939,176 @@ impl PerformanceView {
     }
 
     /// Right Companion Pane — CPU: Dual-CCD Symmetrical Matrix (>=16 threads) or Grid + Top-5 (<16).
+    #[allow(clippy::too_many_arguments)]
     fn render_cpu_companion(
         &mut self,
         snapshot: &SystemSnapshot,
+        physical_cores: usize,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
         animate_bars: bool,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let cores = &snapshot.cpu.cores;
         let core_count = cores.len();
+        let is_smt_high_core =
+            core_count >= 16 && physical_cores > 0 && core_count == physical_cores * 2;
+        let show_physical_cards =
+            is_smt_high_core && self.cpu_matrix_mode == CpuMatrixMode::PhysicalCores;
         let (psi_label, psi_fg, psi_bg) = theme.psi_health(snapshot.psi.cpu_some_avg10, lang);
 
-        let header =
-            div()
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .flex_shrink_0()
-                .child(
-                    div()
-                        .text_size(px(14.0))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_primary)
-                        .child(if lang.is_zh() {
-                            format!("核心拓扑矩阵 ({core_count} 线程)")
+        let header = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .flex_shrink_0()
+            .child(
+                div()
+                    .text_size(px(14.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child(if show_physical_cards {
+                        if lang.is_zh() {
+                            format!("核心拓扑矩阵 ({physical_cores}C / {core_count}T)")
                         } else {
-                            format!("Core Topology ({core_count} Threads)")
-                        }),
-                )
-                .child(div().flex().flex_row().items_center().gap(px(6.0)).child(
-                    Self::render_chip(
+                            format!("Core Topology ({physical_cores}C / {core_count}T)")
+                        }
+                    } else if lang.is_zh() {
+                        format!("核心拓扑矩阵 ({core_count} 线程)")
+                    } else {
+                        format!("Core Topology ({core_count} Threads)")
+                    }),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .children(
+                        is_smt_high_core.then(|| self.render_cpu_mode_toggle(theme, lang, cx)),
+                    )
+                    .child(Self::render_chip(
                         format!("PSI {:.2}% · {psi_label}", snapshot.psi.cpu_some_avg10),
                         psi_fg,
                         psi_bg,
-                    ),
-                ));
+                    )),
+            );
 
-        if core_count >= 16 {
+        if show_physical_cards {
+            let half = core_count / 2;
+            let ccd_half = half / 2;
+            let clusters = [
+                (
+                    format!("Cluster 0 / CCD 0 (C00–C{:02})", ccd_half.saturating_sub(1)),
+                    0..ccd_half,
+                    theme.cpu_blue,
+                ),
+                (
+                    format!(
+                        "Cluster 1 / CCD 1 (C{ccd_half:02}–C{:02})",
+                        half.saturating_sub(1)
+                    ),
+                    ccd_half..half,
+                    theme.text_secondary,
+                ),
+            ];
+
+            let mut cluster_elements: Vec<AnyElement> = Vec::with_capacity(2);
+            for (label, range, badge_color) in clusters {
+                let phys_indices: Vec<usize> = range.collect();
+                let avg_usage = if phys_indices.is_empty() {
+                    0.0
+                } else {
+                    phys_indices
+                        .iter()
+                        .map(|&i| (cores[i].usage_pct + cores[i + half].usage_pct) * 0.5)
+                        .sum::<f32>()
+                        / phys_indices.len() as f32
+                };
+
+                let mut grid = div().flex_1().min_h_0().flex().flex_col().gap(px(6.0));
+                for chunk in phys_indices.chunks(4) {
+                    let mut row = div()
+                        .flex_1()
+                        .min_h(px(58.0))
+                        .flex()
+                        .flex_row()
+                        .gap(px(6.0));
+                    for &phys_idx in chunk {
+                        let t0 = &cores[phys_idx];
+                        let t1 = &cores[phys_idx + half];
+                        row = row.child(self.render_physical_core_card(
+                            phys_idx,
+                            t0.index,
+                            t0.usage_pct,
+                            t1.index,
+                            t1.usage_pct,
+                            t0.freq_mhz.max(t1.freq_mhz),
+                            theme,
+                            dt,
+                            animate_bars,
+                        ));
+                    }
+                    let pad = 4usize.saturating_sub(chunk.len());
+                    for _ in 0..pad {
+                        row = row.child(div().flex_1().min_w(px(0.0)));
+                    }
+                    grid = grid.child(row);
+                }
+
+                cluster_elements.push(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .text_size(px(12.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_muted)
+                                        .child(SharedString::from(label)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(badge_color)
+                                        .child(if lang.is_zh() {
+                                            format!("均载 {}", format_pct(avg_usage))
+                                        } else {
+                                            format!("Avg {}", format_pct(avg_usage))
+                                        }),
+                                ),
+                        )
+                        .child(grid)
+                        .into_any_element(),
+                );
+            }
+
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(header)
+                .children(cluster_elements)
+                .into_any_element()
+        } else if core_count >= 16 {
             let half = core_count / 2;
             let clusters = [
                 (
@@ -3170,7 +3522,15 @@ impl Render for PerformanceView {
 
         // Right Companion Pane content per active metric
         let companion_body = match self.metric {
-            MetricKind::Cpu => self.render_cpu_companion(&snapshot, &theme, lang, dt, animate_bars),
+            MetricKind::Cpu => self.render_cpu_companion(
+                &snapshot,
+                static_info.physical_cores,
+                &theme,
+                lang,
+                dt,
+                animate_bars,
+                cx,
+            ),
             MetricKind::Memory => self.render_memory_companion(
                 &snapshot,
                 static_info.memory_spec.as_deref(),

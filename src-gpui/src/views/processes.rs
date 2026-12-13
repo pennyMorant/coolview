@@ -35,11 +35,13 @@ const PROC_SETTLE_MAX_FRAMES: usize = 6;
 
 type ProcessCacheKey = (
     u64,
+    u64,
     ProcessViewMode,
     ProcessScopeFilter,
     ProcessSortColumn,
     SortDirection,
     String,
+    bool,
     bool,
 );
 
@@ -138,6 +140,10 @@ pub struct ProcessesView {
     telemetry: TelemetryEntity,
     pub query: ProcessQuery,
     freeze_state: OrderFreezeState,
+    structure_rev: u64,
+    last_rendered_structure_rev: u64,
+    list_hovered: bool,
+    last_reorder_at: Instant,
     context_menu: Option<ProcessContextMenu>,
     studio_collapsed: bool,
     damped_cpu_bars: HashMap<ProcessIdentity, f32>,
@@ -156,6 +162,10 @@ impl ProcessesView {
             telemetry,
             query: ProcessQuery::default(),
             freeze_state: OrderFreezeState::default(),
+            structure_rev: 0,
+            last_rendered_structure_rev: u64::MAX,
+            list_hovered: false,
+            last_reorder_at: Instant::now(),
             context_menu: None,
             studio_collapsed: false,
             damped_cpu_bars: HashMap::new(),
@@ -196,13 +206,19 @@ impl ProcessesView {
         cx.notify();
     }
 
+    fn bump_structure_rev(&mut self) {
+        self.structure_rev = self.structure_rev.wrapping_add(1);
+    }
+
     pub fn set_search(&mut self, text: String, cx: &mut Context<Self>) {
         self.query.search = text;
+        self.bump_structure_rev();
         cx.notify();
     }
 
     pub fn set_scope(&mut self, scope: ProcessScopeFilter, cx: &mut Context<Self>) {
         self.query.scope = scope;
+        self.bump_structure_rev();
         cx.notify();
     }
 
@@ -216,6 +232,55 @@ impl ProcessesView {
             self.query.sort_by = col;
             self.query.sort_dir = SortDirection::Desc;
         }
+        self.bump_structure_rev();
+        cx.notify();
+    }
+
+    fn toggle_expand_all(&mut self, cx: &mut Context<Self>) {
+        if self.query.expand_all {
+            self.query.expand_all = false;
+            self.query.expanded_groups.clear();
+            self.query.expanded_tree_nodes.clear();
+        } else {
+            self.query.expand_all = true;
+        }
+        self.bump_structure_rev();
+        cx.notify();
+    }
+
+    fn toggle_row_expand(
+        &mut self,
+        is_group: bool,
+        row_key: String,
+        identity: ProcessIdentity,
+        cx: &mut Context<Self>,
+    ) {
+        if is_group {
+            if self.query.expand_all {
+                self.query.expand_all = false;
+                self.query.expanded_groups = self
+                    .cached_rows
+                    .iter()
+                    .filter(|r| r.is_group && r.is_expanded && r.row_key != row_key)
+                    .map(|r| r.row_key.clone())
+                    .collect();
+            } else if !self.query.expanded_groups.remove(&row_key) {
+                self.query.expanded_groups.insert(row_key);
+            }
+        } else if self.query.mode == ProcessViewMode::Tree {
+            if self.query.expand_all {
+                self.query.expand_all = false;
+                self.query.expanded_tree_nodes = self
+                    .cached_rows
+                    .iter()
+                    .filter(|r| r.descendant_count > 0 && r.is_expanded && r.primary_id != identity)
+                    .map(|r| r.primary_id)
+                    .collect();
+            } else if !self.query.expanded_tree_nodes.remove(&identity) {
+                self.query.expanded_tree_nodes.insert(identity);
+            }
+        }
+        self.bump_structure_rev();
         cx.notify();
     }
 
@@ -906,6 +971,7 @@ impl ProcessesView {
                             })
                             .on_click(cx.listener(move |this, _ev, _window, cx| {
                                 this.query.mode = mode;
+                                this.bump_structure_rev();
                                 cx.notify();
                             }));
 
@@ -955,6 +1021,7 @@ impl ProcessesView {
                 })
                 .on_click(cx.listener(move |this, _ev, _window, cx| {
                     this.query.scope = scope;
+                    this.bump_structure_rev();
                     cx.notify();
                 }));
 
@@ -966,6 +1033,48 @@ impl ProcessesView {
             } else {
                 label.to_string()
             }));
+        }
+
+        // Expand All / Collapse All pill for hierarchical views
+        if matches!(
+            current_mode,
+            ProcessViewMode::AppGrouped | ProcessViewMode::Tree
+        ) {
+            let expand_all = self.query.expand_all;
+            left_controls = left_controls.child(
+                div()
+                    .id("proc-expand-all-chip")
+                    .px(px(10.0))
+                    .py(px(4.5))
+                    .rounded(px(SHAPE_SM))
+                    .bg(if expand_all {
+                        theme.secondary_container
+                    } else {
+                        theme.surface_container
+                    })
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .font_weight(if expand_all {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if expand_all {
+                        theme.on_secondary_container
+                    } else {
+                        theme.text_secondary
+                    })
+                    .whitespace_nowrap()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                        this.toggle_expand_all(cx);
+                    }))
+                    .child(if expand_all {
+                        t(lang, "全部折叠", "Collapse All")
+                    } else {
+                        t(lang, "全部展开", "Expand All")
+                    }),
+            );
         }
 
         // Freeze order chip
@@ -1267,7 +1376,12 @@ impl ProcessesView {
         let nice = meta.nice;
         let cgroup = meta.cgroup.clone();
         let initials = row.avatar_initials.clone();
-        let indent_px = (row.depth.min(5) as f32) * 14.0;
+        let mode = self.query.mode;
+        let indent_px = (row.depth.min(5) as f32) * 18.0;
+        let is_child_row = row.depth > 0;
+        let is_hierarchical = matches!(mode, ProcessViewMode::AppGrouped | ProcessViewMode::Tree);
+        let has_children = (row.is_group && row.child_count > 1)
+            || (mode == ProcessViewMode::Tree && row.descendant_count > 0);
 
         let cpu_color = Self::heat_color(row.cpu_heat, theme, theme.cpu_blue);
         let mem_color = Self::heat_color(row.mem_heat, theme, theme.mem_violet);
@@ -1278,6 +1392,7 @@ impl ProcessesView {
             gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
         };
         let hover_bg = theme.row_hover;
+        let chevron_hover_bg = theme.surface_high;
 
         let mut name_cell = div()
             .flex_1()
@@ -1285,34 +1400,115 @@ impl ProcessesView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(8.0))
-            .pl(px(indent_px))
+            .gap(px(6.0))
+            .pl(px(indent_px));
+
+        if is_hierarchical {
+            if has_children {
+                let row_key_for_toggle = row.row_key.clone();
+                let is_group = row.is_group;
+                let glyph = if row.is_expanded { "▾" } else { "▸" };
+                name_cell = name_cell.child(
+                    div()
+                        .id(("proc-chevron", idx))
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .flex_shrink_0()
+                        .rounded(px(SHAPE_SM))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_secondary)
+                        .hover(move |s| s.bg(chevron_hover_bg))
+                        .on_mouse_down(MouseButton::Left, |_ev, _window, cx| {
+                            cx.stop_propagation();
+                        })
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            cx.stop_propagation();
+                            this.toggle_row_expand(
+                                is_group,
+                                row_key_for_toggle.clone(),
+                                identity,
+                                cx,
+                            );
+                        }))
+                        .child(glyph),
+                );
+            } else if is_child_row {
+                name_cell = name_cell.child(
+                    div()
+                        .w(px(20.0))
+                        .h(px(20.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child("└"),
+                );
+            } else {
+                name_cell = name_cell.child(div().w(px(20.0)).h(px(20.0)).flex_shrink_0());
+            }
+        }
+
+        name_cell = name_cell
             .child(Self::render_process_badge(
                 meta.icon_path.as_ref(),
                 &row.display_name,
                 &initials,
                 &meta.origin,
-                22.0,
+                if is_child_row { 19.0 } else { 22.0 },
                 theme,
             ))
             .child(
                 div()
-                    .text_size(px(13.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text_primary)
+                    .text_size(px(if is_child_row { 12.5 } else { 13.0 }))
+                    .font_weight(if is_child_row {
+                        FontWeight::NORMAL
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if is_child_row {
+                        theme.text_secondary
+                    } else {
+                        theme.text_primary
+                    })
                     .truncate()
                     .child(SharedString::from(row.display_name.clone())),
             );
 
-        if row.child_count > 1 {
+        if mode == ProcessViewMode::Tree && row.descendant_count > 0 {
             name_cell = name_cell.child(
                 div()
                     .flex_shrink_0()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_high)
                     .font_family(mono_font_family())
-                    .text_size(px(11.5))
-                    .text_color(theme.text_muted)
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_secondary)
                     .whitespace_nowrap()
-                    .child(format!("({})", row.child_count)),
+                    .child(format!("+{}", row.descendant_count)),
+            );
+        } else if row.is_group && row.child_count > 1 {
+            name_cell = name_cell.child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(5.0))
+                    .py(px(1.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_high)
+                    .font_family(mono_font_family())
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_secondary)
+                    .whitespace_nowrap()
+                    .child(format!("{}", row.child_count)),
             );
         }
 
@@ -2796,21 +2992,42 @@ impl Render for ProcessesView {
         // never re-run `build_process_rows` or rebuild the metadata HashMap.
         let cache_key: ProcessCacheKey = (
             snapshot.timestamp_ms,
+            self.structure_rev,
             self.query.mode,
             self.query.scope,
             self.query.sort_by,
             self.query.sort_dir,
             self.query.search.clone(),
             is_frozen,
+            self.list_hovered,
         );
         if self.cached_key.as_ref() != Some(&cache_key) {
-            self.freeze_state.set_frozen(is_frozen);
-            self.cached_rows = build_process_rows(
-                &snapshot.processes,
-                snapshot.memory.total_bytes,
-                &self.query,
-                &mut self.freeze_state,
-            );
+            let structure_changed = self.last_rendered_structure_rev != self.structure_rev;
+            let should_reorder = structure_changed
+                || self.cached_rows.is_empty()
+                || (!is_frozen
+                    && !self.list_hovered
+                    && now.duration_since(self.last_reorder_at) >= Duration::from_millis(2500));
+
+            if should_reorder {
+                self.freeze_state.set_frozen(false);
+                self.cached_rows = build_process_rows(
+                    &snapshot.processes,
+                    snapshot.memory.total_bytes,
+                    &self.query,
+                    &mut self.freeze_state,
+                );
+                self.last_reorder_at = now;
+            } else {
+                self.freeze_state.set_frozen(true);
+                self.cached_rows = build_process_rows(
+                    &snapshot.processes,
+                    snapshot.memory.total_bytes,
+                    &self.query,
+                    &mut self.freeze_state,
+                );
+            }
+            self.last_rendered_structure_rev = self.structure_rev;
             self.cached_proc_meta = snapshot
                 .processes
                 .iter()
@@ -2948,6 +3165,14 @@ impl Render for ProcessesView {
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
+                    .on_hover(cx.listener(|this, hovered: &bool, _window, cx| {
+                        if this.list_hovered != *hovered {
+                            this.list_hovered = *hovered;
+                            if !*hovered {
+                                cx.notify();
+                            }
+                        }
+                    }))
                     .children(row_elements),
             );
 
