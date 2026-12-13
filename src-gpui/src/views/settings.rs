@@ -1817,43 +1817,46 @@ impl Render for SettingsView {
             )),
         };
 
-        let right_content = div()
+        let mut right_content = div()
             .id("settings-content-scroll")
             .flex_1()
             .min_w_0()
-            .h_full()
+            .min_h_0()
             .overflow_y_scroll()
-            .p(px(24.0))
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(760.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(18.0))
-                    // Section Header
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(px(4.0))
-                            .child(
-                                div()
-                                    .text_size(px(18.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(active.label(lang)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(theme.text_muted)
-                                    .child(active.description(lang)),
-                            ),
-                    )
-                    // Active Section Cards
-                    .child(section_body),
-            );
+            .p(px(24.0));
+        if wide {
+            right_content = right_content.h_full();
+        }
+        let right_content = right_content.child(
+            div()
+                .w_full()
+                .max_w(px(760.0))
+                .flex()
+                .flex_col()
+                .gap(px(18.0))
+                // Section Header
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .text_size(px(18.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .child(active.label(lang)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_color(theme.text_muted)
+                                .child(active.description(lang)),
+                        ),
+                )
+                // Active Section Cards
+                .child(section_body),
+        );
 
         if wide {
             div()

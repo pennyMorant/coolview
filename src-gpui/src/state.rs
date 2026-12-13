@@ -70,6 +70,7 @@ pub struct TelemetryState {
     pub market_tasks: Vec<MarketTask>,
     market_history_loaded: bool,
     market_cancels: HashMap<u64, CancelHandle>,
+    market_task_last_was_cr: HashMap<u64, bool>,
     next_market_task_id: u64,
 
     pub update_status: UpdateStatus,
@@ -126,6 +127,7 @@ impl TelemetryState {
             market_tasks: Vec::new(),
             market_history_loaded: false,
             market_cancels: HashMap::new(),
+            market_task_last_was_cr: HashMap::new(),
             next_market_task_id: 1,
             update_status: initial_update_status,
             status_message: None,
@@ -551,7 +553,7 @@ impl TelemetryState {
             .unwrap_or(0)
     }
 
-    fn push_cleaned_log(lines: &mut Vec<String>, raw: String) {
+    fn push_cleaned_log(lines: &mut Vec<String>, last_was_cr: &mut bool, raw: String) {
         let replace_last = raw.starts_with('\r');
         let cleaned = strip_ansi_codes(raw.trim_start_matches('\r'))
             .trim_end()
@@ -564,12 +566,14 @@ impl TelemetryState {
             replace_last,
         };
         if chunk.replace_last
+            && *last_was_cr
             && let Some(last) = lines.last_mut()
         {
             *last = chunk.text;
         } else {
             lines.push(chunk.text);
         }
+        *last_was_cr = chunk.replace_last;
         if lines.len() > 150 {
             let excess = lines.len() - 150;
             lines.drain(0..excess);
@@ -620,12 +624,16 @@ impl TelemetryState {
         let detect_bin_after = app.detect_bin.clone();
 
         // Forward live streaming log lines into GPUI state.
-        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+        let log_forwarder = cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
             while let Some(line) = log_rx.recv().await {
                 let updated = this.update(cx, |state, cx| {
+                    let last_was_cr = state
+                        .market_task_last_was_cr
+                        .entry(task_id)
+                        .or_insert(false);
                     if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
                     {
-                        Self::push_cleaned_log(&mut task.log_lines, line);
+                        Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
                         cx.notify();
                     }
                 });
@@ -633,8 +641,7 @@ impl TelemetryState {
                     break;
                 }
             }
-        })
-        .detach();
+        });
 
         cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
             let cancel_for_bg = cancel.clone();
@@ -651,6 +658,7 @@ impl TelemetryState {
                             let _ = log_tx.send(line);
                         },
                     );
+                    drop(log_tx);
                     let managed = load_managed_apps();
                     let installed = if res.is_ok() {
                         Some(hub.list_installed_apps())
@@ -665,9 +673,13 @@ impl TelemetryState {
                 })
                 .await;
 
+            // Ensure every streamed log line is applied before writing the final status line.
+            log_forwarder.await;
+
             let (res, managed, installed, bin_present) = result;
             let _ = this.update(cx, |state, cx| {
                 state.market_cancels.remove(&task_id);
+                state.market_task_last_was_cr.remove(&task_id);
                 state.market_managed_apps = managed;
                 if let Some(list) = installed {
                     state.apps_cache = list;
@@ -740,12 +752,16 @@ impl TelemetryState {
 
         let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
-        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+        let log_forwarder = cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
             while let Some(line) = log_rx.recv().await {
                 let updated = this.update(cx, |state, cx| {
+                    let last_was_cr = state
+                        .market_task_last_was_cr
+                        .entry(task_id)
+                        .or_insert(false);
                     if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
                     {
-                        Self::push_cleaned_log(&mut task.log_lines, line);
+                        Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
                         cx.notify();
                     }
                 });
@@ -753,8 +769,7 @@ impl TelemetryState {
                     break;
                 }
             }
-        })
-        .detach();
+        });
 
         cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
             let cancel_for_bg = cancel.clone();
@@ -764,14 +779,19 @@ impl TelemetryState {
                     let res = run_env_setup_streaming(&env_id, &caps, &cancel_for_bg, |line| {
                         let _ = log_tx.send(line);
                     });
+                    drop(log_tx);
                     let refreshed_caps = detect_host_capabilities();
                     let refreshed_items = probe_all_environments(&refreshed_caps);
                     (res, refreshed_caps, refreshed_items)
                 })
                 .await;
 
+            // Ensure every streamed log line is applied before writing the final status line.
+            log_forwarder.await;
+
             let _ = this.update(cx, |state, cx| {
                 state.market_cancels.remove(&task_id);
+                state.market_task_last_was_cr.remove(&task_id);
                 state.market_caps = Some(new_caps);
                 state.env_items = new_env_items;
                 if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {

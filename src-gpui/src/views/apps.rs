@@ -12,8 +12,8 @@ use coolview_market::{
 use coolview_view_logic::{avatar_initials, format_bytes};
 use gpui_kit::{
     AnyElement, ClipboardItem, Context, FontWeight, Hsla, InteractiveElement, IntoElement,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, hsla,
-    img, prelude::FluentBuilder, px,
+    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, hsla, img, prelude::FluentBuilder, px,
 };
 
 use crate::app_icons::resolve_process_icon;
@@ -97,6 +97,9 @@ pub struct AppsView {
     selected_task_id: Option<u64>,
     task_filter: TaskFilter,
     managed_apps_expanded: bool,
+    console_scroll_handle: ScrollHandle,
+    last_console_task_id: Option<u64>,
+    last_console_log_len: usize,
 
     // Transient clipboard feedback key
     copied_key: Option<String>,
@@ -123,6 +126,9 @@ impl AppsView {
             selected_task_id: None,
             task_filter: TaskFilter::All,
             managed_apps_expanded: true,
+            console_scroll_handle: ScrollHandle::new(),
+            last_console_task_id: None,
+            last_console_log_len: 0,
             copied_key: None,
             icon_poll_active: false,
             last_icon_rev: crate::market_icons::icon_revision(),
@@ -3057,6 +3063,7 @@ impl AppsView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&self.console_scroll_handle)
                 .bg(theme.surface_lowest)
                 .rounded(px(SHAPE_MD))
                 .p(px(12.0))
@@ -4533,6 +4540,23 @@ impl Render for AppsView {
                 cx,
             ),
             AppCenterTab::Tasks => {
+                let active_for_scroll = self
+                    .selected_task_id
+                    .and_then(|id| market_tasks.iter().find(|t| t.task_id == id))
+                    .or_else(|| market_tasks.iter().find(|t| t.phase == TaskPhase::Running))
+                    .or_else(|| market_tasks.first());
+                if let Some(task) = active_for_scroll {
+                    let task_changed = self.last_console_task_id != Some(task.task_id);
+                    let len_grew = task.log_lines.len() != self.last_console_log_len;
+                    if task.phase == TaskPhase::Running && (task_changed || len_grew) {
+                        self.console_scroll_handle.scroll_to_bottom();
+                    }
+                    self.last_console_task_id = Some(task.task_id);
+                    self.last_console_log_len = task.log_lines.len();
+                } else {
+                    self.last_console_task_id = None;
+                    self.last_console_log_len = 0;
+                }
                 self.render_tasks_tab(&market_tasks, &market_managed_apps, vw, lang, &theme, cx)
             }
         };

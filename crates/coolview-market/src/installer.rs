@@ -444,15 +444,15 @@ where
         }
     };
 
-    // Drain any remaining buffered lines.
-    while let Ok(line) = rx.try_recv() {
-        on_log(line);
-    }
     if let Some(h) = stdout_thread {
         let _ = h.join();
     }
     if let Some(h) = stderr_thread {
         let _ = h.join();
+    }
+    // Drain any remaining buffered lines after reader threads finish flushing.
+    while let Ok(line) = rx.try_recv() {
+        on_log(line);
     }
 
     if exit_status.success() {
