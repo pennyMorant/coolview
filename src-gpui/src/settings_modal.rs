@@ -145,13 +145,21 @@ where
 
     let (tray_note_text, tray_note_fg, tray_note_bg) = if tray_caps.status_notifier_available {
         (
-            "● 已检测到 D-Bus StatusNotifierWatcher 系统托盘宿主，可安全驻留后台",
+            t(
+                lang,
+                "● 已检测到 D-Bus StatusNotifierWatcher 系统托盘宿主，可安全驻留后台",
+                "● D-Bus StatusNotifierWatcher tray host detected — safe to run in background",
+            ),
             theme.status_healthy,
             theme.status_healthy_bg,
         )
     } else {
         (
-            "⚠ 当前桌面未检测到系统托盘宿主，已自动启用防幽灵驻留保护",
+            t(
+                lang,
+                "⚠ 当前桌面未检测到系统托盘宿主，已自动启用防幽灵驻留保护",
+                "⚠ No system tray host detected — ghost-process protection enabled automatically",
+            ),
             theme.status_warning,
             theme.status_warning_bg,
         )
@@ -164,78 +172,140 @@ where
 
     let (update_summary, update_fg, update_cta_label, update_cta_action) = match update_status {
         UpdateStatus::Idle => (
-            "尚未执行手动检查（后台自动检查已待命）".to_string(),
+            t(
+                lang,
+                "尚未执行手动检查（后台自动检查已待命）",
+                "No manual check yet (background auto-check standing by)",
+            )
+            .to_string(),
             theme.text_muted,
-            Some("立即检查"),
+            Some(t(lang, "立即检查", "Check Now")),
             Some(SettingsAction::CheckUpdatesNow),
         ),
         UpdateStatus::Checking => (
-            "⟳ 正在连接 GitHub Releases 检查最新构建…".to_string(),
+            t(
+                lang,
+                "⟳ 正在连接 GitHub Releases 检查最新构建…",
+                "⟳ Checking GitHub Releases for latest build…",
+            )
+            .to_string(),
             theme.accent,
             None,
             None,
         ),
         UpdateStatus::UpToDate { checked_version } => (
-            format!("✓ 已是最新版本 ({checked_version})"),
+            if lang.is_zh() {
+                format!("✓ 已是最新版本 ({checked_version})")
+            } else {
+                format!("✓ Up to date ({checked_version})")
+            },
             theme.status_healthy,
-            Some("重新检查"),
+            Some(t(lang, "重新检查", "Recheck")),
             Some(SettingsAction::CheckUpdatesNow),
         ),
         UpdateStatus::Available(c) => (
-            format!("↑ 发现可用更新 {} ({})", c.version_label, c.asset_name),
+            if lang.is_zh() {
+                format!("↑ 发现可用更新 {} ({})", c.version_label, c.asset_name)
+            } else {
+                format!("↑ Update available {} ({})", c.version_label, c.asset_name)
+            },
             theme.accent,
-            Some("一键下载更新"),
+            Some(t(lang, "一键下载更新", "Download Update")),
             Some(SettingsAction::InstallUpdateNow),
         ),
         UpdateStatus::Downloading {
             candidate,
             progress_hint,
         } => (
-            format!("⟳ 正在下载 {} · {progress_hint}", candidate.version_label),
+            if lang.is_zh() {
+                format!("⟳ 正在下载 {} · {progress_hint}", candidate.version_label)
+            } else {
+                format!(
+                    "⟳ Downloading {} · {progress_hint}",
+                    candidate.version_label
+                )
+            },
             theme.accent,
             None,
             None,
         ),
         UpdateStatus::Verifying { candidate } => (
-            format!(
-                "⟳ 正在校验 {} 的 SHA-256 哈希签名…",
-                candidate.version_label
-            ),
+            if lang.is_zh() {
+                format!(
+                    "⟳ 正在校验 {} 的 SHA-256 哈希签名…",
+                    candidate.version_label
+                )
+            } else {
+                format!(
+                    "⟳ Verifying SHA-256 checksum for {}…",
+                    candidate.version_label
+                )
+            },
             theme.accent,
             None,
             None,
         ),
         UpdateStatus::InstallingPackage { candidate } => (
-            format!("⟳ 正在调用系统包管理器安装 {}…", candidate.version_label),
+            if lang.is_zh() {
+                format!("⟳ 正在调用系统包管理器安装 {}…", candidate.version_label)
+            } else {
+                format!(
+                    "⟳ Installing {} via system package manager…",
+                    candidate.version_label
+                )
+            },
             theme.accent,
             None,
             None,
         ),
         UpdateStatus::ReadyToRestart { candidate, .. } => (
-            format!("✓ {} 已验证就绪，重启即可生效", candidate.version_label),
+            if lang.is_zh() {
+                format!("✓ {} 已验证就绪，重启即可生效", candidate.version_label)
+            } else {
+                format!(
+                    "✓ {} verified and ready — restart to apply",
+                    candidate.version_label
+                )
+            },
             theme.status_healthy,
-            Some("立即重启"),
+            Some(t(lang, "立即重启", "Restart Now")),
             Some(SettingsAction::RelaunchNow),
         ),
         UpdateStatus::ManualUpdateRequired { instruction, .. } => (
-            format!("请执行: {instruction}"),
+            if lang.is_zh() {
+                format!("请执行: {instruction}")
+            } else {
+                format!("Run: {instruction}")
+            },
             theme.status_warning,
-            Some("重新检查"),
+            Some(t(lang, "重新检查", "Recheck")),
             Some(SettingsAction::CheckUpdatesNow),
         ),
         UpdateStatus::Failed { message } => (
-            format!("⚠ 检查/更新失败: {message}"),
+            if lang.is_zh() {
+                format!("⚠ 检查/更新失败: {message}")
+            } else {
+                format!("⚠ Update check failed: {message}")
+            },
             theme.status_warning,
-            Some("重试检查"),
+            Some(t(lang, "重试检查", "Retry")),
             Some(SettingsAction::CheckUpdatesNow),
         ),
     };
 
-    let header_subtitle = format!(
-        "Coolview {} · {} · 变更自动持久化至 XDG 配置",
-        build_info.display_badge(),
-        install_kind.label()
-    );
+    let header_subtitle = if lang.is_zh() {
+        format!(
+            "Coolview {} · {} · 变更自动持久化至 XDG 配置",
+            build_info.display_badge(),
+            install_kind.label()
+        )
+    } else {
+        format!(
+            "Coolview {} · {} · Changes auto-saved to XDG config",
+            build_info.display_badge(),
+            install_kind.label()
+        )
+    };
 
     let modal_w = (viewport_w - 48.0).clamp(420.0, 600.0);
     let modal_max_h = (viewport_h - 56.0).max(320.0);
@@ -312,7 +382,7 @@ where
                                                 .text_size(px(16.0))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(theme.text_primary)
-                                                .child("偏好设置"),
+                                                .child(t(lang, "偏好设置", "Preferences")),
                                         )
                                         .child(
                                             div()
@@ -392,13 +462,17 @@ where
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
-                                                .child("采样刷新周期"),
+                                                .child(t(lang, "采样刷新周期", "Sampling Interval")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
-                                                .child("控制内核遥测与进程快照采集周期；高频适合瞬态抓包，低频更省电"),
+                                                .child(t(
+                                                    lang,
+                                                    "控制内核遥测与进程快照采集周期；高频适合瞬态抓包，低频更省电",
+                                                    "Kernel telemetry & process snapshot cadence; faster catches spikes, slower saves battery",
+                                                )),
                                         ),
                                 )
                                 .child(
@@ -486,13 +560,17 @@ where
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
-                                                .child("实时曲线刷新模式"),
+                                                .child(t(lang, "实时曲线刷新模式", "Chart Refresh Mode")),
                                         )
                                         .child(
                                             div()
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_muted)
-                                                .child("默认 1Hz 零独显唤醒；按需开启 30Hz / 60Hz 示波器平滑卷动，电池或失焦自动回落 1Hz"),
+                                                .child(t(
+                                                    lang,
+                                                    "默认 1Hz 零独显唤醒；按需开启 30Hz / 60Hz 示波器平滑卷动，电池或失焦自动回落 1Hz",
+                                                    "Default 1Hz avoids waking dGPU; enable 30Hz / Display VSync for smooth scrolling (auto-drops to 1Hz on battery or unfocused)",
+                                                )),
                                         ),
                                 )
                                 .child(
@@ -779,13 +857,21 @@ where
                                                         .text_size(px(13.0))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(theme.text_primary)
-                                                        .child("关闭按钮最小化到托盘"),
+                                                        .child(t(
+                                                            lang,
+                                                            "关闭按钮最小化到托盘",
+                                                            "Minimize to Tray on Close",
+                                                        )),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_size(px(11.0))
                                                         .text_color(theme.text_muted)
-                                                        .child("点击右上角关闭按钮时隐藏至系统托盘并保持后台历史曲线采样"),
+                                                        .child(t(
+                                                            lang,
+                                                            "点击右上角关闭按钮时隐藏至系统托盘并保持后台历史曲线采样",
+                                                            "Hide window to system tray on close while keeping background history sampling active",
+                                                        )),
                                                 ),
                                         )
                                         .child(render_toggle_switch(
@@ -845,7 +931,11 @@ where
                                                                 .text_size(px(13.0))
                                                                 .font_weight(FontWeight::SEMIBOLD)
                                                                 .text_color(theme.text_primary)
-                                                                .child("AI 诊断接口 (Read-Only MCP Server)"),
+                                                                .child(t(
+                                                                    lang,
+                                                                    "AI 诊断接口 (Read-Only MCP Server)",
+                                                                    "AI Diagnostics (Read-Only MCP Server)",
+                                                                )),
                                                         )
                                                         .child(
                                                             div()
@@ -856,14 +946,18 @@ where
                                                                 .text_size(px(10.0))
                                                                 .font_weight(FontWeight::SEMIBOLD)
                                                                 .text_color(theme.on_primary_container)
-                                                                .child("只读隔离"),
+                                                                .child(t(lang, "只读隔离", "Read-Only")),
                                                         ),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_size(px(11.0))
                                                         .text_color(theme.text_muted)
-                                                        .child("供 Claude / Cursor 等 AI 助手通过 stdio 只读查询系统遥测、进程与端口占用"),
+                                                        .child(t(
+                                                            lang,
+                                                            "供 Claude / Cursor 等 AI 助手通过 stdio 只读查询系统遥测、进程与端口占用",
+                                                            "Allow AI assistants like Claude / Cursor to query telemetry, processes & ports over stdio",
+                                                        )),
                                                 ),
                                         )
                                         .child(render_toggle_switch(
@@ -895,7 +989,11 @@ where
                                                 .justify_between()
                                                 .text_size(px(10.0))
                                                 .text_color(theme.text_muted)
-                                                .child("Claude / Cursor MCP 配置片段 (mcpServers.coolview)")
+                                                .child(t(
+                                                    lang,
+                                                    "Claude / Cursor MCP 配置片段 (mcpServers.coolview)",
+                                                    "Claude / Cursor MCP Snippet (mcpServers.coolview)",
+                                                ))
                                                 .child(
                                                     div()
                                                         .text_color(if mcp_enabled {
@@ -904,9 +1002,9 @@ where
                                                             theme.text_muted
                                                         })
                                                         .child(if mcp_enabled {
-                                                            "● stdio 接口已就绪"
+                                                            t(lang, "● stdio 接口已就绪", "● stdio Ready")
                                                         } else {
-                                                            "○ 接口已关闭"
+                                                            t(lang, "○ 接口已关闭", "○ Disabled")
                                                         }),
                                                 ),
                                         )
@@ -952,13 +1050,21 @@ where
                                                         .text_size(px(13.0))
                                                         .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(theme.text_primary)
-                                                        .child("自动更新与发布通道"),
+                                                        .child(t(
+                                                            lang,
+                                                            "自动更新与发布通道",
+                                                            "Auto-Update & Release Channel",
+                                                        )),
                                                 )
                                                 .child(
                                                     div()
                                                         .text_size(px(11.0))
                                                         .text_color(theme.text_muted)
-                                                        .child("支持 Stable 正式版与 Preview 滚动预览版切换，全流程强制 SHA-256 校验"),
+                                                        .child(t(
+                                                            lang,
+                                                            "支持 Stable 正式版与 Preview 滚动预览版切换，全流程强制 SHA-256 校验",
+                                                            "Switch between Stable and Preview channels with mandatory SHA-256 verification",
+                                                        )),
                                                 ),
                                         )
                                         .child(
@@ -1032,7 +1138,11 @@ where
                                             div()
                                                 .text_size(px(12.0))
                                                 .text_color(theme.text_secondary)
-                                                .child("启动后及后台每 6 小时静默检查新版本"),
+                                                .child(t(
+                                                    lang,
+                                                    "启动后及后台每 6 小时静默检查新版本",
+                                                    "Silently check for updates on launch and every 6 hours",
+                                                )),
                                         )
                                         .child(render_toggle_switch(
                                             "settings-toggle-auto-update",

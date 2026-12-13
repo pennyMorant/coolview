@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use coolview_app::ActivePage;
+use coolview_app::{ActivePage, AppLanguage};
 use coolview_core::model::{
     HostStaticInfo, ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin,
     ProcessSignal, ProcessState, SystemSnapshot,
@@ -229,16 +229,45 @@ impl ProcessesView {
 
     fn process_state_badge(
         state: ProcessState,
+        lang: AppLanguage,
         theme: &ThemePalette,
     ) -> (&'static str, Hsla, Hsla) {
         match state {
-            ProcessState::Running => ("运行", theme.status_healthy, theme.status_healthy_bg),
-            ProcessState::Sleeping => ("休眠", theme.text_secondary, theme.surface_high),
-            ProcessState::DiskSleep => ("磁盘", theme.status_warning, theme.warn_container),
-            ProcessState::Stopped => ("暂停", theme.status_warning, theme.warn_container),
-            ProcessState::Zombie => ("僵尸", theme.status_critical, theme.err_container),
-            ProcessState::Idle => ("空闲", theme.text_muted, theme.surface_high),
-            ProcessState::Unknown => ("未知", theme.text_muted, theme.surface_high),
+            ProcessState::Running => (
+                t(lang, "运行", "Run"),
+                theme.status_healthy,
+                theme.status_healthy_bg,
+            ),
+            ProcessState::Sleeping => (
+                t(lang, "休眠", "Sleep"),
+                theme.text_secondary,
+                theme.surface_high,
+            ),
+            ProcessState::DiskSleep => (
+                t(lang, "磁盘", "Disk"),
+                theme.status_warning,
+                theme.warn_container,
+            ),
+            ProcessState::Stopped => (
+                t(lang, "暂停", "Stop"),
+                theme.status_warning,
+                theme.warn_container,
+            ),
+            ProcessState::Zombie => (
+                t(lang, "僵尸", "Zombie"),
+                theme.status_critical,
+                theme.err_container,
+            ),
+            ProcessState::Idle => (
+                t(lang, "空闲", "Idle"),
+                theme.text_muted,
+                theme.surface_high,
+            ),
+            ProcessState::Unknown => (
+                t(lang, "未知", "Other"),
+                theme.text_muted,
+                theme.surface_high,
+            ),
         }
     }
 
@@ -419,11 +448,11 @@ impl ProcessesView {
         snapshot: &SystemSnapshot,
         static_info: &HostStaticInfo,
         vw: f32,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let state = self.telemetry.read(cx);
-        let lang = state.resolved_language;
         let cpu_spark = state.recent_metric_sparkline(MetricKind::Cpu, 36);
         let mem_spark = state.recent_metric_sparkline(MetricKind::Memory, 36);
         let gpu_spark = state.recent_metric_sparkline(MetricKind::Gpu, 36);
@@ -768,10 +797,10 @@ impl ProcessesView {
         snapshot: &SystemSnapshot,
         tier: TableTier,
         is_frozen: bool,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let lang = self.telemetry.read(cx).resolved_language;
         let view_modes = [
             (
                 ProcessViewMode::AppGrouped,
@@ -938,9 +967,9 @@ impl ProcessesView {
                     this.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
                 }))
                 .child(if menu_frozen {
-                    "❄ 右键锁定"
+                    t(lang, "❄ 右键锁定", "❄ Menu Locked")
                 } else {
-                    "❄ 冻结行序"
+                    t(lang, "❄ 冻结行序", "❄ Freeze Order")
                 }),
         );
 
@@ -975,7 +1004,7 @@ impl ProcessesView {
                         this.studio_collapsed = !this.studio_collapsed;
                         cx.notify();
                     }))
-                    .child("◫ 聚光灯边栏"),
+                    .child(t(lang, "◫ 聚光灯边栏", "◫ Spotlight")),
             );
         }
 
@@ -993,13 +1022,21 @@ impl ProcessesView {
             let total_threads: u64 = snapshot.processes.iter().map(|p| p.threads as u64).sum();
             bar = bar.child(
                 div()
+                    .font_family(mono_font_family())
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
                     .whitespace_nowrap()
-                    .child(format!(
-                        "{total_procs} 进程 · {total_threads} 线程 · 运行 {}",
-                        format_uptime(snapshot.uptime_secs)
-                    )),
+                    .child(if lang.is_zh() {
+                        format!(
+                            "{total_procs} 进程 · {total_threads} 线程 · 运行 {}",
+                            format_uptime(snapshot.uptime_secs)
+                        )
+                    } else {
+                        format!(
+                            "{total_procs} procs · {total_threads} threads · Up {}",
+                            format_uptime(snapshot.uptime_secs)
+                        )
+                    }),
             );
         }
 
@@ -1009,6 +1046,7 @@ impl ProcessesView {
     fn render_table_header(
         &self,
         tier: TableTier,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1047,7 +1085,8 @@ impl ProcessesView {
                         this.toggle_sort(ProcessSortColumn::Name, cx);
                     }))
                     .child(format!(
-                        "应用 / 进程{}",
+                        "{}{}",
+                        t(lang, "应用 / 进程", "App / Process"),
                         sort_indicator(ProcessSortColumn::Name)
                     )),
             );
@@ -1074,14 +1113,14 @@ impl ProcessesView {
                         .w(px(72.0))
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .child("用户"),
+                        .child(t(lang, "用户", "User")),
                 )
                 .child(
                     div()
                         .w(px(50.0))
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .child("状态"),
+                        .child(t(lang, "状态", "State")),
                 );
         }
 
@@ -1120,7 +1159,8 @@ impl ProcessesView {
                         this.toggle_sort(ProcessSortColumn::MemoryPrivate, cx);
                     }))
                     .child(format!(
-                        "独占内存{}",
+                        "{}{}",
+                        t(lang, "独占内存", "Memory"),
                         sort_indicator(ProcessSortColumn::MemoryPrivate)
                     )),
             );
@@ -1137,7 +1177,8 @@ impl ProcessesView {
                         this.toggle_sort(ProcessSortColumn::DiskIo, cx);
                     }))
                     .child(format!(
-                        "磁盘 I/O{}",
+                        "{}{}",
+                        t(lang, "磁盘 I/O", "Disk I/O"),
                         sort_indicator(ProcessSortColumn::DiskIo)
                     )),
             );
@@ -1164,7 +1205,7 @@ impl ProcessesView {
                     .w(px(42.0))
                     .flex_shrink_0()
                     .whitespace_nowrap()
-                    .child("线程"),
+                    .child(t(lang, "线程", "Threads")),
             );
         }
 
@@ -1180,6 +1221,7 @@ impl ProcessesView {
         tier: TableTier,
         damped_cpu_bar_ratio: f32,
         is_selected: bool,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1229,6 +1271,7 @@ impl ProcessesView {
             name_cell = name_cell.child(
                 div()
                     .flex_shrink_0()
+                    .font_family(mono_font_family())
                     .text_size(px(10.5))
                     .text_color(theme.text_muted)
                     .whitespace_nowrap()
@@ -1294,6 +1337,7 @@ impl ProcessesView {
                 div()
                     .w(px(60.0))
                     .flex_shrink_0()
+                    .font_family(mono_font_family())
                     .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .whitespace_nowrap()
@@ -1302,7 +1346,7 @@ impl ProcessesView {
         }
 
         if tier == TableTier::Xl {
-            let (st_label, st_fg, st_bg) = Self::process_state_badge(meta.state, theme);
+            let (st_label, st_fg, st_bg) = Self::process_state_badge(meta.state, lang, theme);
             row_el = row_el
                 .child(
                     div()
@@ -1350,6 +1394,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .child(
                         div()
+                            .font_family(mono_font_family())
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
@@ -1372,6 +1417,7 @@ impl ProcessesView {
                     .gap(px(3.0))
                     .child(
                         div()
+                            .font_family(mono_font_family())
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
@@ -1391,6 +1437,7 @@ impl ProcessesView {
                 div()
                     .w(px(82.0))
                     .flex_shrink_0()
+                    .font_family(mono_font_family())
                     .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .whitespace_nowrap()
@@ -1403,6 +1450,7 @@ impl ProcessesView {
                 div()
                     .w(px(56.0))
                     .flex_shrink_0()
+                    .font_family(mono_font_family())
                     .text_size(px(11.5))
                     .text_color(if row.gpu_pct > 1.0 {
                         theme.gpu_emerald
@@ -1419,6 +1467,7 @@ impl ProcessesView {
                 div()
                     .w(px(42.0))
                     .flex_shrink_0()
+                    .font_family(mono_font_family())
                     .text_size(px(11.5))
                     .text_color(theme.text_secondary)
                     .whitespace_nowrap()
@@ -1434,6 +1483,7 @@ impl ProcessesView {
         snapshot: &SystemSnapshot,
         static_info: &HostStaticInfo,
         tier: TableTier,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -1477,20 +1527,29 @@ impl ProcessesView {
 
         let buckets = [
             (
-                "桌面应用 (app.slice)",
+                t(lang, "桌面应用 (app.slice)", "Desktop Apps (app.slice)"),
                 desktop_mem,
                 desktop_cpu,
                 theme.cpu_blue,
             ),
-            ("用户服务与工具链", user_mem, user_cpu, theme.mem_violet),
             (
-                "Flatpak / 容器沙盒",
+                t(lang, "用户服务与工具链", "User Services & CLI"),
+                user_mem,
+                user_cpu,
+                theme.mem_violet,
+            ),
+            (
+                t(lang, "Flatpak / 容器沙盒", "Flatpak / Containers"),
                 sandbox_mem,
                 sandbox_cpu,
                 theme.gpu_emerald,
             ),
             (
-                "系统守护 (system.slice)",
+                t(
+                    lang,
+                    "系统守护 (system.slice)",
+                    "System Daemons (system.slice)",
+                ),
                 system_mem,
                 system_cpu,
                 theme.disk_amber,
@@ -1593,7 +1652,7 @@ impl ProcessesView {
                     compact_gpu_model(&g.name)
                 }
             })
-            .unwrap_or_else(|| "集成 / 未检测".into());
+            .unwrap_or_else(|| t(lang, "集成 / 未检测", "Integrated / None").into());
 
         let board_summary = match (&static_info.motherboard, &static_info.bios_version) {
             (Some(mb), Some(bios)) => format!("{mb} · {bios}"),
@@ -1638,7 +1697,7 @@ impl ProcessesView {
                             .text_size(px(14.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
-                            .child("Cgroup 资源聚光灯"),
+                            .child(t(lang, "Cgroup 资源聚光灯", "Cgroup Resource Spotlight")),
                     )
                     .child(
                         div()
@@ -1649,7 +1708,7 @@ impl ProcessesView {
                             .text_size(px(10.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
-                            .child("实时切片"),
+                            .child(t(lang, "实时切片", "Live Slices")),
                     ),
             )
             // Scrollable Spotlight Cards
@@ -1682,10 +1741,15 @@ impl ProcessesView {
                                         div()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_muted)
-                                            .child("Cgroup v2 内存与算力分布"),
+                                            .child(t(
+                                                lang,
+                                                "Cgroup v2 内存与算力分布",
+                                                "Cgroup v2 Memory & Compute",
+                                            )),
                                     )
                                     .child(
                                         div()
+                                            .font_family(mono_font_family())
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(format_bytes(total_bucket_mem)),
@@ -1737,6 +1801,7 @@ impl ProcessesView {
                                         .child(
                                             div()
                                                 .flex_shrink_0()
+                                                .font_family(mono_font_family())
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(text_primary)
                                                 .whitespace_nowrap()
@@ -1769,13 +1834,13 @@ impl ProcessesView {
                                         div()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_muted)
-                                            .child("活跃资源波动捕捉"),
+                                            .child(t(lang, "活跃资源波动捕捉", "Top Active Movers")),
                                     )
                                     .child(
                                         div()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.disk_amber)
-                                            .child("⚡ 活跃"),
+                                            .child(t(lang, "⚡ 活跃", "⚡ Active")),
                                     ),
                             )
                             .child(div().flex().flex_col().gap(px(4.0)).children(
@@ -1810,6 +1875,7 @@ impl ProcessesView {
                                             .child(
                                                 div()
                                                     .flex_shrink_0()
+                                                    .font_family(mono_font_family())
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(accent)
                                                     .whitespace_nowrap()
@@ -1839,7 +1905,7 @@ impl ProcessesView {
                                         div()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_muted)
-                                            .child("宿主机硬件速览"),
+                                            .child(t(lang, "宿主机硬件速览", "Host Quick Glance")),
                                     )
                                     .child(
                                         div()
@@ -1852,7 +1918,11 @@ impl ProcessesView {
                                                     s.set_active_page(ActivePage::SystemInfo, cx);
                                                 });
                                             }))
-                                            .child("完整温控档案 →"),
+                                            .child(t(
+                                                lang,
+                                                "完整温控档案 →",
+                                                "Full Hardware Profile →",
+                                            )),
                                     ),
                             )
                             .child(
@@ -1873,19 +1943,19 @@ impl ProcessesView {
                                         text_primary,
                                     ))
                                     .child(Self::kv_row(
-                                        "内存",
+                                        t(lang, "内存", "Memory"),
                                         mem_summary,
                                         text_muted,
                                         text_primary,
                                     ))
                                     .child(Self::kv_row(
-                                        "显卡",
+                                        t(lang, "显卡", "GPU"),
                                         gpu_summary,
                                         text_muted,
                                         text_primary,
                                     ))
                                     .child(Self::kv_row(
-                                        "主板 / BIOS",
+                                        t(lang, "主板 / BIOS", "Board / BIOS"),
                                         board_summary,
                                         text_muted,
                                         text_primary,
@@ -1898,7 +1968,11 @@ impl ProcessesView {
                 div()
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
-                    .child("点击左侧任意进程，此处将切换为该进程的 X-Ray 内存与句柄透视。"),
+                    .child(t(
+                        lang,
+                        "点击左侧任意进程，此处将切换为该进程的 X-Ray 内存与句柄透视。",
+                        "Click any process on the left to open its X-Ray memory & handle inspector.",
+                    )),
             )
     }
 
@@ -1918,6 +1992,7 @@ impl ProcessesView {
             .child(
                 div()
                     .min_w_0()
+                    .font_family(mono_font_family())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(val_color)
                     .truncate()
@@ -1933,6 +2008,7 @@ impl ProcessesView {
         sparkline_data: Vec<f32>,
         tier: TableTier,
         is_overlay: bool,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -2029,10 +2105,11 @@ impl ProcessesView {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_muted)
-                                    .child("近 60s 实时脉冲"),
+                                    .child(t(lang, "近 60s 实时脉冲", "60s CPU Pulse")),
                             )
                             .child(
                                 div()
+                                    .font_family(mono_font_family())
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.cpu_blue)
                                     .child(format_pct(entry.cpu_pct)),
@@ -2071,10 +2148,15 @@ impl ProcessesView {
                                 div()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_muted)
-                                    .child("smaps_rollup 三阶内存构成"),
+                                    .child(t(
+                                        lang,
+                                        "smaps_rollup 三阶内存构成",
+                                        "smaps_rollup Memory Breakdown",
+                                    )),
                             )
                             .child(
                                 div()
+                                    .font_family(mono_font_family())
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.mem_violet)
                                     .child(format_bytes(private_b)),
@@ -2096,19 +2178,19 @@ impl ProcessesView {
                             .gap(px(4.5))
                             .text_size(px(11.0))
                             .child(Self::kv_row(
-                                "Private 独占物理页",
+                                t(lang, "Private 独占物理页", "Private (Exclusive)"),
                                 format_bytes(private_b),
                                 theme.text_muted,
                                 theme.text_primary,
                             ))
                             .child(Self::kv_row(
-                                "PSS 比例共享分摊",
+                                t(lang, "PSS 比例共享分摊", "PSS (Proportional)"),
                                 format_bytes(pss_b),
                                 theme.text_muted,
                                 theme.text_primary,
                             ))
                             .child(Self::kv_row(
-                                "Shared 共享库映射",
+                                t(lang, "Shared 共享库映射", "Shared Libraries"),
                                 format_bytes(shared_b),
                                 theme.text_muted,
                                 theme.text_primary,
@@ -2135,10 +2217,10 @@ impl ProcessesView {
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
-                            .child("I/O · GPU · 运行态"),
+                            .child(t(lang, "I/O · GPU · 运行态", "I/O · GPU · Runtime")),
                     )
                     .child(Self::kv_row(
-                        "磁盘吞吐 (读 / 写)",
+                        t(lang, "磁盘吞吐 (读 / 写)", "Disk I/O (Read / Write)"),
                         format!(
                             "{} / {}",
                             format_bps(entry.disk_read_bps),
@@ -2148,7 +2230,7 @@ impl ProcessesView {
                         theme.text_primary,
                     ))
                     .child(Self::kv_row(
-                        "GPU 占用 / VRAM",
+                        t(lang, "GPU 占用 / VRAM", "GPU Usage / VRAM"),
                         format!(
                             "{} · {}",
                             format_pct(entry.gpu_pct),
@@ -2158,7 +2240,7 @@ impl ProcessesView {
                         theme.text_primary,
                     ))
                     .child(Self::kv_row(
-                        "句柄 / 线程",
+                        t(lang, "句柄 / 线程", "FDs / Threads"),
                         format!("{open_fds} FDs · {} Threads", entry.threads),
                         theme.text_muted,
                         theme.text_primary,
@@ -2178,10 +2260,15 @@ impl ProcessesView {
                             .text_size(px(11.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_muted)
-                            .child("Cgroup v2 单元与启动命令"),
+                            .child(t(
+                                lang,
+                                "Cgroup v2 单元与启动命令",
+                                "Cgroup v2 Unit & Command",
+                            )),
                     )
                     .child(
                         div()
+                            .font_family(mono_font_family())
                             .text_size(px(11.0))
                             .text_color(theme.accent)
                             .truncate()
@@ -2189,6 +2276,7 @@ impl ProcessesView {
                     )
                     .child(
                         div()
+                            .font_family(mono_font_family())
                             .text_size(px(10.5))
                             .text_color(theme.text_secondary)
                             .child(SharedString::from(cmdline_str)),
@@ -2236,6 +2324,7 @@ impl ProcessesView {
                                 )
                                 .child(
                                     div()
+                                        .font_family(mono_font_family())
                                         .text_size(px(10.5))
                                         .text_color(theme.text_muted)
                                         .truncate()
@@ -2301,7 +2390,7 @@ impl ProcessesView {
                                         s.send_process_signal(id, ProcessSignal::Stop, cx);
                                     });
                                 }))
-                                .child("暂停 (STOP)"),
+                                .child(t(lang, "暂停 (STOP)", "Pause (STOP)")),
                         )
                         .child(
                             div()
@@ -2401,6 +2490,7 @@ impl ProcessesView {
         menu: &ProcessContextMenu,
         tier: TableTier,
         window: &Window,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -2444,6 +2534,7 @@ impl ProcessesView {
             )
             .child(
                 div()
+                    .font_family(mono_font_family())
                     .text_size(px(10.0))
                     .text_color(theme.text_muted)
                     .child(format!("PID {} · Nice {}", menu.pid, menu.nice)),
@@ -2452,6 +2543,7 @@ impl ProcessesView {
         if let Some(cg) = cgroup_label {
             header = header.child(
                 div()
+                    .font_family(mono_font_family())
                     .text_size(px(10.0))
                     .text_color(theme.text_muted)
                     .truncate()
@@ -2512,7 +2604,7 @@ impl ProcessesView {
                                 });
                                 this.close_context_menu(cx);
                             }))
-                            .child("查看 X-Ray 进程透视"),
+                            .child(t(lang, "查看 X-Ray 进程透视", "Inspect Process (X-Ray)")),
                     )
                     .child(
                         div()
@@ -2530,7 +2622,7 @@ impl ProcessesView {
                                 });
                                 this.close_context_menu(cx);
                             }))
-                            .child("优雅结束 (SIGTERM)"),
+                            .child(t(lang, "优雅结束 (SIGTERM)", "Terminate (SIGTERM)")),
                     )
                     .child(
                         div()
@@ -2549,7 +2641,7 @@ impl ProcessesView {
                                 });
                                 this.close_context_menu(cx);
                             }))
-                            .child("强制结束 (SIGKILL)"),
+                            .child(t(lang, "强制结束 (SIGKILL)", "Force Kill (SIGKILL)")),
                     )
                     .child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant))
                     .child(
@@ -2568,7 +2660,7 @@ impl ProcessesView {
                                 });
                                 this.close_context_menu(cx);
                             }))
-                            .child("暂停进程 (SIGSTOP)"),
+                            .child(t(lang, "暂停进程 (SIGSTOP)", "Pause Process (SIGSTOP)")),
                     )
                     .child(
                         div()
@@ -2586,7 +2678,7 @@ impl ProcessesView {
                                 });
                                 this.close_context_menu(cx);
                             }))
-                            .child("恢复运行 (SIGCONT)"),
+                            .child(t(lang, "恢复运行 (SIGCONT)", "Resume Process (SIGCONT)")),
                     )
                     .child(
                         div()
@@ -2604,7 +2696,11 @@ impl ProcessesView {
                                 });
                                 this.close_context_menu(cx);
                             }))
-                            .child("降低优先级 (Nice +10)"),
+                            .child(t(
+                                lang,
+                                "降低优先级 (Nice +10)",
+                                "Lower Priority (Nice +10)",
+                            )),
                     )
                     .child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant))
                     .child(
@@ -2620,7 +2716,7 @@ impl ProcessesView {
                             .on_click(cx.listener(|this, _ev, _window, cx| {
                                 this.close_context_menu(cx);
                             }))
-                            .child("关闭菜单"),
+                            .child(t(lang, "关闭菜单", "Close Menu")),
                     ),
             )
     }
@@ -2640,6 +2736,7 @@ impl Render for ProcessesView {
         let tier = TableTier::from_width(vw);
 
         let state = self.telemetry.read(cx);
+        let lang = state.resolved_language;
         let theme = ThemePalette::from_dark(state.dark_mode);
         let snapshot = state.latest.clone();
         let static_info = state.hub.static_info().clone();
@@ -2778,6 +2875,7 @@ impl Render for ProcessesView {
                 tier,
                 damped_cpu_ratio,
                 is_sel,
+                lang,
                 &theme,
                 cx,
             ));
@@ -2794,8 +2892,8 @@ impl Render for ProcessesView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(self.render_control_strip(&snapshot, tier, is_frozen, &theme, cx))
-            .child(self.render_table_header(tier, &theme, cx))
+            .child(self.render_control_strip(&snapshot, tier, is_frozen, lang, &theme, cx))
+            .child(self.render_table_header(tier, lang, &theme, cx))
             .child(
                 div()
                     .id("process-list-scroll")
@@ -2834,6 +2932,7 @@ impl Render for ProcessesView {
                         selected_sparkline,
                         tier,
                         true,
+                        lang,
                         &theme,
                         cx,
                     ));
@@ -2848,6 +2947,7 @@ impl Render for ProcessesView {
                     selected_sparkline,
                     tier,
                     false,
+                    lang,
                     &theme,
                     cx,
                 ));
@@ -2856,6 +2956,7 @@ impl Render for ProcessesView {
                     &snapshot,
                     &static_info,
                     tier,
+                    lang,
                     &theme,
                     cx,
                 ));
@@ -2867,11 +2968,11 @@ impl Render for ProcessesView {
             .size_full()
             .flex()
             .flex_col()
-            .child(self.render_lumen_horizon(&snapshot, &static_info, vw, &theme, cx))
+            .child(self.render_lumen_horizon(&snapshot, &static_info, vw, lang, &theme, cx))
             .child(split_stage);
 
         if let Some(menu) = self.context_menu.clone() {
-            root = root.child(self.render_context_menu(&menu, tier, window, &theme, cx));
+            root = root.child(self.render_context_menu(&menu, tier, window, lang, &theme, cx));
         }
 
         root

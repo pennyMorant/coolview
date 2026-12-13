@@ -2,6 +2,7 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
+use coolview_app::AppLanguage;
 use coolview_core::model::SystemSnapshot;
 use coolview_view_logic::{
     MetricKind, ScrubInspection, TimeRange, build_metric_series, compact_cpu_model,
@@ -15,8 +16,9 @@ use gpui_kit::{
     hsla, px,
 };
 
+use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, mono_font_family};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth, lerp_hsla, morph_series};
 use crate::widgets::micro_bar::{full_width_bar, tri_segment_bar};
 use crate::widgets::mini_sparkline::mini_sparkline;
@@ -500,6 +502,7 @@ impl PerformanceView {
         inspection: &ScrubInspection,
         stroke_color: Hsla,
         theme: &ThemePalette,
+        lang: AppLanguage,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         div()
@@ -529,16 +532,27 @@ impl PerformanceView {
                                     .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(stroke_color)
-                                    .child("⏱ 时间机器回溯 · Top-3 进程"),
+                                    .child(t(
+                                        lang,
+                                        "⏱ 时间机器回溯 · Top-3 进程",
+                                        "⏱ Time-Machine Scrub · Top-3 Processes",
+                                    )),
                             )
                             .child(
                                 div()
                                     .text_size(px(11.0))
                                     .text_color(theme.text_muted)
-                                    .child(format!(
-                                        "{} ({}s 前)",
-                                        inspection.formatted_value, inspection.seconds_ago
-                                    )),
+                                    .child(if lang.is_zh() {
+                                        format!(
+                                            "{} ({}s 前)",
+                                            inspection.formatted_value, inspection.seconds_ago
+                                        )
+                                    } else {
+                                        format!(
+                                            "{} ({}s ago)",
+                                            inspection.formatted_value, inspection.seconds_ago
+                                        )
+                                    }),
                             ),
                     )
                     .child(
@@ -556,7 +570,7 @@ impl PerformanceView {
                                 this.hover_ratio = None;
                                 cx.notify();
                             }))
-                            .child("退出回溯"),
+                            .child(t(lang, "退出回溯", "Exit Scrub")),
                     ),
             )
             .child(div().flex().flex_row().gap(px(8.0)).children(
@@ -583,11 +597,19 @@ impl PerformanceView {
                                 .text_size(px(10.0))
                                 .text_color(theme.text_muted)
                                 .truncate()
-                                .child(format!(
-                                    "CPU {} · 内存 {}",
-                                    format_pct(proc_digest.cpu_pct),
-                                    format_bytes(proc_digest.mem_private_bytes)
-                                )),
+                                .child(if lang.is_zh() {
+                                    format!(
+                                        "CPU {} · 内存 {}",
+                                        format_pct(proc_digest.cpu_pct),
+                                        format_bytes(proc_digest.mem_private_bytes)
+                                    )
+                                } else {
+                                    format!(
+                                        "CPU {} · Mem {}",
+                                        format_pct(proc_digest.cpu_pct),
+                                        format_bytes(proc_digest.mem_private_bytes)
+                                    )
+                                }),
                         )
                 }),
             ))
@@ -666,12 +688,13 @@ impl PerformanceView {
         &mut self,
         snapshot: &SystemSnapshot,
         theme: &ThemePalette,
+        lang: AppLanguage,
         dt: f32,
         animate_bars: bool,
     ) -> AnyElement {
         let cores = &snapshot.cpu.cores;
         let core_count = cores.len();
-        let (psi_label, psi_fg, psi_bg) = theme.psi_health(snapshot.psi.cpu_some_avg10);
+        let (psi_label, psi_fg, psi_bg) = theme.psi_health(snapshot.psi.cpu_some_avg10, lang);
 
         let header =
             div()
@@ -687,7 +710,11 @@ impl PerformanceView {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
-                        .child(format!("核心拓扑矩阵 ({core_count} 线程)")),
+                        .child(if lang.is_zh() {
+                            format!("核心拓扑矩阵 ({core_count} 线程)")
+                        } else {
+                            format!("Core Topology ({core_count} Threads)")
+                        }),
                 )
                 .child(div().flex().flex_row().items_center().gap(px(6.0)).child(
                     Self::render_chip(
@@ -771,7 +798,11 @@ impl PerformanceView {
                                         .text_size(px(10.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(badge_color)
-                                        .child(format!("均载 {}", format_pct(avg_usage))),
+                                        .child(if lang.is_zh() {
+                                            format!("均载 {}", format_pct(avg_usage))
+                                        } else {
+                                            format!("Avg {}", format_pct(avg_usage))
+                                        }),
                                 ),
                         )
                         .child(grid)
@@ -827,7 +858,7 @@ impl PerformanceView {
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_secondary)
-                        .child("CPU 活跃进程 Top-5"),
+                        .child(t(lang, "CPU 活跃进程 Top-5", "Top-5 Active CPU Processes")),
                 )
                 .children(procs.into_iter().take(5).map(|p| {
                     div()
@@ -904,6 +935,7 @@ impl PerformanceView {
         snapshot: &SystemSnapshot,
         memory_spec: Option<&str>,
         theme: &ThemePalette,
+        lang: AppLanguage,
         dt: f32,
         animate_bars: bool,
     ) -> AnyElement {
@@ -935,7 +967,7 @@ impl PerformanceView {
             animate_bars,
         );
 
-        let (psi_label, psi_fg, psi_bg) = theme.psi_health(snapshot.psi.mem_some_avg10);
+        let (psi_label, psi_fg, psi_bg) = theme.psi_health(snapshot.psi.mem_some_avg10, lang);
 
         let zram_str = mem
             .zram
@@ -949,7 +981,7 @@ impl PerformanceView {
                     z.compression_ratio()
                 )
             })
-            .unwrap_or_else(|| "未启用".to_string());
+            .unwrap_or_else(|| t(lang, "未启用", "Disabled").to_string());
 
         let swap_str = if mem.swap_total_bytes > 0 {
             format!(
@@ -958,7 +990,7 @@ impl PerformanceView {
                 format_bytes(mem.swap_total_bytes)
             )
         } else {
-            "未配置".to_string()
+            t(lang, "未配置", "Not configured").to_string()
         };
 
         let dimm_str = memory_spec
@@ -990,7 +1022,11 @@ impl PerformanceView {
                             .text_size(px(12.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
-                            .child("物理内存构成与活跃进程"),
+                            .child(t(
+                                lang,
+                                "物理内存构成与活跃进程",
+                                "Memory Composition & Active Processes",
+                            )),
                     )
                     .child(Self::render_chip(
                         format!("PSI {:.2}% · {psi_label}", snapshot.psi.mem_some_avg10),
@@ -1024,12 +1060,20 @@ impl PerformanceView {
                             .gap(px(10.0))
                             .child(Self::render_legend_dot_item(
                                 theme.mem_violet,
-                                format!("应用已用 {}", format_bytes(mem.used_bytes)),
+                                if lang.is_zh() {
+                                    format!("应用已用 {}", format_bytes(mem.used_bytes))
+                                } else {
+                                    format!("App Used {}", format_bytes(mem.used_bytes))
+                                },
                                 theme,
                             ))
                             .child(Self::render_legend_dot_item(
                                 theme.cpu_blue,
-                                format!("缓存 {}", format_bytes(cache_buf)),
+                                if lang.is_zh() {
+                                    format!("缓存 {}", format_bytes(cache_buf))
+                                } else {
+                                    format!("Cache {}", format_bytes(cache_buf))
+                                },
                                 theme,
                             ))
                             .child(Self::render_legend_dot_item(
@@ -1049,19 +1093,19 @@ impl PerformanceView {
                         theme,
                     ))
                     .child(Self::render_kv_row(
-                        "ZRAM 压缩池",
+                        t(lang, "ZRAM 压缩池", "ZRAM Pool"),
                         zram_str,
                         theme.zram_teal,
                         theme,
                     ))
                     .child(Self::render_kv_row(
-                        "Swap 交换空间",
+                        t(lang, "Swap 交换空间", "Swap Space"),
                         swap_str,
                         theme.text_secondary,
                         theme,
                     ))
                     .child(Self::render_kv_row(
-                        "DIMM 规格",
+                        t(lang, "DIMM 规格", "DIMM Spec"),
                         dimm_str,
                         theme.text_primary,
                         theme,
@@ -1077,7 +1121,7 @@ impl PerformanceView {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
-                            .child("内存占用 Top-8 进程"),
+                            .child(t(lang, "内存占用 Top-8 进程", "Top-8 Memory Consumers")),
                     )
                     .children(mem_procs.into_iter().take(8).map(|p| {
                         div()
@@ -1148,6 +1192,7 @@ impl PerformanceView {
         &mut self,
         snapshot: &SystemSnapshot,
         theme: &ThemePalette,
+        lang: AppLanguage,
         dt: f32,
         animate_bars: bool,
     ) -> AnyElement {
@@ -1164,10 +1209,11 @@ impl PerformanceView {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
-                        .child(format!(
-                            "多显卡与 DRM 进程 ({} 块 GPU)",
-                            snapshot.gpus.len()
-                        )),
+                        .child(if lang.is_zh() {
+                            format!("多显卡与 DRM 进程 ({} 块 GPU)", snapshot.gpus.len())
+                        } else {
+                            format!("GPUs & DRM Processes ({})", snapshot.gpus.len())
+                        }),
                 )
                 .child(Self::render_chip(
                     "DRM fdinfo",
@@ -1184,7 +1230,11 @@ impl PerformanceView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.5))
                     .text_color(theme.text_muted)
-                    .child("当前系统未检测到活跃 DRM / sysfs GPU 设备"),
+                    .child(t(
+                        lang,
+                        "当前系统未检测到活跃 DRM / sysfs GPU 设备",
+                        "No active DRM / sysfs GPU devices detected",
+                    )),
             );
         } else {
             for gpu in &snapshot.gpus {
@@ -1207,7 +1257,11 @@ impl PerformanceView {
                     )
                 } else {
                     (
-                        format!("{} (共享显存)", format_bytes(gpu.vram_used_bytes)),
+                        if lang.is_zh() {
+                            format!("{} (共享显存)", format_bytes(gpu.vram_used_bytes))
+                        } else {
+                            format!("{} (Shared)", format_bytes(gpu.vram_used_bytes))
+                        },
                         (gpu.vram_used_bytes as f32 / sys_mem_total).clamp(0.0, 1.0),
                     )
                 };
@@ -1262,14 +1316,14 @@ impl PerformanceView {
                         )
                         .child(badges)
                         .child(Self::render_labeled_bar_row(
-                            "GFX 核心负载",
+                            t(lang, "GFX 核心负载", "GFX Core Load"),
                             format_pct(gpu.busy_pct),
                             busy_r,
                             theme.gpu_emerald,
                             theme,
                         ))
                         .child(Self::render_labeled_bar_row(
-                            "显存分配 (VRAM)",
+                            t(lang, "显存分配 (VRAM)", "VRAM Allocation"),
                             vram_label,
                             vram_r,
                             theme.net_cyan,
@@ -1296,7 +1350,11 @@ impl PerformanceView {
                 .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_secondary)
-                .child("DRM fdinfo 活跃进程 Top-8"),
+                .child(t(
+                    lang,
+                    "DRM fdinfo 活跃进程 Top-8",
+                    "Top-8 DRM fdinfo Active Processes",
+                )),
         );
 
         if active_gpu_procs.is_empty() {
@@ -1307,7 +1365,11 @@ impl PerformanceView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
-                    .child("当前无活跃进程级 GPU 引擎或显存占用"),
+                    .child(t(
+                        lang,
+                        "当前无活跃进程级 GPU 引擎或显存占用",
+                        "No active per-process GPU engine or VRAM usage",
+                    )),
             );
         } else {
             proc_section = proc_section.children(active_gpu_procs.into_iter().take(8).map(|p| {
@@ -1378,11 +1440,12 @@ impl PerformanceView {
         snapshot: &SystemSnapshot,
         dynamic_scale_bps: f32,
         theme: &ThemePalette,
+        lang: AppLanguage,
         dt: f32,
         animate_bars: bool,
     ) -> AnyElement {
         let max_io_psi = snapshot.psi.io_some_avg10.max(snapshot.psi.io_full_avg10);
-        let (psi_label, psi_fg, psi_bg) = theme.psi_health(max_io_psi);
+        let (psi_label, psi_fg, psi_bg) = theme.psi_health(max_io_psi, lang);
 
         let mut root = div().flex().flex_col().gap(px(10.0)).child(
             div()
@@ -1396,7 +1459,11 @@ impl PerformanceView {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
-                        .child(format!("块设备与读写进程 ({} 个)", snapshot.disks.len())),
+                        .child(if lang.is_zh() {
+                            format!("块设备与读写进程 ({} 个)", snapshot.disks.len())
+                        } else {
+                            format!("Block Devices & I/O ({})", snapshot.disks.len())
+                        }),
                 )
                 .child(Self::render_chip(
                     format!("I/O PSI {:.2}% · {psi_label}", max_io_psi),
@@ -1421,7 +1488,11 @@ impl PerformanceView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.5))
                     .text_color(theme.text_muted)
-                    .child("未检测到活跃物理块设备"),
+                    .child(t(
+                        lang,
+                        "未检测到活跃物理块设备",
+                        "No active physical block devices detected",
+                    )),
             );
         } else {
             for disk in &snapshot.disks {
@@ -1504,21 +1575,21 @@ impl PerformanceView {
                         )
                         .child(pills)
                         .child(Self::render_labeled_bar_row(
-                            "读取 Read",
+                            t(lang, "读取 Read", "Read"),
                             format_bps(disk.read_bps),
                             read_r,
                             theme.net_cyan,
                             theme,
                         ))
                         .child(Self::render_labeled_bar_row(
-                            "写入 Write",
+                            t(lang, "写入 Write", "Write"),
                             format_bps(disk.write_bps),
                             write_r,
                             theme.cpu_blue,
                             theme,
                         ))
                         .child(Self::render_labeled_bar_row(
-                            "繁忙度 Busy",
+                            t(lang, "繁忙度 Busy", "Busy"),
                             format_pct(disk.busy_pct),
                             busy_r,
                             theme.disk_amber,
@@ -1544,7 +1615,11 @@ impl PerformanceView {
                 .text_size(px(11.5))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.text_secondary)
-                .child("磁盘 I/O 活跃进程 Top-6"),
+                .child(t(
+                    lang,
+                    "磁盘 I/O 活跃进程 Top-6",
+                    "Top-6 Active Disk I/O Processes",
+                )),
         );
 
         if io_procs.is_empty() {
@@ -1555,7 +1630,11 @@ impl PerformanceView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
-                    .child("当前无活跃进程级磁盘读写吞吐"),
+                    .child(t(
+                        lang,
+                        "当前无活跃进程级磁盘读写吞吐",
+                        "No active per-process disk I/O throughput",
+                    )),
             );
         } else {
             proc_section = proc_section.children(io_procs.into_iter().take(6).map(|p| {
@@ -1626,6 +1705,7 @@ impl PerformanceView {
         snapshot: &SystemSnapshot,
         dynamic_scale_bps: f32,
         theme: &ThemePalette,
+        lang: AppLanguage,
         dt: f32,
         animate_bars: bool,
     ) -> AnyElement {
@@ -1644,13 +1724,21 @@ impl PerformanceView {
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_primary)
-                        .child(format!(
-                            "网络适配器 ({up_count} / {} 在线)",
-                            snapshot.networks.len()
-                        )),
+                        .child(if lang.is_zh() {
+                            format!("网络适配器 ({up_count} / {} 在线)", snapshot.networks.len())
+                        } else {
+                            format!(
+                                "Network Adapters ({up_count} / {} Up)",
+                                snapshot.networks.len()
+                            )
+                        }),
                 )
                 .child(Self::render_chip(
-                    format!("{phys_count} 个物理网卡"),
+                    if lang.is_zh() {
+                        format!("{phys_count} 个物理网卡")
+                    } else {
+                        format!("{phys_count} Physical NICs")
+                    },
                     theme.on_primary_container,
                     theme.primary_container,
                 )),
@@ -1675,7 +1763,11 @@ impl PerformanceView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.5))
                     .text_color(theme.text_muted)
-                    .child("未检测到网络接口"),
+                    .child(t(
+                        lang,
+                        "未检测到网络接口",
+                        "No network interfaces detected",
+                    )),
             );
         } else {
             for net in ordered_nics {
@@ -1706,9 +1798,9 @@ impl PerformanceView {
                     .gap(px(5.0))
                     .child(Self::render_chip(
                         if net.is_virtual {
-                            "虚拟接口"
+                            t(lang, "虚拟接口", "Virtual")
                         } else {
-                            "物理网卡"
+                            t(lang, "物理网卡", "Physical")
                         },
                         if net.is_virtual {
                             theme.text_muted
@@ -1776,14 +1868,14 @@ impl PerformanceView {
                         )
                         .child(pills)
                         .child(Self::render_labeled_bar_row(
-                            "下行 RX",
+                            t(lang, "下行 RX", "Download RX"),
                             format_bps(net.rx_bps),
                             rx_r,
                             theme.net_cyan,
                             theme,
                         ))
                         .child(Self::render_labeled_bar_row(
-                            "上行 TX",
+                            t(lang, "上行 TX", "Upload TX"),
                             format_bps(net.tx_bps),
                             tx_r,
                             theme.cpu_blue,
@@ -1805,22 +1897,22 @@ impl PerformanceView {
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_secondary)
-                    .child("实时网络汇总"),
+                    .child(t(lang, "实时网络汇总", "Live Network Summary")),
             )
             .child(Self::render_kv_row(
-                "聚合下行 RX",
+                t(lang, "聚合下行 RX", "Aggregate RX"),
                 format_bps(snapshot.total_net_rx_bps()),
                 theme.net_cyan,
                 theme,
             ))
             .child(Self::render_kv_row(
-                "聚合上行 TX",
+                t(lang, "聚合上行 TX", "Aggregate TX"),
                 format_bps(snapshot.total_net_tx_bps()),
                 theme.cpu_blue,
                 theme,
             ))
             .child(Self::render_kv_row(
-                "在线 / 总接口",
+                t(lang, "在线 / 总接口", "Up / Total NICs"),
                 format!("{up_count} / {}", snapshot.networks.len()),
                 theme.status_healthy,
                 theme,
@@ -1860,6 +1952,7 @@ impl Render for PerformanceView {
 
         let (
             theme,
+            lang,
             snapshot,
             static_info,
             is_frozen,
@@ -1875,6 +1968,7 @@ impl Render for PerformanceView {
         ) = {
             let state = self.telemetry.read(cx);
             let theme = ThemePalette::from_dark(state.dark_mode);
+            let lang = state.resolved_language;
             let snapshot = state.latest.clone();
             let static_info = state.hub.static_info().clone();
             let is_frozen = state.effective_frozen();
@@ -1899,6 +1993,7 @@ impl Render for PerformanceView {
             let net_spark = state.recent_metric_sparkline(MetricKind::Network, 30);
             (
                 theme,
+                lang,
                 snapshot,
                 static_info,
                 is_frozen,
@@ -2028,7 +2123,7 @@ impl Render for PerformanceView {
         let lens_items = vec![
             LensCardData {
                 metric: MetricKind::Cpu,
-                title: "处理器",
+                title: t(lang, "处理器", "CPU"),
                 model_sub: compact_cpu_model(&static_info.cpu_model),
                 primary_value: format_pct(snapshot.cpu.total_pct),
                 top_right_badge: snapshot
@@ -2043,7 +2138,7 @@ impl Render for PerformanceView {
             },
             LensCardData {
                 metric: MetricKind::Memory,
-                title: "物理内存",
+                title: t(lang, "物理内存", "Memory"),
                 model_sub: compact_memory_label(static_info.memory_spec.as_deref()),
                 primary_value: format_bytes(snapshot.memory.used_bytes),
                 top_right_badge: format!("{mem_pct:.0}%"),
@@ -2054,10 +2149,10 @@ impl Render for PerformanceView {
             },
             LensCardData {
                 metric: MetricKind::Gpu,
-                title: "独立显卡",
+                title: t(lang, "独立显卡", "GPU"),
                 model_sub: primary_gpu
                     .map(|g| compact_gpu_model(&g.name))
-                    .unwrap_or_else(|| "无活跃 GPU".to_string()),
+                    .unwrap_or_else(|| t(lang, "无活跃 GPU", "No active GPU").to_string()),
                 primary_value: primary_gpu
                     .map(|g| format_pct(g.busy_pct))
                     .unwrap_or_else(|| "N/A".to_string()),
@@ -2072,10 +2167,10 @@ impl Render for PerformanceView {
             },
             LensCardData {
                 metric: MetricKind::Disk,
-                title: "存储设备",
+                title: t(lang, "存储设备", "Storage"),
                 model_sub: primary_disk
                     .map(|d| compact_disk_model(&d.model, &d.name))
-                    .unwrap_or_else(|| "块设备".to_string()),
+                    .unwrap_or_else(|| t(lang, "块设备", "Block Device").to_string()),
                 primary_value: format_bps(snapshot.total_disk_bps()),
                 top_right_badge: snapshot
                     .disks
@@ -2090,10 +2185,10 @@ impl Render for PerformanceView {
             },
             LensCardData {
                 metric: MetricKind::Network,
-                title: "网络接口",
+                title: t(lang, "网络接口", "Network"),
                 model_sub: primary_nic
                     .map(|n| compact_nic_model(n.model.as_deref(), &n.interface))
-                    .unwrap_or_else(|| "网卡".to_string()),
+                    .unwrap_or_else(|| t(lang, "网卡", "NIC").to_string()),
                 primary_value: format_bps(
                     snapshot
                         .total_net_rx_bps()
@@ -2165,12 +2260,24 @@ impl Render for PerformanceView {
                 let power_sub = snapshot
                     .cpu
                     .power_watts
-                    .map(|w| format!("{w:.1} W 封装功耗"))
+                    .map(|w| {
+                        if lang.is_zh() {
+                            format!("{w:.1} W 封装功耗")
+                        } else {
+                            format!("{w:.1} W Package")
+                        }
+                    })
                     .unwrap_or_else(|| format!("IOWait {}", format_pct(snapshot.cpu.iowait_pct)));
                 let l3_sub = static_info
                     .cpu_l3_cache_bytes
                     .filter(|&b| b > 0)
-                    .map(|b| format!("L3 {} 缓存", format_bytes(b)))
+                    .map(|b| {
+                        if lang.is_zh() {
+                            format!("L3 {} 缓存", format_bytes(b))
+                        } else {
+                            format!("L3 {} Cache", format_bytes(b))
+                        }
+                    })
                     .unwrap_or_else(|| {
                         format!(
                             "5m {:.2} · 15m {:.2}",
@@ -2184,10 +2291,15 @@ impl Render for PerformanceView {
                         static_info.physical_cores,
                         static_info.logical_cores
                     ),
-                    "原地时间机器：悬停波形任意位置即可回溯历史尖峰进程".to_string(),
+                    t(
+                        lang,
+                        "原地时间机器：悬停波形任意位置即可回溯历史尖峰进程",
+                        "In-Place Time Machine: hover anywhere on the chart to inspect historical spike processes",
+                    )
+                    .to_string(),
                     vec![
                         Self::render_kpi_block(
-                            "总利用率",
+                            t(lang, "总利用率", "Total Usage"),
                             format_pct(snapshot.cpu.total_pct),
                             format!(
                                 "Usr {:.1}% · Sys {:.1}%",
@@ -2197,21 +2309,25 @@ impl Render for PerformanceView {
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "实时均频 / 峰值",
+                            t(lang, "实时均频 / 峰值", "Avg / Peak Clock"),
                             format_freq_mhz(snapshot.cpu.avg_freq_mhz),
-                            format!("峰值 {}", format_freq_mhz(peak_freq)),
+                            if lang.is_zh() {
+                                format!("峰值 {}", format_freq_mhz(peak_freq))
+                            } else {
+                                format!("Peak {}", format_freq_mhz(peak_freq))
+                            },
                             theme.text_primary,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "封装温度 / 功耗",
+                            t(lang, "封装温度 / 功耗", "Package Temp / Power"),
                             temp_val,
                             power_sub,
                             theme.disk_amber,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "系统负载 / L3",
+                            t(lang, "系统负载 / L3", "Load Avg / L3"),
                             format!("{:.2}", snapshot.cpu.load_avg[0]),
                             l3_sub,
                             theme.text_primary,
@@ -2236,39 +2352,66 @@ impl Render for PerformanceView {
                     let saved = z.orig_data_bytes.saturating_sub(z.mem_used_total_bytes);
                     (
                         format!("{:.2}x", z.compression_ratio()),
-                        format!("ZRAM 净省 {}", format_bytes(saved)),
+                        if lang.is_zh() {
+                            format!("ZRAM 净省 {}", format_bytes(saved))
+                        } else {
+                            format!("ZRAM Saved {}", format_bytes(saved))
+                        },
                     )
                 } else if mem.swap_total_bytes > 0 {
                     (
                         format_bytes(mem.swap_used_bytes),
-                        format!("Swap 总计 {}", format_bytes(mem.swap_total_bytes)),
+                        if lang.is_zh() {
+                            format!("Swap 总计 {}", format_bytes(mem.swap_total_bytes))
+                        } else {
+                            format!("Swap Total {}", format_bytes(mem.swap_total_bytes))
+                        },
                     )
                 } else {
-                    ("未启用".to_string(), "无活跃 ZRAM / Swap".to_string())
+                    (
+                        t(lang, "未启用", "Disabled").to_string(),
+                        t(lang, "无活跃 ZRAM / Swap", "No active ZRAM / Swap").to_string(),
+                    )
                 };
                 (
-                    format!(
-                        "{} 物理内存与 ZRAM 压缩流{spec}",
-                        format_bytes(mem.total_bytes)
-                    ),
-                    "原地时间机器：悬停波形回溯历史内存占用尖峰".to_string(),
+                    if lang.is_zh() {
+                        format!(
+                            "{} 物理内存与 ZRAM 压缩流{spec}",
+                            format_bytes(mem.total_bytes)
+                        )
+                    } else {
+                        format!(
+                            "{} Physical Memory & ZRAM Stream{spec}",
+                            format_bytes(mem.total_bytes)
+                        )
+                    },
+                    t(
+                        lang,
+                        "原地时间机器：悬停波形回溯历史内存占用尖峰",
+                        "In-Place Time Machine: hover chart to inspect historical memory spikes",
+                    )
+                    .to_string(),
                     vec![
                         Self::render_kpi_block(
-                            "已用 / 总容量",
+                            t(lang, "已用 / 总容量", "Used / Total"),
                             format_bytes(mem.used_bytes),
-                            format!("总计 {} ({mem_pct:.1}%)", format_bytes(mem.total_bytes)),
+                            if lang.is_zh() {
+                                format!("总计 {} ({mem_pct:.1}%)", format_bytes(mem.total_bytes))
+                            } else {
+                                format!("Total {} ({mem_pct:.1}%)", format_bytes(mem.total_bytes))
+                            },
                             theme.mem_violet,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "立即可用",
+                            t(lang, "立即可用", "Available"),
                             format_bytes(mem.available_bytes),
-                            "含可回收页缓存".to_string(),
+                            t(lang, "含可回收页缓存", "Includes reclaimable cache").to_string(),
                             theme.status_healthy,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "页缓存 + 缓冲",
+                            t(lang, "页缓存 + 缓冲", "Cache + Buffers"),
                             format_bytes(cache_buf),
                             format!(
                                 "Cache {} · Buf {}",
@@ -2291,46 +2434,65 @@ impl Render for PerformanceView {
             MetricKind::Gpu => {
                 if let Some(gpu) = primary_gpu {
                     let vram_sub = if gpu.vram_total_bytes > 0 {
-                        format!("总显存 {}", format_bytes(gpu.vram_total_bytes))
+                        if lang.is_zh() {
+                            format!("总显存 {}", format_bytes(gpu.vram_total_bytes))
+                        } else {
+                            format!("Total VRAM {}", format_bytes(gpu.vram_total_bytes))
+                        }
                     } else {
-                        "统一共享显存".to_string()
+                        t(lang, "统一共享显存", "Unified Shared Memory").to_string()
                     };
                     (
-                        format!("{} · GFX 引擎与显存", gpu.name),
-                        format!(
-                            "{} ({}) · 悬停波形回溯历史 GPU 负载",
-                            gpu.vendor, gpu.driver
-                        ),
+                        if lang.is_zh() {
+                            format!("{} · GFX 引擎与显存", gpu.name)
+                        } else {
+                            format!("{} · GFX Engine & VRAM", gpu.name)
+                        },
+                        if lang.is_zh() {
+                            format!(
+                                "{} ({}) · 悬停波形回溯历史 GPU 负载",
+                                gpu.vendor, gpu.driver
+                            )
+                        } else {
+                            format!(
+                                "{} ({}) · Hover chart to inspect historical GPU load",
+                                gpu.vendor, gpu.driver
+                            )
+                        },
                         vec![
                             Self::render_kpi_block(
-                                "GFX 利用率",
+                                t(lang, "GFX 利用率", "GFX Usage"),
                                 format_pct(gpu.busy_pct),
                                 format!("{} · {}", gpu.vendor, gpu.driver),
                                 theme.gpu_emerald,
                                 &theme,
                             ),
                             Self::render_kpi_block(
-                                "VRAM 已用",
+                                t(lang, "VRAM 已用", "VRAM Used"),
                                 format_bytes(gpu.vram_used_bytes),
                                 vram_sub,
                                 theme.net_cyan,
                                 &theme,
                             ),
                             Self::render_kpi_block(
-                                "核心温度",
+                                t(lang, "核心温度", "Core Temp"),
                                 gpu.temp_celsius
                                     .map(|t| format!("{t:.0} °C"))
                                     .unwrap_or_else(|| "—".to_string()),
-                                format!("共 {} 块 GPU", snapshot.gpus.len()),
+                                if lang.is_zh() {
+                                    format!("共 {} 块 GPU", snapshot.gpus.len())
+                                } else {
+                                    format!("{} GPU(s) Total", snapshot.gpus.len())
+                                },
                                 theme.text_primary,
                                 &theme,
                             ),
                             Self::render_kpi_block(
-                                "实时功耗",
+                                t(lang, "实时功耗", "Live Power"),
                                 gpu.power_watts
                                     .map(|w| format!("{w:.1} W"))
                                     .unwrap_or_else(|| "—".to_string()),
-                                "DRM / hwmon 遥测".to_string(),
+                                t(lang, "DRM / hwmon 遥测", "DRM / hwmon telemetry").to_string(),
                                 theme.disk_amber,
                                 &theme,
                             ),
@@ -2338,32 +2500,37 @@ impl Render for PerformanceView {
                     )
                 } else {
                     (
-                        "图形处理器 (GPU)".to_string(),
-                        "未检测到活跃 DRM / sysfs GPU 设备".to_string(),
+                        t(lang, "图形处理器 (GPU)", "Graphics Processor (GPU)").to_string(),
+                        t(
+                            lang,
+                            "未检测到活跃 DRM / sysfs GPU 设备",
+                            "No active DRM / sysfs GPU devices detected",
+                        )
+                        .to_string(),
                         vec![
                             Self::render_kpi_block(
-                                "GFX 利用率",
+                                t(lang, "GFX 利用率", "GFX Usage"),
                                 "N/A".to_string(),
-                                "无设备".to_string(),
+                                t(lang, "无设备", "No device").to_string(),
                                 theme.gpu_emerald,
                                 &theme,
                             ),
                             Self::render_kpi_block(
-                                "VRAM 已用",
+                                t(lang, "VRAM 已用", "VRAM Used"),
                                 "—".to_string(),
                                 "—".to_string(),
                                 theme.net_cyan,
                                 &theme,
                             ),
                             Self::render_kpi_block(
-                                "核心温度",
+                                t(lang, "核心温度", "Core Temp"),
                                 "—".to_string(),
                                 "—".to_string(),
                                 theme.text_primary,
                                 &theme,
                             ),
                             Self::render_kpi_block(
-                                "实时功耗",
+                                t(lang, "实时功耗", "Live Power"),
                                 "—".to_string(),
                                 "—".to_string(),
                                 theme.disk_amber,
@@ -2385,44 +2552,72 @@ impl Render for PerformanceView {
                     .disks
                     .iter()
                     .find_map(|d| d.temp_celsius)
-                    .map(|t| format!("主盘温度 {t:.0}°C"))
+                    .map(|t| {
+                        if lang.is_zh() {
+                            format!("主盘温度 {t:.0}°C")
+                        } else {
+                            format!("Primary Temp {t:.0}°C")
+                        }
+                    })
                     .unwrap_or_else(|| format!("I/O PSI {:.2}%", snapshot.psi.io_some_avg10));
                 let disk_title = primary_disk
                     .map(|d| {
                         if d.model.trim().is_empty() {
-                            format!("块设备吞吐 · {}", d.name)
-                        } else {
+                            if lang.is_zh() {
+                                format!("块设备吞吐 · {}", d.name)
+                            } else {
+                                format!("Block I/O Throughput · {}", d.name)
+                            }
+                        } else if lang.is_zh() {
                             format!("{} ({}) · 块设备吞吐", d.model.trim(), d.name)
+                        } else {
+                            format!("{} ({}) · Block I/O", d.model.trim(), d.name)
                         }
                     })
-                    .unwrap_or_else(|| "存储块设备吞吐 (Disk I/O)".to_string());
+                    .unwrap_or_else(|| {
+                        t(
+                            lang,
+                            "存储块设备吞吐 (Disk I/O)",
+                            "Storage Throughput (Disk I/O)",
+                        )
+                        .to_string()
+                    });
                 (
                     disk_title,
-                    "原地时间机器：悬停波形回溯历史磁盘读写尖峰".to_string(),
+                    t(
+                        lang,
+                        "原地时间机器：悬停波形回溯历史磁盘读写尖峰",
+                        "In-Place Time Machine: hover chart to inspect historical disk I/O spikes",
+                    )
+                    .to_string(),
                     vec![
                         Self::render_kpi_block(
-                            "总吞吐速率",
+                            t(lang, "总吞吐速率", "Total Throughput"),
                             format_bps(snapshot.total_disk_bps()),
-                            format!("{} 个活跃块设备", snapshot.disks.len()),
+                            if lang.is_zh() {
+                                format!("{} 个活跃块设备", snapshot.disks.len())
+                            } else {
+                                format!("{} active block devices", snapshot.disks.len())
+                            },
                             theme.disk_amber,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "实时读取 (R)",
+                            t(lang, "实时读取 (R)", "Live Read (R)"),
                             format_bps(total_read),
-                            "全盘聚合读取".to_string(),
+                            t(lang, "全盘聚合读取", "Aggregate read across drives").to_string(),
                             theme.net_cyan,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "实时写入 (W)",
+                            t(lang, "实时写入 (W)", "Live Write (W)"),
                             format_bps(total_write),
-                            "全盘聚合写入".to_string(),
+                            t(lang, "全盘聚合写入", "Aggregate write across drives").to_string(),
                             theme.cpu_blue,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "峰值繁忙度 / 温度",
+                            t(lang, "峰值繁忙度 / 温度", "Peak Busy / Temp"),
                             format_pct(max_busy),
                             disk_temp_sub,
                             theme.text_primary,
@@ -2444,40 +2639,70 @@ impl Render for PerformanceView {
                 let nic_title = primary_nic
                     .map(|n| match n.model.as_deref() {
                         Some(m) if !m.trim().is_empty() => {
-                            format!("{} ({}) · 网络流", m.trim(), n.interface)
+                            if lang.is_zh() {
+                                format!("{} ({}) · 网络流", m.trim(), n.interface)
+                            } else {
+                                format!("{} ({}) · Network Stream", m.trim(), n.interface)
+                            }
                         }
-                        _ => format!("{} · 网络流", n.interface),
+                        _ => {
+                            if lang.is_zh() {
+                                format!("{} · 网络流", n.interface)
+                            } else {
+                                format!("{} · Network Stream", n.interface)
+                            }
+                        }
                     })
-                    .unwrap_or_else(|| "网络总吞吐 (RX + TX)".to_string());
+                    .unwrap_or_else(|| {
+                        t(
+                            lang,
+                            "网络总吞吐 (RX + TX)",
+                            "Total Network Throughput (RX + TX)",
+                        )
+                        .to_string()
+                    });
                 (
                     nic_title,
-                    "原地时间机器：悬停波形回溯历史网络流量尖峰".to_string(),
+                    t(
+                        lang,
+                        "原地时间机器：悬停波形回溯历史网络流量尖峰",
+                        "In-Place Time Machine: hover chart to inspect historical network spikes",
+                    )
+                    .to_string(),
                     vec![
                         Self::render_kpi_block(
-                            "总吞吐速率",
+                            t(lang, "总吞吐速率", "Total Throughput"),
                             format_bps(rx.saturating_add(tx)),
-                            format!("{up_count} / {} 接口在线", snapshot.networks.len()),
+                            if lang.is_zh() {
+                                format!("{up_count} / {} 接口在线", snapshot.networks.len())
+                            } else {
+                                format!("{up_count} / {} NICs up", snapshot.networks.len())
+                            },
                             theme.net_cyan,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "下行速率 (RX)",
+                            t(lang, "下行速率 (RX)", "Download (RX)"),
                             format_bps(rx),
-                            "全网卡聚合接收".to_string(),
+                            t(lang, "全网卡聚合接收", "Aggregate receive").to_string(),
                             theme.net_cyan,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "上行速率 (TX)",
+                            t(lang, "上行速率 (TX)", "Upload (TX)"),
                             format_bps(tx),
-                            "全网卡聚合发送".to_string(),
+                            t(lang, "全网卡聚合发送", "Aggregate transmit").to_string(),
                             theme.cpu_blue,
                             &theme,
                         ),
                         Self::render_kpi_block(
-                            "物理链路速率",
+                            t(lang, "物理链路速率", "Physical Link"),
                             link_val,
-                            format!("{phys_count} 个物理网卡"),
+                            if lang.is_zh() {
+                                format!("{phys_count} 个物理网卡")
+                            } else {
+                                format!("{phys_count} physical NICs")
+                            },
                             theme.text_primary,
                             &theme,
                         ),
@@ -2495,7 +2720,7 @@ impl Render for PerformanceView {
             } else {
                 match target_fps {
                     Some(30) => "⚡ 30Hz",
-                    _ => "🍃 1Hz 零唤醒",
+                    _ => t(lang, "🍃 1Hz 零唤醒", "🍃 1Hz Eco"),
                 }
             },
             if high_refresh {
@@ -2511,6 +2736,91 @@ impl Render for PerformanceView {
         );
 
         let range_seg = self.render_range_segmented(&theme, cx);
+
+        let (y_top_label, y_mid_label, y_bot_label, y_axis_w) = match self.metric {
+            MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => (
+                "100%".to_string(),
+                "50%".to_string(),
+                "0%".to_string(),
+                32.0_f32,
+            ),
+            MetricKind::Disk | MetricKind::Network => (
+                format_bps(denom.max(0.0) as u64),
+                format_bps((denom * 0.5).max(0.0) as u64),
+                "0 B/s".to_string(),
+                58.0_f32,
+            ),
+        };
+        let (x_start_label, x_mid_label, x_end_label) = match self.range {
+            TimeRange::Live60s => ("-60s", "-30s", t(lang, "实时", "Live")),
+            TimeRange::Min15 => ("-15m", "-7.5m", t(lang, "实时", "Live")),
+            TimeRange::Hour1 => ("-1h", "-30m", t(lang, "实时", "Live")),
+            TimeRange::Hour24 => ("-24h", "-12h", t(lang, "实时", "Live")),
+        };
+        let mono_font = mono_font_family();
+
+        let y_axis_col = div()
+            .w(px(y_axis_w))
+            .flex_shrink_0()
+            .py(px(6.0))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .items_end()
+            .font_family(mono_font)
+            .text_size(px(10.0))
+            .text_color(theme.text_muted)
+            .child(div().truncate().child(SharedString::from(y_top_label)))
+            .child(div().truncate().child(SharedString::from(y_mid_label)))
+            .child(div().truncate().child(SharedString::from(y_bot_label)));
+
+        let mut chart_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap(px(6.0))
+            .child(y_axis_col)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(spline_chart(SplineChartConfig {
+                        values: chart_values,
+                        max_value: denom,
+                        stroke_color,
+                        fill_color,
+                        grid_color: theme.grid_line,
+                        crosshair_color: theme.border_strong,
+                        hover_ratio: self.hover_ratio,
+                        subframe_phase,
+                        high_refresh,
+                        height_px: if is_desktop_dual { None } else { Some(210.0) },
+                        bounds_handle: self.chart_bounds.clone(),
+                    })),
+            );
+        if is_desktop_dual {
+            chart_row = chart_row.flex_1().min_h(px(160.0));
+        } else {
+            chart_row = chart_row.h(px(210.0));
+        }
+
+        let x_axis_row = div()
+            .flex_shrink_0()
+            .w_full()
+            .pl(px(y_axis_w + 6.0))
+            .pr(px(2.0))
+            .pt(px(2.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .font_family(mono_font)
+            .text_size(px(10.0))
+            .text_color(theme.text_muted)
+            .child(x_start_label)
+            .child(x_mid_label)
+            .child(x_end_label);
 
         let mut osc_well = div()
             .id("performance-spline-surface")
@@ -2530,19 +2840,8 @@ impl Render for PerformanceView {
                     cx.notify();
                 }
             }))
-            .child(spline_chart(SplineChartConfig {
-                values: chart_values,
-                max_value: denom,
-                stroke_color,
-                fill_color,
-                grid_color: theme.grid_line,
-                crosshair_color: theme.border_strong,
-                hover_ratio: self.hover_ratio,
-                subframe_phase,
-                high_refresh,
-                height_px: if is_desktop_dual { None } else { Some(210.0) },
-                bounds_handle: self.chart_bounds.clone(),
-            }));
+            .child(chart_row)
+            .child(x_axis_row);
 
         if is_desktop_dual {
             osc_well = osc_well.flex_1().min_h(px(180.0));
@@ -2627,6 +2926,7 @@ impl Render for PerformanceView {
                 &inspection,
                 stroke_color,
                 &theme,
+                lang,
                 cx,
             ));
         }
@@ -2634,20 +2934,21 @@ impl Render for PerformanceView {
 
         // Right Companion Pane content per active metric
         let companion_body = match self.metric {
-            MetricKind::Cpu => self.render_cpu_companion(&snapshot, &theme, dt, animate_bars),
+            MetricKind::Cpu => self.render_cpu_companion(&snapshot, &theme, lang, dt, animate_bars),
             MetricKind::Memory => self.render_memory_companion(
                 &snapshot,
                 static_info.memory_spec.as_deref(),
                 &theme,
+                lang,
                 dt,
                 animate_bars,
             ),
-            MetricKind::Gpu => self.render_gpu_companion(&snapshot, &theme, dt, animate_bars),
+            MetricKind::Gpu => self.render_gpu_companion(&snapshot, &theme, lang, dt, animate_bars),
             MetricKind::Disk => {
-                self.render_disk_companion(&snapshot, denom, &theme, dt, animate_bars)
+                self.render_disk_companion(&snapshot, denom, &theme, lang, dt, animate_bars)
             }
             MetricKind::Network => {
-                self.render_network_companion(&snapshot, denom, &theme, dt, animate_bars)
+                self.render_network_companion(&snapshot, denom, &theme, lang, dt, animate_bars)
             }
         };
 

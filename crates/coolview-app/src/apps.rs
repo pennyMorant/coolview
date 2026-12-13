@@ -62,10 +62,12 @@ pub struct InstalledApp {
 /// Outcome of an application uninstall request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct UninstallResult {
+    pub app_name: String,
     pub success: bool,
     pub command_display: String,
     pub output: String,
     pub removed_residuals: usize,
+    pub removed_residual_bytes: u64,
 }
 
 const PROTECTED_EXACT: &[&str] = &[
@@ -390,6 +392,7 @@ pub fn uninstall_app(app: &InstalledApp, remove_residuals: bool) -> UninstallRes
     if app.is_protected || is_protected_package(&app.package_name) || is_protected_package(&app.id)
     {
         return UninstallResult {
+            app_name: app.name.clone(),
             success: false,
             command_display,
             output: format!(
@@ -397,6 +400,7 @@ pub fn uninstall_app(app: &InstalledApp, remove_residuals: bool) -> UninstallRes
                 app.package_name
             ),
             removed_residuals: 0,
+            removed_residual_bytes: 0,
         };
     }
 
@@ -425,12 +429,14 @@ pub fn uninstall_app(app: &InstalledApp, remove_residuals: bool) -> UninstallRes
     };
 
     let mut removed_residuals = 0usize;
+    let mut removed_residual_bytes = 0u64;
     if success
         && remove_residuals
         && let Some(home) = dirs::home_dir()
     {
-        let (removed, notes) = remove_safe_residuals(&app.residuals, &home);
+        let (removed, freed_bytes, notes) = remove_safe_residuals(&app.residuals, &home);
         removed_residuals = removed;
+        removed_residual_bytes = freed_bytes;
         if !notes.is_empty() {
             if !output.is_empty() {
                 output.push('\n');
@@ -440,10 +446,12 @@ pub fn uninstall_app(app: &InstalledApp, remove_residuals: bool) -> UninstallRes
     }
 
     UninstallResult {
+        app_name: app.name.clone(),
         success,
         command_display,
         output,
         removed_residuals,
+        removed_residual_bytes,
     }
 }
 
@@ -546,8 +554,12 @@ fn move_to_xdg_trash(target: &Path) -> std::io::Result<PathBuf> {
     Ok(dest)
 }
 
-pub(crate) fn remove_safe_residuals(residuals: &[ResidualPath], home: &Path) -> (usize, String) {
+pub(crate) fn remove_safe_residuals(
+    residuals: &[ResidualPath],
+    home: &Path,
+) -> (usize, u64, String) {
     let mut removed = 0usize;
+    let mut removed_bytes = 0u64;
     let mut errors = Vec::new();
 
     for residual in residuals {
@@ -567,7 +579,10 @@ pub(crate) fn remove_safe_residuals(residuals: &[ResidualPath], home: &Path) -> 
             std::fs::remove_file(&residual.path)
         };
         match res {
-            Ok(()) => removed += 1,
+            Ok(()) => {
+                removed += 1;
+                removed_bytes = removed_bytes.saturating_add(residual.size_bytes);
+            }
             Err(err) => errors.push(format!(
                 "Failed to remove residual {}: {err}",
                 residual.path.display()
@@ -575,7 +590,7 @@ pub(crate) fn remove_safe_residuals(residuals: &[ResidualPath], home: &Path) -> 
         }
     }
 
-    (removed, errors.join("\n"))
+    (removed, removed_bytes, errors.join("\n"))
 }
 
 #[derive(Debug, Clone)]
@@ -1370,8 +1385,9 @@ mod tests {
             },
             residuals[0].clone(),
         ];
-        let (removed, notes) = remove_safe_residuals(&unsafe_list, &fake_home);
+        let (removed, removed_bytes, notes) = remove_safe_residuals(&unsafe_list, &fake_home);
         assert_eq!(removed, 1);
+        assert!(removed_bytes > 0);
         assert!(notes.contains("Skipped unsafe residual path"));
         assert!(!app_cfg.exists());
 

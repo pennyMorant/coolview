@@ -1,12 +1,13 @@
 use std::time::Duration;
 
-use coolview_app::{BuildInfo, InstallKind, UpdateChannel, UpdateStatus};
+use coolview_app::{AppLanguage, BuildInfo, InstallKind, UpdateChannel, UpdateStatus};
 use coolview_view_logic::format_bytes;
 use gpui_kit::{
     Animation, AnimationExt, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
     SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, px,
 };
 
+use crate::i18n::t;
 use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette};
 use crate::widgets::anim::cubic_ease_out;
 
@@ -25,6 +26,7 @@ pub fn render_update_popover<FClose, FAction>(
     install_kind: &InstallKind,
     channel: UpdateChannel,
     status: &UpdateStatus,
+    lang: AppLanguage,
     viewport_w: f32,
     viewport_h: f32,
     theme: &ThemePalette,
@@ -41,8 +43,8 @@ where
     let hover_bg = theme.row_hover;
 
     let channel_badge = match channel {
-        UpdateChannel::Stable => "Stable 正式通道",
-        UpdateChannel::Preview => "Preview 预览通道",
+        UpdateChannel::Stable => t(lang, "Stable 正式通道", "Stable Channel"),
+        UpdateChannel::Preview => t(lang, "Preview 预览通道", "Preview Channel"),
     };
 
     let body = match status {
@@ -50,13 +52,21 @@ where
             let action_install = on_action.clone();
             let can_auto = install_kind.supports_in_app_install();
             let cta_label = match install_kind {
-                InstallKind::AppImage { .. } | InstallKind::StandaloneBinary { .. } => {
-                    "↑ 一键下载并热更替换 (SHA-256 校验)"
-                }
-                InstallKind::DebPackage { .. } | InstallKind::RpmPackage { .. } => {
-                    "↑ 下载并通过系统包管理器授权升级"
-                }
-                InstallKind::ManagedReadOnly { .. } => "查看发行版包管理器升级指引",
+                InstallKind::AppImage { .. } | InstallKind::StandaloneBinary { .. } => t(
+                    lang,
+                    "↑ 一键下载并热更替换 (SHA-256 校验)",
+                    "↑ Download & Atomic Update (SHA-256)",
+                ),
+                InstallKind::DebPackage { .. } | InstallKind::RpmPackage { .. } => t(
+                    lang,
+                    "↑ 下载并通过系统包管理器授权升级",
+                    "↑ Download & Upgrade via Package Manager",
+                ),
+                InstallKind::ManagedReadOnly { .. } => t(
+                    lang,
+                    "查看发行版包管理器升级指引",
+                    "View Package Manager Upgrade Guide",
+                ),
             };
             let size_label = if candidate.asset_size_bytes > 0 {
                 format!(
@@ -95,7 +105,11 @@ where
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(theme.accent)
                                         .truncate()
-                                        .child(format!("发现新版本 {}", candidate.version_label)),
+                                        .child(if lang.is_zh() {
+                                            format!("发现新版本 {}", candidate.version_label)
+                                        } else {
+                                            format!("New version {}", candidate.version_label)
+                                        }),
                                 )
                                 .child(
                                     div()
@@ -107,7 +121,7 @@ where
                                         .text_size(px(10.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.status_healthy)
-                                        .child("SHA-256 强校验"),
+                                        .child(t(lang, "SHA-256 强校验", "SHA-256 Verified")),
                                 ),
                         )
                         .child(
@@ -157,24 +171,48 @@ where
         UpdateStatus::Downloading {
             candidate,
             progress_hint,
-        } => render_progress_card(
-            &format!("正在下载 {}", candidate.version_label),
-            progress_hint,
-            0.48,
-            &theme,
-        ),
-        UpdateStatus::Verifying { candidate } => render_progress_card(
-            &format!("正在校验 {} 完整性", candidate.version_label),
-            "比对官方 SHA256SUMS.txt 密码学摘要，防止损坏或篡改…",
-            0.78,
-            &theme,
-        ),
-        UpdateStatus::InstallingPackage { candidate } => render_progress_card(
-            &format!("正在安装 {}", candidate.version_label),
-            "等待桌面 Polkit 图形授权并执行系统包管理器事务…",
-            0.92,
-            &theme,
-        ),
+        } => {
+            let title = if lang.is_zh() {
+                format!("正在下载 {}", candidate.version_label)
+            } else {
+                format!("Downloading {}", candidate.version_label)
+            };
+            render_progress_card(&title, progress_hint, 0.48, &theme)
+        }
+        UpdateStatus::Verifying { candidate } => {
+            let title = if lang.is_zh() {
+                format!("正在校验 {} 完整性", candidate.version_label)
+            } else {
+                format!("Verifying {} integrity", candidate.version_label)
+            };
+            render_progress_card(
+                &title,
+                t(
+                    lang,
+                    "比对官方 SHA256SUMS.txt 密码学摘要，防止损坏或篡改…",
+                    "Comparing official SHA256SUMS.txt cryptographic digest…",
+                ),
+                0.78,
+                &theme,
+            )
+        }
+        UpdateStatus::InstallingPackage { candidate } => {
+            let title = if lang.is_zh() {
+                format!("正在安装 {}", candidate.version_label)
+            } else {
+                format!("Installing {}", candidate.version_label)
+            };
+            render_progress_card(
+                &title,
+                t(
+                    lang,
+                    "等待桌面 Polkit 图形授权并执行系统包管理器事务…",
+                    "Waiting for Polkit authorization and running package manager…",
+                ),
+                0.92,
+                &theme,
+            )
+        }
         UpdateStatus::ReadyToRestart { candidate, .. } => {
             let action_relaunch = on_action.clone();
             div()
@@ -194,13 +232,21 @@ where
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.status_healthy)
-                                .child(format!("✓ {} 已验证并安装就绪", candidate.version_label)),
+                                .child(if lang.is_zh() {
+                                    format!("✓ {} 已验证并安装就绪", candidate.version_label)
+                                } else {
+                                    format!("✓ {} verified and ready", candidate.version_label)
+                                }),
                         )
                         .child(
                             div()
                                 .text_size(px(11.0))
                                 .text_color(theme.text_secondary)
-                                .child("SHA-256 校验通过且已完成原子替换，重启即可进入新版本。"),
+                                .child(t(
+                                    lang,
+                                    "SHA-256 校验通过且已完成原子替换，重启即可进入新版本。",
+                                    "SHA-256 verified and atomically staged. Restart to launch the new version.",
+                                )),
                         ),
                 )
                 .child(
@@ -220,7 +266,7 @@ where
                         .on_click(move |_ev, window, cx| {
                             action_relaunch(UpdatePopoverAction::RelaunchNow, window, cx);
                         })
-                        .child("↻ 立即重启 Coolview"),
+                        .child(t(lang, "↻ 立即重启 Coolview", "↻ Restart Coolview Now")),
                 )
         }
         UpdateStatus::ManualUpdateRequired {
@@ -238,10 +284,11 @@ where
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
-                    .child(format!(
-                        "新版本 {} 请通过终端完成升级",
-                        candidate.version_label
-                    )),
+                    .child(if lang.is_zh() {
+                        format!("新版本 {} 请通过终端完成升级", candidate.version_label)
+                    } else {
+                        format!("Upgrade to {} via terminal", candidate.version_label)
+                    }),
             )
             .child(
                 div()
@@ -254,8 +301,12 @@ where
                     .child(SharedString::from(instruction.clone())),
             ),
         UpdateStatus::Checking => render_progress_card(
-            "正在检查软件更新…",
-            "正在查询 GitHub Releases 最新构建元数据",
+            t(lang, "正在检查软件更新…", "Checking for updates…"),
+            t(
+                lang,
+                "正在查询 GitHub Releases 最新构建元数据",
+                "Querying GitHub Releases for latest build metadata",
+            ),
             0.35,
             &theme,
         ),
@@ -272,7 +323,11 @@ where
                         .bg(theme.surface_container)
                         .text_size(px(12.0))
                         .text_color(theme.status_healthy)
-                        .child(format!("✓ 当前已是最新版本 ({checked_version})")),
+                        .child(if lang.is_zh() {
+                            format!("✓ 当前已是最新版本 ({checked_version})")
+                        } else {
+                            format!("✓ Already up to date ({checked_version})")
+                        }),
                 )
                 .child(
                     div()
@@ -292,7 +347,7 @@ where
                         .on_click(move |_ev, window, cx| {
                             action_check(UpdatePopoverAction::CheckNow, window, cx);
                         })
-                        .child("重新检查更新"),
+                        .child(t(lang, "重新检查更新", "Check Again")),
                 )
         }
         UpdateStatus::Idle => {
@@ -314,7 +369,7 @@ where
                     .on_click(move |_ev, window, cx| {
                         action_check(UpdatePopoverAction::CheckNow, window, cx);
                     })
-                    .child("立即检查更新"),
+                    .child(t(lang, "立即检查更新", "Check for Updates")),
             )
         }
         UpdateStatus::Failed { message } => {
@@ -330,7 +385,11 @@ where
                         .bg(theme.status_warning_bg)
                         .text_size(px(11.0))
                         .text_color(theme.status_warning)
-                        .child(format!("⚠ 更新失败: {message}")),
+                        .child(if lang.is_zh() {
+                            format!("⚠ 更新失败: {message}")
+                        } else {
+                            format!("⚠ Update failed: {message}")
+                        }),
                 )
                 .child(
                     div()
@@ -350,7 +409,7 @@ where
                         .on_click(move |_ev, window, cx| {
                             action_retry(UpdatePopoverAction::CheckNow, window, cx);
                         })
-                        .child("重新尝试检查"),
+                        .child(t(lang, "重新尝试检查", "Retry Check")),
                 )
         }
     };
@@ -408,7 +467,7 @@ where
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::BOLD)
                                                 .text_color(theme.text_primary)
-                                                .child("软件更新中心"),
+                                                .child(t(lang, "软件更新中心", "Software Updates")),
                                         )
                                         .child(
                                             div()
@@ -426,11 +485,19 @@ where
                                     div()
                                         .text_size(px(10.0))
                                         .text_color(theme.text_muted)
-                                        .child(format!(
-                                            "当前 {} · {}",
-                                            build_info.display_badge(),
-                                            install_kind.label()
-                                        )),
+                                        .child(if lang.is_zh() {
+                                            format!(
+                                                "当前 {} · {}",
+                                                build_info.display_badge(),
+                                                install_kind.label()
+                                            )
+                                        } else {
+                                            format!(
+                                                "Current {} · {}",
+                                                build_info.display_badge(),
+                                                install_kind.label()
+                                            )
+                                        }),
                                 ),
                         )
                         .child(
@@ -469,7 +536,11 @@ where
                         .justify_between()
                         .text_size(px(10.0))
                         .text_color(theme.text_muted)
-                        .child("支持 Stable / Preview 双通道无缝切换")
+                        .child(t(
+                            lang,
+                            "支持 Stable / Preview 双通道无缝切换",
+                            "Switch seamlessly between Stable & Preview",
+                        ))
                         .child(
                             div()
                                 .id("update-popover-open-settings")
@@ -478,7 +549,7 @@ where
                                 .on_click(move |_ev, window, cx| {
                                     action_settings(UpdatePopoverAction::OpenSettings, window, cx);
                                 })
-                                .child("通道设置 →"),
+                                .child(t(lang, "通道设置 →", "Channel Settings →")),
                         ),
                 )
                 .with_animation(

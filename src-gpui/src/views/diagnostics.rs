@@ -1,3 +1,4 @@
+use coolview_app::AppLanguage;
 use coolview_core::model::{FileLockMatch, NetworkSocketEntry, PsiMetrics, SocketProtocol};
 use coolview_view_logic::format_pct;
 use gpui_kit::{
@@ -5,6 +6,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::i18n::t;
 use crate::state::TelemetryEntity;
 use crate::theme::{SHAPE_MD, SHAPE_SM, ThemePalette};
 use crate::widgets::micro_bar::full_width_bar;
@@ -68,6 +70,7 @@ impl DiagnosticsView {
         sockets: Vec<NetworkSocketEntry>,
         show_remote_col: bool,
         show_title: bool,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -76,7 +79,7 @@ impl DiagnosticsView {
         let row_hover = theme.row_hover;
         let current_proto = self.protocol_filter;
         let proto_chips = [
-            (ProtocolFilter::All, "全部"),
+            (ProtocolFilter::All, t(lang, "全部", "All")),
             (ProtocolFilter::Tcp, "TCP"),
             (ProtocolFilter::Udp, "UDP"),
         ];
@@ -102,7 +105,10 @@ impl DiagnosticsView {
                     .text_size(px(13.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
-                    .child(format!("活跃网络端口 ({count})")),
+                    .child(format!(
+                        "{} ({count})",
+                        t(lang, "活跃网络端口", "Active Network Ports")
+                    )),
             );
         }
 
@@ -179,7 +185,7 @@ impl DiagnosticsView {
                         cx.notify();
                     });
                 }))
-                .child("刷新 Socket"),
+                .child(t(lang, "刷新 Socket", "Refresh Sockets")),
         );
 
         let mut col_header = div()
@@ -195,16 +201,40 @@ impl DiagnosticsView {
             .text_size(px(11.0))
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.text_muted)
-            .child(div().w(px(52.0)).flex_shrink_0().child("协议"))
-            .child(div().flex_1().min_w_0().child("本地地址:端口"));
+            .child(
+                div()
+                    .w(px(52.0))
+                    .flex_shrink_0()
+                    .child(t(lang, "协议", "Proto")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(t(lang, "本地地址:端口", "Local Address:Port")),
+            );
 
         if show_remote_col {
-            col_header = col_header.child(div().flex_1().min_w_0().child("远端地址:端口"));
+            col_header = col_header.child(div().flex_1().min_w_0().child(t(
+                lang,
+                "远端地址:端口",
+                "Remote Address:Port",
+            )));
         }
 
         col_header = col_header
-            .child(div().w(px(76.0)).flex_shrink_0().child("状态"))
-            .child(div().w(px(140.0)).flex_shrink_0().child("归属进程"));
+            .child(
+                div()
+                    .w(px(76.0))
+                    .flex_shrink_0()
+                    .child(t(lang, "状态", "State")),
+            )
+            .child(
+                div()
+                    .w(px(140.0))
+                    .flex_shrink_0()
+                    .child(t(lang, "归属进程", "Process")),
+            );
 
         let list_el = if sockets.is_empty() {
             div()
@@ -216,7 +246,11 @@ impl DiagnosticsView {
                 .justify_center()
                 .text_size(px(12.0))
                 .text_color(theme.text_muted)
-                .child("没有匹配的活跃网络套接字")
+                .child(t(
+                    lang,
+                    "没有匹配的活跃网络套接字",
+                    "No matching active network sockets",
+                ))
         } else {
             div()
                 .id("sockets-scroll")
@@ -370,12 +404,14 @@ impl DiagnosticsView {
             .child(full_width_bar(bar_ratio, color, theme.surface_lowest, 4.0))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_right_studio(
         &self,
         locks: Vec<FileLockMatch>,
         psi: PsiMetrics,
         show_title: bool,
         in_right_studio: bool,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -430,7 +466,11 @@ impl DiagnosticsView {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
-                            .child("文件锁与句柄拖放台"),
+                            .child(t(
+                                lang,
+                                "文件锁与句柄拖放台",
+                                "File Locks & Handle Dropzone",
+                            )),
                     )
                     .child(
                         div()
@@ -442,7 +482,7 @@ impl DiagnosticsView {
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.on_primary_container)
                             .whitespace_nowrap()
-                            .child("支持拖入"),
+                            .child(t(lang, "支持拖入", "Drop Ready")),
                     ),
             );
         }
@@ -506,7 +546,7 @@ impl DiagnosticsView {
                                     s.query_file_locks(&path, cx);
                                 });
                             }))
-                            .child("查询"),
+                            .child(t(lang, "查询", "Query")),
                     ),
             )
             // Quick-path 8px chips
@@ -554,13 +594,21 @@ impl DiagnosticsView {
                         .text_size(px(12.0))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_secondary)
-                        .child("拖入任意文件或目录到此处"),
+                        .child(t(
+                            lang,
+                            "拖入任意文件或目录到此处",
+                            "Drop any file or directory here",
+                        )),
                 )
                 .child(
                     div()
                         .text_size(px(11.0))
                         .text_color(theme.text_muted)
-                        .child("或点击上方快捷路径反查当前占用进程"),
+                        .child(t(
+                            lang,
+                            "或点击上方快捷路径反查当前占用进程",
+                            "Or click a quick path above to find locking processes",
+                        )),
                 )
         } else {
             div()
@@ -629,7 +677,7 @@ impl DiagnosticsView {
             .cpu_some_avg10
             .max(psi.mem_some_avg10)
             .max(psi.io_some_avg10);
-        let (psi_status, psi_fg, psi_bg) = theme.psi_health(max_psi);
+        let (psi_status, psi_fg, psi_bg) = theme.psi_health(max_psi, lang);
 
         let psi_card = div()
             .flex_shrink_0()
@@ -650,7 +698,11 @@ impl DiagnosticsView {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_muted)
-                            .child("Linux PSI 阻塞压力 (10s)"),
+                            .child(t(
+                                lang,
+                                "Linux PSI 阻塞压力 (10s)",
+                                "Linux PSI Stall Pressure (10s)",
+                            )),
                     )
                     .child(
                         div()
@@ -695,6 +747,7 @@ impl Render for DiagnosticsView {
         let vw = f32::from(window.viewport_size().width);
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
+        let lang = state.resolved_language;
         let locks = state.file_locks_cache.clone();
         let psi = state.latest.psi;
 
@@ -740,7 +793,14 @@ impl Render for DiagnosticsView {
                         .px(px(16.0))
                         .py(px(12.0))
                         .flex()
-                        .child(self.render_sockets_pane(sockets, show_remote, true, &theme, cx)),
+                        .child(self.render_sockets_pane(
+                            sockets,
+                            show_remote,
+                            true,
+                            lang,
+                            &theme,
+                            cx,
+                        )),
                 )
                 .child(
                     div()
@@ -749,16 +809,23 @@ impl Render for DiagnosticsView {
                         .h_full()
                         .min_h_0()
                         .flex()
-                        .child(self.render_right_studio(locks, psi, true, true, &theme, cx)),
+                        .child(self.render_right_studio(locks, psi, true, true, lang, &theme, cx)),
                 )
         } else {
             // Below 1020px: Automatic MD3 Segmented Pill merge
             let tabs = [
                 (
                     DiagnosticsTab::Sockets,
-                    format!("活跃端口 ({})", sockets.len()),
+                    format!(
+                        "{} ({})",
+                        t(lang, "活跃端口", "Active Ports"),
+                        sockets.len()
+                    ),
                 ),
-                (DiagnosticsTab::FileLocks, "文件锁定位".to_string()),
+                (
+                    DiagnosticsTab::FileLocks,
+                    t(lang, "文件锁定位", "File Locks").to_string(),
+                ),
             ];
             let active_tab = self.active_tab;
             let hover_bg = theme.row_hover;
@@ -815,18 +882,17 @@ impl Render for DiagnosticsView {
                     })),
             );
 
-            let body = match active_tab {
-                DiagnosticsTab::Sockets => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.render_sockets_pane(sockets, false, false, &theme, cx)),
-                DiagnosticsTab::FileLocks => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.render_right_studio(locks, psi, false, false, &theme, cx)),
-            };
+            let body =
+                match active_tab {
+                    DiagnosticsTab::Sockets => {
+                        div().flex_1().min_h_0().flex().child(
+                            self.render_sockets_pane(sockets, false, false, lang, &theme, cx),
+                        )
+                    }
+                    DiagnosticsTab::FileLocks => div().flex_1().min_h_0().flex().child(
+                        self.render_right_studio(locks, psi, false, false, lang, &theme, cx),
+                    ),
+                };
 
             div()
                 .size_full()

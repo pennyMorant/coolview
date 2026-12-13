@@ -908,7 +908,11 @@ impl SystemInfoView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.5))
                     .text_color(theme.text_muted)
-                    .child("未检测到活跃物理块设备"),
+                    .child(t(
+                        lang,
+                        "未检测到活跃物理块设备",
+                        "No active physical block devices detected",
+                    )),
             );
         } else {
             for disk in &snapshot.disks {
@@ -1183,6 +1187,7 @@ impl SystemInfoView {
 
     fn render_hwmon_matrix_panel(
         snapshot: &SystemSnapshot,
+        lang: AppLanguage,
         theme: &ThemePalette,
         fill_height: bool,
     ) -> impl IntoElement {
@@ -1198,11 +1203,11 @@ impl SystemInfoView {
 
         if let Some(ref bat) = snapshot.battery {
             let state_str = if bat.charging {
-                "充电中"
+                t(lang, "充电中", "Charging")
             } else if bat.on_ac_power {
-                "交流供电"
+                t(lang, "交流供电", "AC Power")
             } else {
-                "电池供电"
+                t(lang, "电池供电", "Discharging")
             };
             let power_str = bat
                 .power_watts
@@ -1226,7 +1231,7 @@ impl SystemInfoView {
                             .items_center()
                             .gap(px(6.0))
                             .child(Self::render_chip(
-                                "电源",
+                                t(lang, "电源", "Power"),
                                 theme.status_healthy,
                                 theme.status_healthy_bg,
                             ))
@@ -1235,7 +1240,10 @@ impl SystemInfoView {
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
-                                    .child(format!("电池状态 ({state_str})")),
+                                    .child(format!(
+                                        "{} ({state_str})",
+                                        t(lang, "电池状态", "Battery")
+                                    )),
                             ),
                     )
                     .child(
@@ -1257,7 +1265,11 @@ impl SystemInfoView {
                     .bg(theme.stage_bg)
                     .text_size(px(11.5))
                     .text_color(theme.text_muted)
-                    .child("未检测到活跃 hwmon 温度、风扇或功耗传感器通道"),
+                    .child(t(
+                        lang,
+                        "未检测到活跃 hwmon 温度、风扇或功耗传感器通道",
+                        "No active hwmon temperature, fan, or power sensors detected",
+                    )),
             );
         } else {
             for sensor in &snapshot.sensors {
@@ -1347,9 +1359,17 @@ impl SystemInfoView {
             .flex_col()
             .gap(px(10.0))
             .child(Self::render_card_header(
-                "全量 hwmon 硬件温控、功耗与风扇矩阵",
+                t(
+                    lang,
+                    "全量 hwmon 硬件温控、功耗与风扇矩阵",
+                    "Full hwmon Thermal, Power & Fan Matrix",
+                ),
                 Some((
-                    format!("{} 通道在线", snapshot.sensors.len()),
+                    if lang.is_zh() {
+                        format!("{} 通道在线", snapshot.sensors.len())
+                    } else {
+                        format!("{} Channels", snapshot.sensors.len())
+                    },
                     theme.status_healthy,
                     theme.status_healthy_bg,
                 )),
@@ -1444,9 +1464,9 @@ impl Render for SystemInfoView {
                 cx.notify();
             }))
             .child(if copied {
-                "✓ 已复制到剪贴板"
+                t(lang, "✓ 已复制到剪贴板", "✓ Copied to Clipboard")
             } else {
-                "复制整机配置摘要"
+                t(lang, "复制整机配置摘要", "Copy System Summary")
             });
 
         let mut title_row = div()
@@ -1474,7 +1494,11 @@ impl Render for SystemInfoView {
 
         title_row = title_row
             .child(Self::render_chip(
-                format!("已运行 {}", format_uptime(snapshot.uptime_secs)),
+                format!(
+                    "{} {}",
+                    t(lang, "已运行", "Uptime"),
+                    format_uptime(snapshot.uptime_secs)
+                ),
                 theme.status_healthy,
                 theme.status_healthy_bg,
             ))
@@ -1578,7 +1602,7 @@ impl Render for SystemInfoView {
 
         // Bottom 2-Column Live Device & Full hwmon Sensor Matrix
         let devices_panel = Self::render_devices_panel(&snapshot, lang, &theme, fill_bottom);
-        let hwmon_panel = Self::render_hwmon_matrix_panel(&snapshot, &theme, fill_bottom);
+        let hwmon_panel = Self::render_hwmon_matrix_panel(&snapshot, lang, &theme, fill_bottom);
 
         if fill_bottom {
             div()

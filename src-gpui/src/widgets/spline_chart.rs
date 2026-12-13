@@ -9,7 +9,7 @@ use crate::widgets::anim::{
     clip_polyline_x, downsample_for_width, paint_filled_circle, paint_stroked_circle,
     sample_polyline_y_at_x,
 };
-use crate::widgets::mini_sparkline::catmull_rom_subdivide;
+use crate::widgets::mini_sparkline::monotone_cubic_subdivide;
 
 /// Shared horizontal chart bounds `(origin_x_px, width_px)` used to map pointer X coordinates
 /// to a `[0.0, 1.0]` hover ratio for Time-Machine scrubbing.
@@ -79,8 +79,15 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             let pad_top = 10.0_f32;
             let pad_bottom = 8.0_f32;
             let usable_h = (height - pad_top - pad_bottom).max(1.0);
+            let bottom_y = top + height - pad_bottom;
 
-            // 1. Hairline horizontal guides (25%, 50%, 75%) batched as zero-cost instanced quads
+            // 1. Hairline horizontal guides (25%, 50%, 75%) + subtle 0% baseline + faint vertical quarter guides
+            let v_grid_color = hsla(
+                cfg.grid_color.h,
+                cfg.grid_color.s,
+                cfg.grid_color.l,
+                cfg.grid_color.a * 0.5,
+            );
             for step in 1..=3 {
                 let frac = step as f32 / 4.0;
                 let y = top + pad_top + frac * usable_h;
@@ -88,7 +95,29 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     Bounds::new(Point::new(px(left), px(y)), Size::new(px(width), px(1.0))),
                     cfg.grid_color,
                 ));
+
+                let x = left + frac * width;
+                window.paint_quad(fill(
+                    Bounds::new(
+                        Point::new(px(x), px(top + pad_top)),
+                        Size::new(px(1.0), px(usable_h)),
+                    ),
+                    v_grid_color,
+                ));
             }
+            // Subtle 0% baseline quad at bottom_y
+            window.paint_quad(fill(
+                Bounds::new(
+                    Point::new(px(left), px(bottom_y)),
+                    Size::new(px(width), px(1.0)),
+                ),
+                hsla(
+                    cfg.grid_color.h,
+                    cfg.grid_color.s,
+                    cfg.grid_color.l,
+                    (cfg.grid_color.a * 1.35).min(1.0),
+                ),
+            ));
 
             if cfg.values.len() < 2 {
                 return;
@@ -137,39 +166,67 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     .collect()
             };
 
-            let subdivided = catmull_rom_subdivide(&raw_pts, 3);
+            let subdivided = monotone_cubic_subdivide(&raw_pts, 3);
             let smooth_pts = clip_polyline_x(&subdivided, left, left + width);
             if smooth_pts.len() < 2 {
                 return;
             }
 
-            // 2. Translucent area fill underneath curve
+            // 2. 3-layer vertical depth gradient under the curve (base 0.04 -> mid ~0.10 -> top ~0.20)
             let first = smooth_pts[0];
             let last = *smooth_pts.last().unwrap();
-            let bottom_y = top + height - pad_bottom;
 
-            let mut fill_builder = PathBuilder::fill();
-            fill_builder.move_to(Point::new(px(first.0), px(bottom_y)));
+            let base_fill_color = hsla(cfg.fill_color.h, cfg.fill_color.s, cfg.fill_color.l, 0.04);
+            let mut base_builder = PathBuilder::fill();
+            base_builder.move_to(Point::new(px(first.0), px(bottom_y)));
             for &(x, y) in &smooth_pts {
-                fill_builder.line_to(Point::new(px(x), px(y)));
+                base_builder.line_to(Point::new(px(x), px(y)));
             }
-            fill_builder.line_to(Point::new(px(last.0), px(bottom_y)));
-            fill_builder.close();
-            if let Ok(path) = fill_builder.build() {
-                window.paint_path(path, cfg.fill_color);
+            base_builder.line_to(Point::new(px(last.0), px(bottom_y)));
+            base_builder.close();
+            if let Ok(path) = base_builder.build() {
+                window.paint_path(path, base_fill_color);
             }
 
-            // 3. Soft outer glow stroke
-            let mut glow_builder = PathBuilder::stroke(px(4.5));
+            for (depth_frac, band_alpha) in [(0.56_f32, 0.06_f32), (0.24_f32, 0.11_f32)] {
+                let band_color = hsla(
+                    cfg.fill_color.h,
+                    cfg.fill_color.s,
+                    cfg.fill_color.l,
+                    band_alpha,
+                );
+                let mut band_builder = PathBuilder::fill();
+                band_builder.move_to(Point::new(px(first.0), px(first.1)));
+                for &(x, y) in smooth_pts.iter().skip(1) {
+                    band_builder.line_to(Point::new(px(x), px(y)));
+                }
+                for &(x, y) in smooth_pts.iter().rev() {
+                    let band_y = y + (bottom_y - y) * depth_frac;
+                    band_builder.line_to(Point::new(px(x), px(band_y)));
+                }
+                band_builder.close();
+                if let Ok(path) = band_builder.build() {
+                    window.paint_path(path, band_color);
+                }
+            }
+
+            // 3. Subtle 3.0px outer halo at 0.10 alpha
+            let halo_stroke_color = hsla(
+                cfg.stroke_color.h,
+                cfg.stroke_color.s,
+                cfg.stroke_color.l,
+                0.10,
+            );
+            let mut glow_builder = PathBuilder::stroke(px(3.0));
             glow_builder.move_to(Point::new(px(first.0), px(first.1)));
             for &(x, y) in smooth_pts.iter().skip(1) {
                 glow_builder.line_to(Point::new(px(x), px(y)));
             }
             if let Ok(path) = glow_builder.build() {
-                window.paint_path(path, cfg.fill_color);
+                window.paint_path(path, halo_stroke_color);
             }
 
-            // 4. Crisp primary spline stroke
+            // 4. Crisp 2.0px primary spline stroke
             let mut stroke_builder = PathBuilder::stroke(px(2.0));
             stroke_builder.move_to(Point::new(px(first.0), px(first.1)));
             for &(x, y) in smooth_pts.iter().skip(1) {
@@ -184,30 +241,33 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 let r = ratio.clamp(0.0, 1.0);
                 let cx_pos = left + r * width;
 
-                let mut crosshair = PathBuilder::stroke(px(1.2));
-                crosshair.move_to(Point::new(px(cx_pos), px(top + pad_top)));
-                crosshair.line_to(Point::new(px(cx_pos), px(bottom_y)));
-                if let Ok(path) = crosshair.build() {
-                    window.paint_path(path, cfg.crosshair_color);
-                }
+                // Crisp 1.0px pixel-aligned vertical crosshair line
+                window.paint_quad(fill(
+                    Bounds::new(
+                        Point::new(px(cx_pos.round()), px(top + pad_top)),
+                        Size::new(px(1.0), px(usable_h)),
+                    ),
+                    cfg.crosshair_color,
+                ));
 
                 let dot_y = sample_polyline_y_at_x(&smooth_pts, cx_pos).unwrap_or_else(|| {
                     let idx = ((r * (n - 1) as f32).round() as usize).min(n - 1);
                     raw_pts[idx].1
                 });
 
+                // High-contrast dual-ring tracking dot
                 let halo_color = hsla(
                     cfg.stroke_color.h,
                     cfg.stroke_color.s,
                     cfg.stroke_color.l,
-                    0.22,
+                    0.18,
                 );
-                let ring_fill = hsla(0.0, 0.0, 1.0, 0.94);
+                let ring_fill = hsla(0.0, 0.0, 1.0, 0.96);
 
-                paint_filled_circle(window, cx_pos, dot_y, 6.8, 12, halo_color);
-                paint_filled_circle(window, cx_pos, dot_y, 4.6, 12, ring_fill);
-                paint_stroked_circle(window, cx_pos, dot_y, 4.6, 1.8, 12, cfg.stroke_color);
-                paint_filled_circle(window, cx_pos, dot_y, 2.4, 12, cfg.stroke_color);
+                paint_filled_circle(window, cx_pos, dot_y, 7.2, 16, halo_color);
+                paint_filled_circle(window, cx_pos, dot_y, 4.8, 16, ring_fill);
+                paint_stroked_circle(window, cx_pos, dot_y, 4.8, 1.8, 16, cfg.stroke_color);
+                paint_filled_circle(window, cx_pos, dot_y, 2.3, 14, cfg.stroke_color);
             } else {
                 let (rx, ry) = last;
                 let halo_radius = if cfg.high_refresh {

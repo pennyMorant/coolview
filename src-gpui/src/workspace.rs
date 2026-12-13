@@ -6,6 +6,7 @@ use gpui_kit::{
     AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement,
     IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Window, WindowControlArea,
+    assets::IconName,
     component::input::{Input, InputEvent, InputState},
     div, px,
 };
@@ -509,40 +510,40 @@ impl WorkspaceView {
         let phys_nics_count = snapshot.networks.iter().filter(|n| !n.is_virtual).count();
         let hw_device_count = 2 + snapshot.gpus.len() + snapshot.disks.len() + phys_nics_count;
 
-        let nav_items: [(ActivePage, &'static str, &'static str, Option<usize>); 6] = [
+        let nav_items: [(ActivePage, IconName, &'static str, Option<usize>); 6] = [
             (
                 ActivePage::Processes,
-                "◉",
+                IconName::Layers,
                 t(lang, "进程矩阵", "Processes"),
                 Some(snapshot.processes.len()),
             ),
             (
                 ActivePage::Performance,
-                "∿",
+                IconName::Activity,
                 t(lang, "硬件透视", "Hardware"),
                 Some(hw_device_count),
             ),
             (
                 ActivePage::SystemInfo,
-                "❖",
+                IconName::Cpu,
                 t(lang, "整机与温控", "System"),
                 None,
             ),
             (
                 ActivePage::Apps,
-                "⊞",
+                IconName::Package,
                 t(lang, "应用卸载", "Apps"),
                 (apps_count > 0).then_some(apps_count),
             ),
             (
                 ActivePage::Services,
-                "⚙",
+                IconName::ServerCog,
                 t(lang, "服务与自启", "Services"),
                 (services_count > 0).then_some(services_count),
             ),
             (
                 ActivePage::Diagnostics,
-                "⇄",
+                IconName::Network,
                 t(lang, "端口与文件锁", "Diagnostics"),
                 (sockets_count > 0).then_some(sockets_count),
             ),
@@ -648,7 +649,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(13.0))
+                                .text_size(px(14.0))
                                 .text_color(theme.text_muted)
                                 .hover(move |s| {
                                     s.bg(surface_high)
@@ -658,7 +659,7 @@ impl WorkspaceView {
                                 .on_click(cx.listener(|this, _, window, cx| {
                                     this.open_command_palette(window, cx);
                                 }))
-                                .child("⌕"),
+                                .child(IconName::Search),
                         )
                         .child(
                             div()
@@ -784,13 +785,17 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(13.0))
+                                .text_size(px(15.0))
                                 .text_color(theme.text_secondary)
                                 .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| s.toggle_theme(cx));
                                 }))
-                                .child(if is_dark { "☀" } else { "☾" }),
+                                .child(if is_dark {
+                                    IconName::Sun
+                                } else {
+                                    IconName::Moon
+                                }),
                         )
                         .child(
                             div()
@@ -807,7 +812,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(13.0))
+                                .text_size(px(15.0))
                                 .text_color(if settings_open {
                                     theme.on_secondary_container
                                 } else {
@@ -829,7 +834,7 @@ impl WorkspaceView {
                                     }
                                     cx.notify();
                                 }))
-                                .child("⚙"),
+                                .child(IconName::Settings),
                         ),
                 );
         }
@@ -844,7 +849,7 @@ impl WorkspaceView {
             )
         };
 
-        let psi_alert_text = if lang == AppLanguage::ZhCn {
+        let psi_alert_text = if lang.is_zh() {
             format!("⚠ PSI 阻塞 {max_psi:.1}% · 点击排查")
         } else {
             format!("⚠ PSI Stall {max_psi:.1}% · Inspect")
@@ -896,11 +901,29 @@ impl WorkspaceView {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_command_palette(window, cx);
                             }))
-                            .child(div().flex_1().min_w_0().truncate().child(t(
-                                lang,
-                                "⌕ 快速指令与检索…",
-                                "⌕ Quick commands…",
-                            )))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.0))
+                                            .child(IconName::Search),
+                                    )
+                                    .child(div().flex_1().min_w_0().truncate().child(t(
+                                        lang,
+                                        "快速指令与检索…",
+                                        "Quick commands…",
+                                    ))),
+                            )
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -971,7 +994,7 @@ impl WorkspaceView {
                                                     .flex()
                                                     .items_center()
                                                     .justify_center()
-                                                    .text_size(px(14.5))
+                                                    .text_size(px(15.0))
                                                     .child(icon),
                                             )
                                             .child(
@@ -1166,13 +1189,17 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(13.0))
+                                    .text_size(px(15.0))
                                     .text_color(theme.text_secondary)
                                     .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.telemetry.update(cx, |s, cx| s.toggle_theme(cx));
                                     }))
-                                    .child(if is_dark { "☀" } else { "☾" }),
+                                    .child(if is_dark {
+                                        IconName::Sun
+                                    } else {
+                                        IconName::Moon
+                                    }),
                             )
                             .child(
                                 div()
@@ -1190,7 +1217,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(13.0))
+                                    .text_size(px(15.0))
                                     .text_color(if settings_open {
                                         theme.on_secondary_container
                                     } else {
@@ -1212,7 +1239,7 @@ impl WorkspaceView {
                                         }
                                         cx.notify();
                                     }))
-                                    .child("⚙"),
+                                    .child(IconName::Settings),
                             ),
                     ),
             )
@@ -1294,14 +1321,14 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(12.0))
+                        .text_size(px(15.0))
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spine_collapsed = false;
                             cx.notify();
                         }))
-                        .child("⇥"),
+                        .child(IconName::PanelLeftOpen),
                 )
         } else {
             div()
@@ -1352,14 +1379,14 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(12.5))
+                        .text_size(px(15.0))
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.bg(hover_bg).text_color(text_primary))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spine_collapsed = true;
                             cx.notify();
                         }))
-                        .child("⇤"),
+                        .child(IconName::PanelLeftClose),
                 )
         };
 
@@ -1445,13 +1472,16 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .text_size(px(12.0))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(13.0))
                                     .text_color(if search_focused {
                                         theme.text_primary
                                     } else {
                                         theme.text_muted
                                     })
-                                    .child("⌕"),
+                                    .child(IconName::Search),
                             )
                             .child(
                                 div()
@@ -1500,7 +1530,7 @@ impl WorkspaceView {
                     .children({
                         let pill_meta = match &update_status {
                             UpdateStatus::Available(c) => Some((
-                                format!("↑ 新版本 {}", c.version_label),
+                                format!("{} {}", t(lang, "↑ 新版本", "↑ New"), c.version_label),
                                 theme.on_primary_container,
                                 theme.primary_container,
                             )),
@@ -1508,12 +1538,12 @@ impl WorkspaceView {
                             | UpdateStatus::Verifying { .. }
                             | UpdateStatus::InstallingPackage { .. }
                             | UpdateStatus::Checking => Some((
-                                "⟳ 更新中…".to_string(),
+                                t(lang, "⟳ 更新中…", "⟳ Updating…").to_string(),
                                 theme.on_primary_container,
                                 theme.primary_container,
                             )),
                             UpdateStatus::ReadyToRestart { .. } => Some((
-                                "✓ 重启生效".to_string(),
+                                t(lang, "✓ 重启生效", "✓ Restart to Update").to_string(),
                                 theme.status_healthy,
                                 theme.status_healthy_bg,
                             )),
@@ -1523,12 +1553,12 @@ impl WorkspaceView {
                                 theme.primary_container,
                             )),
                             UpdateStatus::Failed { .. } if update_popover_open => Some((
-                                "⚠ 更新异常".to_string(),
+                                t(lang, "⚠ 更新异常", "⚠ Update Failed").to_string(),
                                 theme.status_warning,
                                 theme.status_warning_bg,
                             )),
                             _ if update_popover_open => Some((
-                                "↑ 更新中心".to_string(),
+                                t(lang, "↑ 更新中心", "↑ Updates").to_string(),
                                 theme.on_primary_container,
                                 theme.primary_container,
                             )),
@@ -1729,6 +1759,7 @@ impl Render for WorkspaceView {
                 &install_kind,
                 channel,
                 &update_status,
+                lang,
                 vw,
                 vh,
                 &theme,

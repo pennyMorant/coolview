@@ -297,6 +297,7 @@ impl AppsView {
             .hover(move |s| s.bg(refresh_hover))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.telemetry.update(cx, |state, cx| {
+                    state.clear_uninstall_result(cx);
                     state.refresh_apps_async(cx);
                 });
             }))
@@ -456,6 +457,9 @@ impl AppsView {
                             if this.selected_id.as_deref() != Some(app_id.as_str()) {
                                 this.selected_id = Some(app_id.clone());
                                 this.remove_residuals = false;
+                                this.telemetry.update(cx, |state, cx| {
+                                    state.clear_uninstall_result(cx);
+                                });
                                 cx.notify();
                             }
                         }));
@@ -608,36 +612,65 @@ impl AppsView {
         }
 
         if let Some(res) = last_result {
-            let (fg, bg, title) = if res.success {
+            let (fg, bg, title, subtitle) = if res.success {
+                let title = if lang.is_zh() {
+                    format!("✓ 已卸载「{}」", res.app_name)
+                } else {
+                    format!("✓ Uninstalled \"{}\"", res.app_name)
+                };
+                let subtitle = if res.removed_residuals > 0 {
+                    if lang.is_zh() {
+                        format!(
+                            "已同步清理 {} 项用户配置与缓存（释放 {}）",
+                            res.removed_residuals,
+                            format_bytes(res.removed_residual_bytes)
+                        )
+                    } else {
+                        format!(
+                            "Cleaned {} user config/cache item(s), freed {}",
+                            res.removed_residuals,
+                            format_bytes(res.removed_residual_bytes)
+                        )
+                    }
+                } else {
+                    t(
+                        lang,
+                        "应用本体已从系统移除",
+                        "Application removed from system",
+                    )
+                    .to_string()
+                };
                 (
                     theme.status_healthy,
                     theme.status_healthy_bg,
-                    t(lang, "✓ 卸载已完成", "✓ Uninstall Completed"),
+                    title,
+                    subtitle,
                 )
             } else {
-                (
-                    theme.status_critical,
-                    theme.err_container,
-                    t(lang, "✕ 卸载失败", "✕ Uninstall Failed"),
-                )
+                let title = if lang.is_zh() {
+                    format!("✕ 卸载「{}」失败", res.app_name)
+                } else {
+                    format!("✕ Failed to uninstall \"{}\"", res.app_name)
+                };
+                let trimmed_output = res.output.trim();
+                let subtitle = if !trimmed_output.is_empty() {
+                    trimmed_output
+                        .lines()
+                        .take(2)
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                } else {
+                    t(
+                        lang,
+                        "请检查权限或包管理器状态",
+                        "Check permissions or package manager status",
+                    )
+                    .to_string()
+                };
+                (theme.status_critical, theme.err_container, title, subtitle)
             };
 
-            let summary = if !res.output.trim().is_empty() {
-                res.output
-                    .trim()
-                    .lines()
-                    .take(3)
-                    .collect::<Vec<_>>()
-                    .join("\n")
-            } else if res.removed_residuals > 0 {
-                if lang.is_zh() {
-                    format!("已同步清理 {} 项用户残留路径", res.removed_residuals)
-                } else {
-                    format!("Removed {} user residual path(s)", res.removed_residuals)
-                }
-            } else {
-                res.command_display.clone()
-            };
+            let dismiss_hover = theme.row_hover;
 
             panel = panel.child(
                 div()
@@ -649,17 +682,46 @@ impl AppsView {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(fg)
-                            .child(title),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(fg)
+                                    .truncate()
+                                    .child(SharedString::from(title)),
+                            )
+                            .child(
+                                div()
+                                    .id("apps-dismiss-uninstall-result")
+                                    .flex_shrink_0()
+                                    .px(px(5.0))
+                                    .py(px(1.5))
+                                    .rounded(px(SHAPE_SM))
+                                    .cursor_pointer()
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(fg)
+                                    .hover(move |s| s.bg(dismiss_hover))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.clear_uninstall_result(cx);
+                                        });
+                                    }))
+                                    .child("✕"),
+                            ),
                     )
                     .child(
                         div()
-                            .font_family(mono_font_family())
                             .text_size(px(10.5))
                             .text_color(fg)
-                            .child(SharedString::from(summary)),
+                            .child(SharedString::from(subtitle)),
                     ),
             );
         }

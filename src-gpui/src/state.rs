@@ -288,6 +288,12 @@ impl TelemetryState {
         cx.notify();
     }
 
+    pub fn clear_uninstall_result(&mut self, cx: &mut Context<Self>) {
+        if self.last_uninstall_result.take().is_some() {
+            cx.notify();
+        }
+    }
+
     pub fn toggle_freeze(&mut self, cx: &mut Context<Self>) {
         self.is_frozen = !self.is_frozen;
         cx.notify();
@@ -390,7 +396,12 @@ impl TelemetryState {
 
     pub fn relaunch_into_update(&mut self, cx: &mut Context<Self>) {
         if let Err(err) = self.hub.relaunch_into_update() {
-            self.status_message = Some(format!("重启更新失败: {err}"));
+            let prefix = crate::i18n::t(
+                self.resolved_language,
+                "重启更新失败",
+                "Failed to relaunch update",
+            );
+            self.status_message = Some(format!("{prefix}: {err}"));
             cx.notify();
         }
     }

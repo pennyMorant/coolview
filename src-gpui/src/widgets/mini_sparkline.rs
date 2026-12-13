@@ -45,7 +45,7 @@ pub fn mini_sparkline(
                 })
                 .collect();
 
-            let subdivided = catmull_rom_subdivide(&raw_pts, 2);
+            let subdivided = monotone_cubic_subdivide(&raw_pts, 2);
             let smooth_pts = clip_polyline_x(&subdivided, left, left + usable_w);
             if smooth_pts.len() < 2 {
                 return;
@@ -86,46 +86,169 @@ pub fn mini_sparkline(
     .h(px(height_px))
 }
 
-/// Catmull-Rom spline subdivision producing smooth polyline points without
-/// depending on specific Bezier control-point argument ordering.
-pub(crate) fn catmull_rom_subdivide(
+/// Fritsch-Carlson Monotone Cubic Hermite spline subdivision.
+///
+/// Produces smooth `C¹` polyline curves with zero overshoot at flat-to-spike
+/// transitions, strictly bounded between each segment's endpoint Y values so
+/// curves never dip below `0%` or spike above `100%`.
+pub(crate) fn monotone_cubic_subdivide(
     pts: &[(f32, f32)],
     steps_per_segment: usize,
 ) -> Vec<(f32, f32)> {
-    if pts.len() < 2 {
+    let n = pts.len();
+    if n < 2 {
         return pts.to_vec();
     }
     let steps = steps_per_segment.max(1);
-    let mut out = Vec::with_capacity((pts.len() - 1) * steps + 1);
+    let mut out = Vec::with_capacity((n - 1) * steps + 1);
     out.push(pts[0]);
 
-    for i in 0..(pts.len() - 1) {
-        let p0 = if i == 0 { pts[0] } else { pts[i - 1] };
-        let p1 = pts[i];
-        let p2 = pts[i + 1];
-        let p3 = if i + 2 < pts.len() {
-            pts[i + 2]
+    if n == 2 {
+        let (x0, y0) = pts[0];
+        let (x1, y1) = pts[1];
+        for s in 1..=steps {
+            let t = s as f32 / steps as f32;
+            out.push((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t));
+        }
+        return out;
+    }
+
+    // 1. Segment widths `h[i]` and secant slopes `d[i]`
+    let segs = n - 1;
+    let mut h = Vec::with_capacity(segs);
+    let mut d = Vec::with_capacity(segs);
+    for i in 0..segs {
+        let dx = pts[i + 1].0 - pts[i].0;
+        let dy = pts[i + 1].1 - pts[i].1;
+        h.push(dx);
+        if dx.abs() <= 1e-6 {
+            d.push(0.0);
         } else {
-            pts[pts.len() - 1]
-        };
+            d.push(dy / dx);
+        }
+    }
+
+    // 2. Initial tangents using Fritsch-Butland weighted harmonic mean for interior nodes
+    let mut m = vec![0.0_f32; n];
+    m[0] = d[0];
+    m[n - 1] = d[segs - 1];
+    for i in 1..(n - 1) {
+        let d_prev = d[i - 1];
+        let d_next = d[i];
+        if d_prev * d_next <= 0.0 || d_prev.abs() <= 1e-12 || d_next.abs() <= 1e-12 {
+            m[i] = 0.0;
+        } else {
+            let w1 = 2.0 * h[i] + h[i - 1];
+            let w2 = h[i] + 2.0 * h[i - 1];
+            let denom = w1 / d_prev + w2 / d_next;
+            m[i] = if denom.abs() <= 1e-12 {
+                0.0
+            } else {
+                (w1 + w2) / denom
+            };
+        }
+    }
+
+    // 3. Fritsch-Carlson monotonicity clamp (`alpha^2 + beta^2 <= 9`) on every interval
+    for i in 0..segs {
+        let di = d[i];
+        if di.abs() <= 1e-12 {
+            m[i] = 0.0;
+            m[i + 1] = 0.0;
+        } else {
+            let alpha = m[i] / di;
+            let beta = m[i + 1] / di;
+            let r2 = alpha * alpha + beta * beta;
+            if r2 > 9.0 {
+                let tau = 3.0 / r2.sqrt();
+                m[i] = tau * alpha * di;
+                m[i + 1] = tau * beta * di;
+            }
+        }
+    }
+
+    // 4. Evaluate Cubic Hermite basis per segment with strict endpoint Y clamp
+    for i in 0..segs {
+        let (x0, y0) = pts[i];
+        let (_, y1) = pts[i + 1];
+        let hi = h[i];
+        let mi = m[i];
+        let mi1 = m[i + 1];
+        let y_min = y0.min(y1);
+        let y_max = y0.max(y1);
 
         for s in 1..=steps {
             let t = s as f32 / steps as f32;
             let t2 = t * t;
             let t3 = t2 * t;
+            let h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+            let h10 = t3 - 2.0 * t2 + t;
+            let h01 = -2.0 * t3 + 3.0 * t2;
+            let h11 = t3 - t2;
 
-            let x = 0.5
-                * ((2.0 * p1.0)
-                    + (-p0.0 + p2.0) * t
-                    + (2.0 * p0.0 - 5.0 * p1.0 + 4.0 * p2.0 - p3.0) * t2
-                    + (-p0.0 + 3.0 * p1.0 - 3.0 * p2.0 + p3.0) * t3);
-            let y = 0.5
-                * ((2.0 * p1.1)
-                    + (-p0.1 + p2.1) * t
-                    + (2.0 * p0.1 - 5.0 * p1.1 + 4.0 * p2.1 - p3.1) * t2
-                    + (-p0.1 + 3.0 * p1.1 - 3.0 * p2.1 + p3.1) * t3);
+            let x = x0 + t * hi;
+            let y = (h00 * y0 + h10 * hi * mi + h01 * y1 + h11 * hi * mi1).clamp(y_min, y_max);
             out.push((x, y));
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_monotone_cubic_zero_overshoot_on_flat_spike() {
+        // Flat baseline at 100.0 (0% in screen Y), sharp spike to 0.0 (100% in screen Y), flat again
+        let pts = vec![
+            (0.0, 100.0),
+            (10.0, 100.0),
+            (20.0, 0.0),
+            (30.0, 100.0),
+            (40.0, 100.0),
+        ];
+        let out = monotone_cubic_subdivide(&pts, 4);
+        assert_eq!(out.len(), 17);
+        for &(x, y) in &out {
+            assert!(
+                (0.0..=100.0).contains(&y),
+                "overshoot detected at x={x}: y={y}"
+            );
+        }
+        // Flat segments [0..=10] and [30..=40] must remain strictly at 100.0
+        for &(x, y) in &out {
+            if x <= 10.0 || x >= 30.0 {
+                assert!(
+                    (y - 100.0).abs() < 1e-5,
+                    "flat segment deviated at x={x}: y={y}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn test_monotone_cubic_strictly_bounded_per_segment() {
+        let pts = vec![
+            (0.0, 0.0),
+            (10.0, 0.0),
+            (20.0, 80.0),
+            (30.0, 80.0),
+            (40.0, 20.0),
+            (50.0, 95.0),
+        ];
+        let steps = 4;
+        let out = monotone_cubic_subdivide(&pts, steps);
+        for seg in 0..(pts.len() - 1) {
+            let y_min = pts[seg].1.min(pts[seg + 1].1);
+            let y_max = pts[seg].1.max(pts[seg + 1].1);
+            for k in 0..=steps {
+                let (_, y) = out[seg * steps + k];
+                assert!(
+                    y >= y_min - 1e-5 && y <= y_max + 1e-5,
+                    "segment {seg} step {k} out of [{y_min}, {y_max}]: {y}"
+                );
+            }
+        }
+    }
 }

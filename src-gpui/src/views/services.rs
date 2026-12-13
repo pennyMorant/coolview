@@ -1,4 +1,4 @@
-use coolview_app::ServiceAction;
+use coolview_app::{AppLanguage, ServiceAction};
 use coolview_core::model::{ServiceScope, StartupEntry, SystemdUnit};
 use coolview_view_logic::format_bytes;
 use gpui_kit::{
@@ -6,6 +6,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
+use crate::i18n::t;
 use crate::state::TelemetryEntity;
 use crate::theme::{SHAPE_MD, SHAPE_SM, ThemePalette};
 
@@ -47,14 +48,15 @@ impl ServicesView {
 
     fn render_filter_chips(
         &self,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let filters = [
-            (ServiceUnitFilter::All, "全部"),
-            (ServiceUnitFilter::Active, "运行中"),
-            (ServiceUnitFilter::Failed, "异常失败"),
-            (ServiceUnitFilter::UserOnly, "用户级"),
+            (ServiceUnitFilter::All, t(lang, "全部", "All")),
+            (ServiceUnitFilter::Active, t(lang, "运行中", "Active")),
+            (ServiceUnitFilter::Failed, t(lang, "异常失败", "Failed")),
+            (ServiceUnitFilter::UserOnly, t(lang, "用户级", "User")),
         ];
         let current = self.unit_filter;
         let hover_bg = theme.surface_high;
@@ -114,6 +116,7 @@ impl ServicesView {
 
     fn render_refresh_button(
         &self,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -136,7 +139,7 @@ impl ServicesView {
                     cx.notify();
                 });
             }))
-            .child("刷新列表")
+            .child(t(lang, "刷新列表", "Refresh"))
     }
 
     fn render_systemd_pane(
@@ -144,6 +147,7 @@ impl ServicesView {
         units: Vec<SystemdUnit>,
         show_header_title: bool,
         show_refresh: bool,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -164,7 +168,10 @@ impl ServicesView {
                     .text_size(px(13.5))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
-                    .child(format!("systemd 服务 ({count})")),
+                    .child(format!(
+                        "{} ({count})",
+                        t(lang, "systemd 服务", "systemd Services")
+                    )),
             );
         }
 
@@ -174,10 +181,10 @@ impl ServicesView {
             .flex_wrap()
             .items_center()
             .gap(px(8.0))
-            .child(self.render_filter_chips(theme, cx));
+            .child(self.render_filter_chips(lang, theme, cx));
 
         if show_refresh {
-            right_tools = right_tools.child(self.render_refresh_button(theme, cx));
+            right_tools = right_tools.child(self.render_refresh_button(lang, theme, cx));
         }
         top_bar = top_bar.child(right_tools);
 
@@ -191,7 +198,11 @@ impl ServicesView {
                 .justify_center()
                 .text_size(px(12.0))
                 .text_color(theme.text_muted)
-                .child("没有匹配的 systemd 服务单元")
+                .child(t(
+                    lang,
+                    "没有匹配的 systemd 服务单元",
+                    "No matching systemd units",
+                ))
         } else {
             div()
                 .id("services-list-scroll")
@@ -292,7 +303,11 @@ impl ServicesView {
                                             "{}{}",
                                             unit.description,
                                             unit.memory_bytes
-                                                .map(|m| format!(" · 内存 {}", format_bytes(m)))
+                                                .map(|m| format!(
+                                                    " · {} {}",
+                                                    t(lang, "内存", "Mem"),
+                                                    format_bytes(m)
+                                                ))
                                                 .unwrap_or_default()
                                         )),
                                 ),
@@ -325,7 +340,7 @@ impl ServicesView {
                                                 );
                                             });
                                         }))
-                                        .child("启动"),
+                                        .child(t(lang, "启动", "Start")),
                                 )
                                 .child(
                                     div()
@@ -349,7 +364,7 @@ impl ServicesView {
                                                 );
                                             });
                                         }))
-                                        .child("重启"),
+                                        .child(t(lang, "重启", "Restart")),
                                 )
                                 .child(
                                     div()
@@ -373,7 +388,7 @@ impl ServicesView {
                                                 );
                                             });
                                         }))
-                                        .child("停止"),
+                                        .child(t(lang, "停止", "Stop")),
                                 ),
                         )
                 }))
@@ -392,12 +407,14 @@ impl ServicesView {
             .child(list_body)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_autostart_studio(
         &self,
         startups: Vec<StartupEntry>,
         failed_units: Vec<String>,
         show_header_title: bool,
         in_right_studio: bool,
+        lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
@@ -459,14 +476,18 @@ impl ServicesView {
                                     .text_size(px(12.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.status_critical)
-                                    .child(format!("⚠ {failed_count} 个异常失败单元")),
+                                    .child(if lang.is_zh() {
+                                        format!("⚠ {failed_count} 个异常失败单元")
+                                    } else {
+                                        format!("⚠ {failed_count} failed unit(s)")
+                                    }),
                             )
                             .child(
                                 div()
                                     .text_size(px(10.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.status_critical)
-                                    .child("点击筛选 →"),
+                                    .child(t(lang, "点击筛选 →", "Filter →")),
                             ),
                     )
                     .child(
@@ -491,7 +512,10 @@ impl ServicesView {
                             .text_size(px(13.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
-                            .child(format!("XDG 桌面开机自启 ({count})")),
+                            .child(format!(
+                                "{} ({count})",
+                                t(lang, "XDG 桌面开机自启", "XDG Desktop Autostart")
+                            )),
                     )
                     .child(
                         div()
@@ -516,7 +540,11 @@ impl ServicesView {
                 .justify_center()
                 .text_size(px(12.0))
                 .text_color(theme.text_muted)
-                .child("没有匹配的开机自启项")
+                .child(t(
+                    lang,
+                    "没有匹配的开机自启项",
+                    "No matching autostart entries",
+                ))
         } else {
             div()
                 .id("autostart-list-scroll")
@@ -580,9 +608,9 @@ impl ServicesView {
                                 })
                                 .whitespace_nowrap()
                                 .child(if entry.enabled {
-                                    "已启用"
+                                    t(lang, "已启用", "Enabled")
                                 } else {
-                                    "已禁用"
+                                    t(lang, "已禁用", "Disabled")
                                 }),
                         )
                 }))
@@ -597,6 +625,7 @@ impl Render for ServicesView {
         let vw = f32::from(window.viewport_size().width);
         let state = self.telemetry.read(cx);
         let theme = ThemePalette::from_dark(state.dark_mode);
+        let lang = state.resolved_language;
         let search_lower = self.search_query.trim().to_lowercase();
         let unit_filter = self.unit_filter;
 
@@ -656,7 +685,14 @@ impl Render for ServicesView {
                         .px(px(16.0))
                         .py(px(12.0))
                         .flex()
-                        .child(self.render_systemd_pane(filtered_units, true, true, &theme, cx)),
+                        .child(self.render_systemd_pane(
+                            filtered_units,
+                            true,
+                            true,
+                            lang,
+                            &theme,
+                            cx,
+                        )),
                 )
                 .child(
                     div()
@@ -670,6 +706,7 @@ impl Render for ServicesView {
                             failed_units,
                             true,
                             true,
+                            lang,
                             &theme,
                             cx,
                         )),
@@ -679,11 +716,19 @@ impl Render for ServicesView {
             let tabs = [
                 (
                     ServicesTab::SystemdUnits,
-                    format!("系统服务 ({})", filtered_units.len()),
+                    format!(
+                        "{} ({})",
+                        t(lang, "系统服务", "System Services"),
+                        filtered_units.len()
+                    ),
                 ),
                 (
                     ServicesTab::Autostart,
-                    format!("开机自启 ({})", filtered_startups.len()),
+                    format!(
+                        "{} ({})",
+                        t(lang, "开机自启", "Autostart"),
+                        filtered_startups.len()
+                    ),
                 ),
             ];
             let active_tab = self.active_tab;
@@ -747,14 +792,23 @@ impl Render for ServicesView {
                             })
                         })),
                 )
-                .child(self.render_refresh_button(&theme, cx));
+                .child(self.render_refresh_button(lang, &theme, cx));
 
             let body = match active_tab {
-                ServicesTab::SystemdUnits => div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(self.render_systemd_pane(filtered_units, false, false, &theme, cx)),
+                ServicesTab::SystemdUnits => {
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .flex()
+                        .child(self.render_systemd_pane(
+                            filtered_units,
+                            false,
+                            false,
+                            lang,
+                            &theme,
+                            cx,
+                        ))
+                }
                 ServicesTab::Autostart => {
                     div()
                         .flex_1()
@@ -765,6 +819,7 @@ impl Render for ServicesView {
                             failed_units,
                             false,
                             false,
+                            lang,
                             &theme,
                             cx,
                         ))
