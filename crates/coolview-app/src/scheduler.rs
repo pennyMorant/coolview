@@ -26,6 +26,7 @@ pub enum ActivePage {
     Diagnostics = 3,
     SystemInfo = 4,
     Apps = 5,
+    Settings = 6,
 }
 
 impl ActivePage {
@@ -41,6 +42,7 @@ impl ActivePage {
             3 => Self::Diagnostics,
             4 => Self::SystemInfo,
             5 => Self::Apps,
+            6 => Self::Settings,
             _ => Self::Processes,
         }
     }

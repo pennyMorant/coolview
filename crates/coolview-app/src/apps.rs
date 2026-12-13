@@ -104,6 +104,7 @@ const PROTECTED_EXACT: &[&str] = &[
     "network-manager",
     "networkmanager",
     "coolview",
+    "io.coolview.coolview",
     "core",
     "core20",
     "core22",
@@ -124,13 +125,15 @@ const PROTECTED_PREFIXES: &[&str] = &[
     "xorg-",
     "grub-",
     "libsystemd",
-    "coolview",
 ];
 
 /// Returns `true` if `package_name` corresponds to a protected core OS component or Coolview itself.
 pub fn is_protected_package(package_name: &str) -> bool {
     let lower = package_name.trim().to_ascii_lowercase();
     if lower.is_empty() {
+        return false;
+    }
+    if lower.starts_with("coolview-app-") || lower.starts_with("coolview-webapp-") {
         return false;
     }
     if PROTECTED_EXACT.contains(&lower.as_str()) {
@@ -521,7 +524,140 @@ fn trash_local_app(app: &InstalledApp) -> (bool, String) {
         }
     }
 
+    if all_ok {
+        remove_from_managed_apps_manifest(app);
+    }
+
     (all_ok, logs.join("\n"))
+}
+
+fn managed_apps_manifest_path() -> Option<PathBuf> {
+    dirs::data_local_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join(".local").join("share")))
+        .map(|d| d.join("coolview").join("managed_apps.json"))
+}
+
+#[allow(dead_code)]
+fn strip_coolview_desktop_prefix(stem: &str) -> String {
+    stem.strip_prefix("coolview-app-")
+        .or_else(|| stem.strip_prefix("coolview-webapp-"))
+        .unwrap_or(stem)
+        .to_string()
+}
+
+#[allow(dead_code)]
+fn is_helper_desktop_stem(stem: &str) -> bool {
+    let lower = stem.to_ascii_lowercase();
+    lower.ends_with("-url-handler") || lower.ends_with("-handler")
+}
+
+#[allow(dead_code)]
+#[derive(Debug, Clone, Deserialize)]
+struct ManagedManifestRecord {
+    #[serde(default)]
+    app_id: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    install_path: PathBuf,
+    #[serde(default)]
+    desktop_file: PathBuf,
+}
+
+#[allow(dead_code)]
+fn load_managed_manifest_records() -> Vec<ManagedManifestRecord> {
+    let Some(path) = managed_apps_manifest_path() else {
+        return Vec::new();
+    };
+    load_managed_manifest_records_from(&path)
+}
+
+#[allow(dead_code)]
+fn load_managed_manifest_records_from(path: &Path) -> Vec<ManagedManifestRecord> {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    serde_json::from_str::<Vec<ManagedManifestRecord>>(&raw).unwrap_or_default()
+}
+
+#[allow(dead_code)]
+fn lookup_managed_version(
+    records: &[ManagedManifestRecord],
+    desktop_path: &Path,
+    exec_path: Option<&str>,
+    stripped_pkg: &str,
+) -> Option<String> {
+    records
+        .iter()
+        .find(|rec| {
+            rec.desktop_file == desktop_path
+                || exec_path.is_some_and(|exec| rec.install_path == Path::new(exec))
+                || (!rec.app_id.is_empty() && rec.app_id.eq_ignore_ascii_case(stripped_pkg))
+        })
+        .map(|rec| rec.version.trim().to_string())
+        .filter(|v| !v.is_empty())
+}
+
+fn remove_from_managed_apps_manifest(app: &InstalledApp) {
+    let Some(path) = managed_apps_manifest_path() else {
+        return;
+    };
+    remove_from_managed_apps_manifest_at(&path, app);
+}
+
+fn remove_from_managed_apps_manifest_at(manifest_path: &Path, app: &InstalledApp) {
+    let Ok(raw) = std::fs::read_to_string(manifest_path) else {
+        return;
+    };
+    let Ok(mut entries) = serde_json::from_str::<Vec<serde_json::Value>>(&raw) else {
+        return;
+    };
+
+    let desktop_stem_stripped = app
+        .desktop_file
+        .as_deref()
+        .and_then(|p| p.file_stem())
+        .and_then(|s| s.to_str())
+        .map(strip_coolview_desktop_prefix);
+
+    let before = entries.len();
+    entries.retain(|entry| {
+        let rec_desktop = entry
+            .get("desktop_file")
+            .and_then(|v| v.as_str())
+            .map(Path::new);
+        let rec_install = entry
+            .get("install_path")
+            .and_then(|v| v.as_str())
+            .map(Path::new);
+        let rec_app_id = entry.get("app_id").and_then(|v| v.as_str());
+
+        let matches_desktop = app
+            .desktop_file
+            .as_deref()
+            .zip(rec_desktop)
+            .is_some_and(|(a, b)| a == b);
+        let matches_exec = app
+            .exec_path
+            .as_deref()
+            .zip(rec_install)
+            .is_some_and(|(a, b)| Path::new(a) == b);
+        let matches_app_id = rec_app_id.is_some_and(|id| {
+            !id.is_empty()
+                && (id.eq_ignore_ascii_case(&app.package_name)
+                    || desktop_stem_stripped
+                        .as_deref()
+                        .is_some_and(|s| id.eq_ignore_ascii_case(s)))
+        });
+
+        !(matches_desktop || matches_exec || matches_app_id)
+    });
+
+    if entries.len() != before
+        && let Ok(updated) = serde_json::to_string_pretty(&entries)
+    {
+        let _ = std::fs::write(manifest_path, updated);
+    }
 }
 
 fn move_to_xdg_trash(target: &Path) -> std::io::Result<PathBuf> {
@@ -858,6 +994,7 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
     // 3. Local AppImages & system-packaged desktop apps
     let mut unclaimed_system_desktops = Vec::new();
     let user_apps_dir = dirs::home_dir().map(|h| h.join(".local/share/applications"));
+    let managed_records = load_managed_manifest_records();
 
     for entry in &desktop_entries {
         if claimed_desktops.contains(&entry.desktop_path) {
@@ -870,19 +1007,27 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
         {
             let exec_bin = entry.exec_bin.clone().unwrap_or_default();
             let size_bytes = std::fs::metadata(&exec_bin).map(|m| m.len()).unwrap_or(0);
-            let pkg_key = entry.desktop_stem.clone();
+            let pkg_key = strip_coolview_desktop_prefix(&entry.desktop_stem);
+            let version = lookup_managed_version(
+                &managed_records,
+                &entry.desktop_path,
+                Some(exec_bin.as_str()),
+                &pkg_key,
+            )
+            .unwrap_or_else(|| "AppImage".to_string());
             if seen_keys.insert((AppSource::AppImage, pkg_key.clone())) {
                 let mut app = InstalledApp {
                     id: format!("appimage:{pkg_key}"),
                     name: entry.name.clone(),
                     package_name: pkg_key.clone(),
-                    version: "AppImage".to_string(),
+                    version,
                     source: AppSource::AppImage,
                     size_bytes,
                     exec_path: Some(exec_bin),
                     desktop_file: Some(entry.desktop_path.clone()),
                     icon_name: entry.icon.clone(),
-                    is_protected: is_protected_package(&pkg_key)
+                    is_protected: is_protected_package(&entry.desktop_stem)
+                        || is_protected_package(&pkg_key)
                         || is_protected_package(&entry.name),
                     residuals: Vec::new(),
                 };
@@ -896,19 +1041,33 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
             .as_deref()
             .is_some_and(|dir| entry.desktop_path.starts_with(dir))
         {
-            let pkg_key = entry.desktop_stem.clone();
+            let pkg_key = strip_coolview_desktop_prefix(&entry.desktop_stem);
+            let version = lookup_managed_version(
+                &managed_records,
+                &entry.desktop_path,
+                entry.exec_bin.as_deref(),
+                &pkg_key,
+            )
+            .unwrap_or_else(|| {
+                if entry.desktop_stem.starts_with("coolview-webapp-") {
+                    "WebApp".to_string()
+                } else {
+                    "Local".to_string()
+                }
+            });
             if seen_keys.insert((AppSource::LocalDesktop, pkg_key.clone())) {
                 let mut app = InstalledApp {
                     id: format!("local:{pkg_key}"),
                     name: entry.name.clone(),
                     package_name: pkg_key.clone(),
-                    version: "Local".to_string(),
+                    version,
                     source: AppSource::LocalDesktop,
                     size_bytes: 0,
                     exec_path: entry.exec_bin.clone(),
                     desktop_file: Some(entry.desktop_path.clone()),
                     icon_name: entry.icon.clone(),
-                    is_protected: is_protected_package(&pkg_key)
+                    is_protected: is_protected_package(&entry.desktop_stem)
+                        || is_protected_package(&pkg_key)
                         || is_protected_package(&entry.name),
                     residuals: Vec::new(),
                 };
@@ -923,6 +1082,12 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
 
     // 4. Batch-resolve system desktop files via dpkg / rpm / pacman
     if !unclaimed_system_desktops.is_empty() {
+        unclaimed_system_desktops.sort_by(|a, b| {
+            is_helper_desktop_stem(&a.desktop_stem)
+                .cmp(&is_helper_desktop_stem(&b.desktop_stem))
+                .then_with(|| a.desktop_stem.len().cmp(&b.desktop_stem.len()))
+                .then_with(|| a.desktop_stem.cmp(&b.desktop_stem))
+        });
         let system_apps = resolve_system_desktop_packages(&unclaimed_system_desktops);
         for mut app in system_apps {
             if seen_keys.insert((app.source, app.package_name.clone())) {
@@ -1323,6 +1488,9 @@ mod tests {
         assert!(is_protected_package("dpkg"));
         assert!(is_protected_package("gnome-shell"));
         assert!(is_protected_package("coolview"));
+        assert!(is_protected_package("io.coolview.Coolview"));
+        assert!(!is_protected_package("coolview-app-cherry-studio"));
+        assert!(!is_protected_package("coolview-webapp-chatgpt"));
         assert!(!is_protected_package("firefox"));
         assert!(!is_protected_package("com.spotify.Client"));
 
@@ -1451,5 +1619,90 @@ mod tests {
             apps.iter()
                 .any(|a| a.is_protected && a.package_name == "coolview")
         );
+    }
+
+    #[test]
+    fn coolview_managed_desktop_prefix_and_manifest_cleanup_work() {
+        assert_eq!(
+            strip_coolview_desktop_prefix("coolview-app-cherry-studio"),
+            "cherry-studio"
+        );
+        assert_eq!(
+            strip_coolview_desktop_prefix("coolview-webapp-chatgpt"),
+            "chatgpt"
+        );
+        assert_eq!(strip_coolview_desktop_prefix("obsidian"), "obsidian");
+
+        assert!(is_helper_desktop_stem("code-url-handler"));
+        assert!(is_helper_desktop_stem("slack-handler"));
+        assert!(!is_helper_desktop_stem("code"));
+
+        let manifest_path = std::env::temp_dir().join(format!(
+            "coolview-managed-manifest-test-{}.json",
+            std::process::id()
+        ));
+        let json = r#"[
+            {
+                "app_id": "cherry-studio",
+                "name": "Cherry Studio",
+                "version": "v1.2.3",
+                "github_repo": "CherryHQ/cherry-studio",
+                "asset_name": "Cherry-Studio-1.2.3.AppImage",
+                "install_path": "/home/user/.local/share/coolview/apps/cherry-studio/Cherry-Studio-1.2.3.AppImage",
+                "desktop_file": "/home/user/.local/share/applications/coolview-app-cherry-studio.desktop",
+                "installed_at_unix": 1700000000
+            },
+            {
+                "app_id": "obsidian",
+                "name": "Obsidian",
+                "version": "v1.8.4",
+                "github_repo": "obsidianmd/obsidian-releases",
+                "asset_name": "Obsidian-1.8.4.AppImage",
+                "install_path": "/home/user/.local/share/coolview/apps/obsidian/Obsidian-1.8.4.AppImage",
+                "desktop_file": "/home/user/.local/share/applications/coolview-app-obsidian.desktop",
+                "installed_at_unix": 1700000001
+            }
+        ]"#;
+        std::fs::write(&manifest_path, json).expect("write manifest");
+
+        let records = load_managed_manifest_records_from(&manifest_path);
+        assert_eq!(
+            lookup_managed_version(
+                &records,
+                Path::new(
+                    "/home/user/.local/share/applications/coolview-app-cherry-studio.desktop"
+                ),
+                None,
+                "cherry-studio"
+            )
+            .as_deref(),
+            Some("v1.2.3")
+        );
+
+        let app = InstalledApp {
+            id: "appimage:cherry-studio".to_string(),
+            name: "Cherry Studio".to_string(),
+            package_name: "cherry-studio".to_string(),
+            version: "v1.2.3".to_string(),
+            source: AppSource::AppImage,
+            size_bytes: 100,
+            exec_path: Some(
+                "/home/user/.local/share/coolview/apps/cherry-studio/Cherry-Studio-1.2.3.AppImage"
+                    .to_string(),
+            ),
+            desktop_file: Some(PathBuf::from(
+                "/home/user/.local/share/applications/coolview-app-cherry-studio.desktop",
+            )),
+            icon_name: None,
+            is_protected: false,
+            residuals: Vec::new(),
+        };
+        remove_from_managed_apps_manifest_at(&manifest_path, &app);
+
+        let remaining = load_managed_manifest_records_from(&manifest_path);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].app_id, "obsidian");
+
+        let _ = std::fs::remove_file(&manifest_path);
     }
 }

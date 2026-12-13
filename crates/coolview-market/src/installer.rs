@@ -2,7 +2,7 @@
 //! and Coolview-managed AppImage host (`~/.local/share/coolview/`).
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -12,13 +12,17 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::distro::{augmented_user_path, binary_in_path, host_command};
 use crate::model::{
-    HostCapabilities, InstallMethod, ManagedAppRecord, MarketApp, MarketCategory, PkgManager,
+    HostCapabilities, InstallMethod, ManagedAppRecord, MarketApp, MarketCategory, MarketTask,
+    PkgManager, TaskPhase,
 };
 use crate::providers::resolve_github_latest_release;
 
 const FLATHUB_REPO_URL: &str = "https://dl.flathub.org/repo/flathub.flatpakrepo";
 const DEVTOOLS_ENV_CONTENT: &str =
     "PATH=$HOME/.local/bin:$HOME/.cargo/bin:$HOME/.bun/bin:$HOME/.local/share/flutter/bin:$PATH\n";
+const MAX_TASK_HISTORY: usize = 50;
+const MAX_TASK_LOG_LINES: usize = 150;
+const INTERRUPTED_TASK_LOG_NOTE: &str = "⏹ Interrupted when application closed";
 
 // ---------------------------------------------------------------------------
 // Cooperative cancellation handle
@@ -97,6 +101,132 @@ fn upsert_managed_app(record: ManagedAppRecord) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------
+// ANSI escape stripping & persistent task history
+// ---------------------------------------------------------------------------
+
+/// Strips ANSI CSI (`\x1b[...<letter>`) and OSC (`\x1b]...\x07` or `\x1b\\`)
+/// escape sequences from subprocess output.
+pub fn strip_ansi_codes(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\x1b' {
+            match chars.peek().copied() {
+                // CSI sequence: ESC [ ... <final byte 0x40..=0x7E>
+                Some('[') => {
+                    chars.next();
+                    for c in chars.by_ref() {
+                        if ('@'..='~').contains(&c) {
+                            break;
+                        }
+                    }
+                }
+                // OSC sequence: ESC ] ... (BEL \x07 or ST ESC \)
+                Some(']') => {
+                    chars.next();
+                    while let Some(c) = chars.next() {
+                        if c == '\x07' {
+                            break;
+                        }
+                        if c == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                // Character-set designator sequences (e.g. ESC ( B)
+                Some('(' | ')') => {
+                    chars.next();
+                    let _ = chars.next();
+                }
+                _ => {}
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+    out
+}
+
+/// JSON file storing persistent market/env task history (`~/.local/share/coolview/task_history.json`).
+pub fn task_history_path() -> PathBuf {
+    local_share_dir().join("coolview").join("task_history.json")
+}
+
+/// Loads persisted task history from `~/.local/share/coolview/task_history.json`.
+/// Any stale [`TaskPhase::Running`] entry left behind by a previous session is
+/// transitioned to [`TaskPhase::Cancelled`] with an interruption log note.
+pub fn load_task_history() -> Vec<MarketTask> {
+    load_task_history_from(&task_history_path())
+}
+
+fn load_task_history_from(path: &Path) -> Vec<MarketTask> {
+    let Ok(raw) = fs::read_to_string(path) else {
+        return Vec::new();
+    };
+    let mut tasks = serde_json::from_str::<Vec<MarketTask>>(&raw).unwrap_or_default();
+    let now = unix_timestamp_secs();
+    for task in &mut tasks {
+        if task.phase == TaskPhase::Running {
+            task.phase = TaskPhase::Cancelled;
+            if task.finished_at_unix.is_none() {
+                task.finished_at_unix = Some(now);
+            }
+            task.log_lines.push(INTERRUPTED_TASK_LOG_NOTE.to_string());
+        }
+    }
+    tasks
+}
+
+/// Persists task history to `~/.local/share/coolview/task_history.json`,
+/// capping the stored history to at most 50 tasks and 150 log lines per task.
+pub fn save_task_history(tasks: &[MarketTask]) {
+    save_task_history_to(&task_history_path(), tasks);
+}
+
+fn save_task_history_to(path: &Path, tasks: &[MarketTask]) {
+    let capped_slice = if tasks.len() > MAX_TASK_HISTORY {
+        let ascending = tasks
+            .first()
+            .zip(tasks.last())
+            .is_some_and(|(first, last)| first.task_id < last.task_id);
+        if ascending {
+            &tasks[tasks.len() - MAX_TASK_HISTORY..]
+        } else {
+            &tasks[..MAX_TASK_HISTORY]
+        }
+    } else {
+        tasks
+    };
+
+    let capped: Vec<MarketTask> = capped_slice
+        .iter()
+        .cloned()
+        .map(|mut task| {
+            if task.log_lines.len() > MAX_TASK_LOG_LINES {
+                let drain_end = task.log_lines.len() - MAX_TASK_LOG_LINES;
+                task.log_lines.drain(..drain_end);
+            }
+            task
+        })
+        .collect();
+
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    if let Ok(json) = serde_json::to_string_pretty(&capped) {
+        let _ = fs::write(path, json);
+    }
+}
+
+/// Clears all completed/failed/cancelled tasks from `tasks`, retaining only
+/// [`TaskPhase::Running`] tasks, and persists the updated history.
+pub fn clear_completed_task_history(tasks: &mut Vec<MarketTask>) {
+    tasks.retain(|t| t.phase == TaskPhase::Running);
+    save_task_history(tasks);
+}
+
+// ---------------------------------------------------------------------------
 // Command preview for UI confirmation
 // ---------------------------------------------------------------------------
 
@@ -155,6 +285,85 @@ pub fn preview_install_command(
 // Subprocess streaming runner with cancellation
 // ---------------------------------------------------------------------------
 
+/// Reads raw byte chunks from a child stdout/stderr pipe, splitting on both
+/// `\n` and `\r` (UTF-8 lossy) and stripping ANSI escape sequences.
+/// Lines terminated by bare `\r` (not `\r\n`) are prefixed with `"\r"` so the
+/// UI can update live progress bars in-place.
+pub(crate) fn stream_reader_to_channel<R: Read>(mut reader: R, tx: mpsc::Sender<String>) {
+    let mut buf = [0u8; 4096];
+    let mut line_buf: Vec<u8> = Vec::with_capacity(256);
+    let mut skip_next_lf = false;
+
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+
+        let chunk = &buf[..n];
+        let mut i = 0;
+        while i < chunk.len() {
+            match chunk[i] {
+                b'\r' => {
+                    skip_next_lf = false;
+                    if i + 1 < chunk.len() && chunk[i + 1] == b'\n' {
+                        let cleaned = strip_ansi_codes(&String::from_utf8_lossy(&line_buf));
+                        line_buf.clear();
+                        if tx.send(cleaned).is_err() {
+                            return;
+                        }
+                        i += 2;
+                    } else {
+                        if !line_buf.is_empty() {
+                            let cleaned = strip_ansi_codes(&String::from_utf8_lossy(&line_buf));
+                            line_buf.clear();
+                            if !cleaned.trim().is_empty()
+                                && tx.send(format!("\r{cleaned}")).is_err()
+                            {
+                                return;
+                            }
+                        }
+                        if i + 1 == chunk.len() {
+                            skip_next_lf = true;
+                        }
+                        i += 1;
+                    }
+                }
+                b'\n' => {
+                    if skip_next_lf && line_buf.is_empty() {
+                        skip_next_lf = false;
+                    } else {
+                        skip_next_lf = false;
+                        let cleaned = strip_ansi_codes(&String::from_utf8_lossy(&line_buf));
+                        line_buf.clear();
+                        if tx.send(cleaned).is_err() {
+                            return;
+                        }
+                    }
+                    i += 1;
+                }
+                b => {
+                    skip_next_lf = false;
+                    line_buf.push(b);
+                    i += 1;
+                }
+            }
+        }
+    }
+
+    if !line_buf.is_empty() {
+        let cleaned = strip_ansi_codes(&String::from_utf8_lossy(&line_buf));
+        let _ = tx.send(cleaned);
+    }
+}
+
+pub(crate) fn is_pkexec_command(cmd: &Command) -> bool {
+    let program = cmd.get_program().to_string_lossy();
+    program == "pkexec" || program.ends_with("/pkexec")
+}
+
 fn run_command_streaming<F>(
     cmd: &mut Command,
     cancel: &CancelHandle,
@@ -171,6 +380,14 @@ where
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
 
+    #[cfg(unix)]
+    let use_pgid = !is_pkexec_command(cmd);
+    #[cfg(unix)]
+    if use_pgid {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("Failed to spawn process: {e}"))?;
@@ -179,32 +396,24 @@ where
 
     let stdout_thread = child.stdout.take().map(|stdout| {
         let tx = tx.clone();
-        thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        })
+        thread::spawn(move || stream_reader_to_channel(stdout, tx))
     });
 
     let stderr_thread = child.stderr.take().map(|stderr| {
         let tx = tx.clone();
-        thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        })
+        thread::spawn(move || stream_reader_to_channel(stderr, tx))
     });
 
     drop(tx);
 
     let exit_status = loop {
         if cancel.is_cancelled() {
+            #[cfg(unix)]
+            if use_pgid {
+                unsafe {
+                    libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+                }
+            }
             let _ = child.kill();
             let _ = child.wait();
             on_log("Cancelled by user.".to_string());
@@ -515,6 +724,7 @@ where
     let mut cmd = host_command("curl");
     cmd.args([
         "-fL",
+        "--progress-bar",
         "--retry",
         "2",
         "--connect-timeout",
@@ -1149,5 +1359,104 @@ mod tests {
         assert!(entry.contains("Categories=Office;Utility;\n"));
         assert!(entry.contains("X-Coolview-Managed=true\n"));
         assert!(entry.contains("X-Coolview-AppId=obsidian\n"));
+    }
+
+    #[test]
+    fn strip_ansi_codes_removes_csi_and_osc_sequences() {
+        assert_eq!(strip_ansi_codes("plain text"), "plain text");
+        assert_eq!(
+            strip_ansi_codes("\x1b[1;32mSuccess\x1b[0m: installed \x1b[36mfoo\x1b[0m"),
+            "Success: installed foo"
+        );
+        assert_eq!(strip_ansi_codes("\x1b[2K\x1b[1G### 42.0%"), "### 42.0%");
+        // OSC terminated by BEL (\x07)
+        assert_eq!(strip_ansi_codes("\x1b]0;Downloading\x07Done"), "Done");
+        // OSC terminated by ST (\x1b\\)
+        assert_eq!(
+            strip_ansi_codes("\x1b]8;;https://example.com\x1b\\Example\x1b]8;;\x1b\\"),
+            "Example"
+        );
+    }
+
+    #[test]
+    fn stream_reader_splits_lf_crlf_and_cr_progress_updates() {
+        let payload = b"line1\nline2\r\n\x1b[32m### 10%\x1b[0m\r### 50%\rDone\n";
+        let (tx, rx) = mpsc::channel();
+        stream_reader_to_channel(&payload[..], tx);
+        let collected: Vec<String> = rx.iter().collect();
+        assert_eq!(
+            collected,
+            vec!["line1", "line2", "\r### 10%", "\r### 50%", "Done"]
+        );
+    }
+
+    #[test]
+    fn load_task_history_transitions_stale_running_to_cancelled() {
+        let tmp =
+            std::env::temp_dir().join(format!("coolview-task-history-test-{}.json", temp_nonce()));
+        let tasks = vec![
+            MarketTask {
+                task_id: 1,
+                title: "Install Obsidian".to_string(),
+                kind: crate::model::TaskKind::AppInstall,
+                command_preview: "curl ...".to_string(),
+                phase: TaskPhase::Running,
+                started_at_unix: 1_700_000_000,
+                finished_at_unix: None,
+                log_lines: vec!["Downloading...".to_string()],
+            },
+            MarketTask {
+                task_id: 2,
+                title: "Install Rust".to_string(),
+                kind: crate::model::TaskKind::EnvSetup,
+                command_preview: "rustup".to_string(),
+                phase: TaskPhase::Succeeded,
+                started_at_unix: 1_700_000_010,
+                finished_at_unix: Some(1_700_000_050),
+                log_lines: vec!["Done".to_string()],
+            },
+        ];
+
+        save_task_history_to(&tmp, &tasks);
+        let loaded = load_task_history_from(&tmp);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded[0].phase, TaskPhase::Cancelled);
+        assert!(loaded[0].finished_at_unix.is_some());
+        assert_eq!(
+            loaded[0].log_lines.last().map(String::as_str),
+            Some("⏹ Interrupted when application closed")
+        );
+        assert_eq!(loaded[1].phase, TaskPhase::Succeeded);
+
+        let _ = fs::remove_file(&tmp);
+    }
+
+    #[test]
+    fn save_task_history_caps_tasks_and_log_lines() {
+        let tmp =
+            std::env::temp_dir().join(format!("coolview-task-history-cap-{}.json", temp_nonce()));
+        let tasks: Vec<MarketTask> = (1..=65)
+            .map(|i| MarketTask {
+                task_id: i,
+                title: format!("Task {i}"),
+                kind: crate::model::TaskKind::AppInstall,
+                command_preview: "cmd".to_string(),
+                phase: TaskPhase::Succeeded,
+                started_at_unix: 1_700_000_000 + i,
+                finished_at_unix: Some(1_700_000_100 + i),
+                log_lines: (0..200).map(|l| format!("log-{l}")).collect(),
+            })
+            .collect();
+
+        save_task_history_to(&tmp, &tasks);
+        let loaded = load_task_history_from(&tmp);
+        assert_eq!(loaded.len(), 50);
+        assert_eq!(loaded[0].task_id, 16);
+        assert_eq!(loaded[49].task_id, 65);
+        assert_eq!(loaded[0].log_lines.len(), 150);
+        assert_eq!(loaded[0].log_lines[0], "log-50");
+        assert_eq!(loaded[0].log_lines[149], "log-199");
+
+        let _ = fs::remove_file(&tmp);
     }
 }

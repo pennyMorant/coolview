@@ -13,7 +13,6 @@ use gpui_kit::{
 
 use crate::command_palette::{PaletteCommand, default_palette_items, render_command_palette};
 use crate::i18n::t;
-use crate::settings_modal::{SettingsAction, render_settings_modal};
 use crate::state::{TelemetryEntity, TelemetryState};
 use crate::theme::{
     SHAPE_LG, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family, ui_font_family,
@@ -22,7 +21,7 @@ use crate::tray::TrayCapabilities;
 use crate::update_popover::{UpdatePopoverAction, render_update_popover};
 use crate::views::{
     SystemInfoView, apps::AppsView, diagnostics::DiagnosticsView, performance::PerformanceView,
-    processes::ProcessesView, services::ServicesView,
+    processes::ProcessesView, services::ServicesView, settings::SettingsView,
 };
 use crate::widgets::brand_logo::brand_logo;
 
@@ -54,6 +53,7 @@ pub struct WorkspaceView {
     services_view: Entity<ServicesView>,
     diagnostics_view: Entity<DiagnosticsView>,
     system_info_view: Entity<SystemInfoView>,
+    settings_view: Entity<SettingsView>,
 
     focus_handle: FocusHandle,
     spine_collapsed: bool,
@@ -64,7 +64,6 @@ pub struct WorkspaceView {
     palette_input: Entity<InputState>,
     palette_open: bool,
     palette_query: String,
-    settings_open: bool,
     update_popover_open: bool,
     tray_caps: TrayCapabilities,
     _subscriptions: Vec<Subscription>,
@@ -86,6 +85,8 @@ impl WorkspaceView {
         let services_view = cx.new(|_| ServicesView::new(telemetry.clone()));
         let diagnostics_view = cx.new(|_| DiagnosticsView::new(telemetry.clone()));
         let system_info_view = cx.new(|_| SystemInfoView::new(telemetry.clone()));
+        let settings_view =
+            cx.new(|cx| SettingsView::new(telemetry.clone(), tray_caps, window, cx));
 
         let initial_placeholder = Self::search_placeholder(ActivePage::Processes, lang);
         let search_input =
@@ -156,6 +157,7 @@ impl WorkspaceView {
             services_view,
             diagnostics_view,
             system_info_view,
+            settings_view,
             focus_handle: cx.focus_handle(),
             spine_collapsed: false,
             search_input,
@@ -165,7 +167,6 @@ impl WorkspaceView {
             palette_input,
             palette_open: false,
             palette_query: String::new(),
-            settings_open: false,
             update_popover_open: false,
             tray_caps,
             _subscriptions: subscriptions,
@@ -192,7 +193,6 @@ impl WorkspaceView {
     fn open_command_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.palette_open = true;
         self.palette_query.clear();
-        self.settings_open = false;
         self.update_popover_open = false;
         let lang = self.telemetry.read(cx).resolved_language;
         let placeholder = t(
@@ -250,34 +250,15 @@ impl WorkspaceView {
             }
             PaletteCommand::CheckForUpdates => {
                 self.update_popover_open = true;
-                self.settings_open = false;
                 self.telemetry
                     .update(cx, |s, cx| s.trigger_update_check(cx));
             }
             PaletteCommand::OpenSettings => {
-                self.settings_open = true;
                 self.update_popover_open = false;
+                self.telemetry
+                    .update(cx, |s, cx| s.open_or_toggle_settings(cx));
             }
         }
-        cx.notify();
-    }
-
-    fn apply_settings_action(&mut self, action: SettingsAction, cx: &mut Context<Self>) {
-        self.telemetry.update(cx, |state, cx| match action {
-            SettingsAction::SampleIntervalMs(ms) => state.set_sample_interval_ms(ms, cx),
-            SettingsAction::ChartRefreshMode(mode) => {
-                state.set_chart_refresh_mode(mode, cx);
-            }
-            SettingsAction::DarkMode(dark) => state.set_dark_mode(dark, cx),
-            SettingsAction::Language(lang) => state.set_language(lang, cx),
-            SettingsAction::CloseToTray(enabled) => state.set_close_to_tray(enabled, cx),
-            SettingsAction::McpEnabled(enabled) => state.set_mcp_enabled(enabled, cx),
-            SettingsAction::AutoCheckUpdates(enabled) => state.set_auto_check_updates(enabled, cx),
-            SettingsAction::UpdateChannel(channel) => state.set_update_channel(channel, cx),
-            SettingsAction::CheckUpdatesNow => state.trigger_update_check(cx),
-            SettingsAction::InstallUpdateNow => state.trigger_update_install(cx),
-            SettingsAction::RelaunchNow => state.relaunch_into_update(cx),
-        });
         cx.notify();
     }
 
@@ -297,7 +278,8 @@ impl WorkspaceView {
             }
             UpdatePopoverAction::OpenSettings => {
                 self.update_popover_open = false;
-                self.settings_open = true;
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Settings, cx));
             }
         }
         cx.notify();
@@ -336,7 +318,7 @@ impl WorkspaceView {
                     | ActivePage::Services
                     | ActivePage::Diagnostics
             );
-            if search_visible && !self.palette_open && !self.settings_open {
+            if search_visible && !self.palette_open {
                 self.search_input
                     .read(cx)
                     .focus_handle(cx)
@@ -350,12 +332,11 @@ impl WorkspaceView {
                 || key.eq_ignore_ascii_case("comma")
                 || ev.keystroke.key_char.as_deref() == Some(","))
         {
-            self.settings_open = !self.settings_open;
-            if self.settings_open {
-                self.palette_open = false;
-                self.palette_query.clear();
-                self.update_popover_open = false;
-            }
+            self.palette_open = false;
+            self.palette_query.clear();
+            self.update_popover_open = false;
+            self.telemetry
+                .update(cx, |s, cx| s.open_or_toggle_settings(cx));
             cx.notify();
             return;
         }
@@ -384,17 +365,19 @@ impl WorkspaceView {
             return;
         }
 
-        if self.settings_open {
+        if self.palette_open {
             if key == "escape" {
-                self.settings_open = false;
-                cx.notify();
+                self.close_command_palette(window, cx);
             }
             return;
         }
 
-        if self.palette_open {
+        if self.telemetry.read(cx).active_page == ActivePage::Settings {
             if key == "escape" {
-                self.close_command_palette(window, cx);
+                self.telemetry
+                    .update(cx, |s, cx| s.open_or_toggle_settings(cx));
+                self.focus_handle.focus(window, cx);
+                cx.notify();
             }
             return;
         }
@@ -499,7 +482,7 @@ impl WorkspaceView {
         let lang = state.resolved_language;
         let is_frozen = state.is_frozen;
         let sample_interval_ms = state.sample_interval_ms;
-        let settings_open = self.settings_open;
+        let settings_active = active_page == ActivePage::Settings;
         let snapshot = state.latest.clone();
         let apps_count = state.apps_cache.len();
         let services_count = state.services_cache.len();
@@ -804,7 +787,7 @@ impl WorkspaceView {
                                 .h(px(32.0))
                                 .rounded_full()
                                 .cursor_pointer()
-                                .bg(if settings_open {
+                                .bg(if settings_active {
                                     theme.secondary_container
                                 } else {
                                     transparent
@@ -813,25 +796,24 @@ impl WorkspaceView {
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(15.0))
-                                .text_color(if settings_open {
+                                .text_color(if settings_active {
                                     theme.on_secondary_container
                                 } else {
                                     theme.text_secondary
                                 })
                                 .hover(move |s| {
-                                    if settings_open {
+                                    if settings_active {
                                         s
                                     } else {
                                         s.bg(hover_bg).text_color(text_primary)
                                     }
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
-                                    this.settings_open = !this.settings_open;
-                                    if this.settings_open {
-                                        this.palette_open = false;
-                                        this.palette_query.clear();
-                                        this.update_popover_open = false;
-                                    }
+                                    this.palette_open = false;
+                                    this.palette_query.clear();
+                                    this.update_popover_open = false;
+                                    this.telemetry
+                                        .update(cx, |s, cx| s.open_or_toggle_settings(cx));
                                     cx.notify();
                                 }))
                                 .child(IconName::Settings),
@@ -1209,7 +1191,7 @@ impl WorkspaceView {
                                     .h(px(30.0))
                                     .rounded_full()
                                     .cursor_pointer()
-                                    .bg(if settings_open {
+                                    .bg(if settings_active {
                                         theme.secondary_container
                                     } else {
                                         transparent
@@ -1218,25 +1200,24 @@ impl WorkspaceView {
                                     .items_center()
                                     .justify_center()
                                     .text_size(px(15.0))
-                                    .text_color(if settings_open {
+                                    .text_color(if settings_active {
                                         theme.on_secondary_container
                                     } else {
                                         theme.text_secondary
                                     })
                                     .hover(move |s| {
-                                        if settings_open {
+                                        if settings_active {
                                             s
                                         } else {
                                             s.bg(hover_bg).text_color(text_primary)
                                         }
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.settings_open = !this.settings_open;
-                                        if this.settings_open {
-                                            this.palette_open = false;
-                                            this.palette_query.clear();
-                                            this.update_popover_open = false;
-                                        }
+                                        this.palette_open = false;
+                                        this.palette_query.clear();
+                                        this.update_popover_open = false;
+                                        this.telemetry
+                                            .update(cx, |s, cx| s.open_or_toggle_settings(cx));
                                         cx.notify();
                                     }))
                                     .child(IconName::Settings),
@@ -1265,6 +1246,7 @@ impl WorkspaceView {
             ActivePage::Apps => t(lang, "应用中心", "App Center"),
             ActivePage::Services => t(lang, "服务与自启", "Services & Autostart"),
             ActivePage::Diagnostics => t(lang, "端口与文件锁", "Ports & File Locks"),
+            ActivePage::Settings => t(lang, "偏好设置", "Settings"),
         };
 
         let show_search = matches!(
@@ -1582,7 +1564,6 @@ impl WorkspaceView {
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.update_popover_open = !this.update_popover_open;
                                     if this.update_popover_open {
-                                        this.settings_open = false;
                                         this.palette_open = false;
                                     }
                                     cx.notify();
@@ -1696,6 +1677,7 @@ impl Render for WorkspaceView {
             ActivePage::Services => div().size_full().child(self.services_view.clone()),
             ActivePage::Diagnostics => div().size_full().child(self.diagnostics_view.clone()),
             ActivePage::SystemInfo => div().size_full().child(self.system_info_view.clone()),
+            ActivePage::Settings => div().size_full().child(self.settings_view.clone()),
         };
 
         let mut root = div()
@@ -1795,41 +1777,6 @@ impl Render for WorkspaceView {
                 move |cmd, window, cx| {
                     let _ = entity_select.update(cx, |this, cx| {
                         this.execute_palette_command(cmd, window, cx);
-                    });
-                },
-            ));
-        }
-
-        if self.settings_open {
-            let (current_settings, build_info, install_kind, update_status) = {
-                let s = self.telemetry.read(cx);
-                (
-                    s.hub.settings(),
-                    s.hub.build_info(),
-                    s.hub.install_kind().clone(),
-                    s.update_status.clone(),
-                )
-            };
-            let entity_close = cx.entity().downgrade();
-            let entity_action = cx.entity().downgrade();
-            root = root.child(render_settings_modal(
-                &current_settings,
-                build_info,
-                &install_kind,
-                &update_status,
-                self.tray_caps,
-                vw,
-                vh,
-                &theme,
-                move |_window, cx| {
-                    let _ = entity_close.update(cx, |this, cx| {
-                        this.settings_open = false;
-                        cx.notify();
-                    });
-                },
-                move |action, _window, cx| {
-                    let _ = entity_action.update(cx, |this, cx| {
-                        this.apply_settings_action(action, cx);
                     });
                 },
             ));

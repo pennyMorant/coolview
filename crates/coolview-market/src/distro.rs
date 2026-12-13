@@ -127,7 +127,8 @@ fn detect_flathub_remote() -> bool {
     }
 }
 
-pub(crate) fn binary_in_path(binary: &str, path_env: &str) -> bool {
+/// Returns `true` if an executable file named `binary` exists in any directory of `path_env`.
+pub fn binary_in_path(binary: &str, path_env: &str) -> bool {
     let sep = if cfg!(windows) { ';' } else { ':' };
     for dir in path_env.split(sep) {
         if dir.is_empty() {

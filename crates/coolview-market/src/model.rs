@@ -273,13 +273,36 @@ pub enum TaskPhase {
     Cancelled,
 }
 
+/// Distinguishes App Market installs from Environment Setup tasks in history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskKind {
+    #[default]
+    AppInstall,
+    EnvSetup,
+}
+
+/// A single cleaned streaming log update from a background installer subprocess.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogChunk {
+    pub text: String,
+    /// When `true` (e.g. `\r` progress bar update), replaces the last log line in-place.
+    pub replace_last: bool,
+}
+
 /// Snapshot of a running or completed background installation / environment task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MarketTask {
     pub task_id: u64,
     pub title: String,
+    #[serde(default)]
+    pub kind: TaskKind,
     pub command_preview: String,
     pub phase: TaskPhase,
+    #[serde(default)]
+    pub started_at_unix: u64,
+    #[serde(default)]
+    pub finished_at_unix: Option<u64>,
     pub log_lines: Vec<String>,
 }
 

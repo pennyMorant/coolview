@@ -255,6 +255,11 @@ impl AppSettings {
         let serialized = toml::to_string_pretty(&copy)
             .map_err(|err| AppError::Config(format!("failed to serialize settings: {err}")))?;
         std::fs::write(path, serialized)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+        }
         Ok(())
     }
 

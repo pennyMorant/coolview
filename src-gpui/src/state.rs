@@ -1,7 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use coolview_app::{
     ActivePage, AppHub, AppLanguage, ChartRefreshMode, InstalledApp, ServiceAction,
@@ -12,11 +12,13 @@ use coolview_core::model::{
     ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
 };
 use coolview_market::{
-    CancelHandle, EnvItemStatus, HostCapabilities, InstallMethod, ManagedAppRecord, MarketApp,
-    MarketCategory, MarketOrigin, MarketTask, TaskPhase, curated_catalog, detect_host_capabilities,
-    load_managed_apps, parse_github_repo_input, preview_install_command, probe_all_environments,
-    resolve_github_latest_release, run_env_setup_streaming, run_market_install_streaming,
-    search_flathub, search_github_apps,
+    CancelHandle, EnvItemStatus, HostCapabilities, InstallMethod, LogChunk, ManagedAppRecord,
+    MarketApp, MarketCategory, MarketOrigin, MarketTask, TaskKind, TaskPhase, augmented_user_path,
+    binary_in_path, clear_completed_task_history, curated_catalog, detect_host_capabilities,
+    load_managed_apps, load_task_history, parse_github_repo_input, preview_install_command,
+    probe_all_environments, resolve_github_latest_release, run_env_setup_streaming,
+    run_market_install_streaming, save_task_history, search_flathub, search_github_apps,
+    strip_ansi_codes,
 };
 use coolview_view_logic::MetricKind;
 use gpui_kit::{Context, Entity};
@@ -35,6 +37,7 @@ pub struct TelemetryState {
     pub is_frozen: bool,
     pub context_menu_frozen: bool,
     pub active_page: ActivePage,
+    pub last_non_settings_page: ActivePage,
     pub performance_metric: MetricKind,
     pub dark_mode: bool,
     pub language: AppLanguage,
@@ -61,9 +64,11 @@ pub struct TelemetryState {
     pub market_github_loading: bool,
     pub market_github_error: Option<String>,
     pub market_managed_apps: Vec<ManagedAppRecord>,
+    pub detected_bins: HashSet<String>,
     pub env_items: Vec<EnvItemStatus>,
     pub env_loading: bool,
     pub market_tasks: Vec<MarketTask>,
+    market_history_loaded: bool,
     market_cancels: HashMap<u64, CancelHandle>,
     next_market_task_id: u64,
 
@@ -92,6 +97,7 @@ impl TelemetryState {
             is_frozen: false,
             context_menu_frozen: false,
             active_page: ActivePage::Processes,
+            last_non_settings_page: ActivePage::Processes,
             performance_metric: MetricKind::Cpu,
             dark_mode: settings.dark_mode,
             language: settings.language,
@@ -114,9 +120,11 @@ impl TelemetryState {
             market_github_loading: false,
             market_github_error: None,
             market_managed_apps: Vec::new(),
+            detected_bins: HashSet::new(),
             env_items: Vec::new(),
             env_loading: false,
             market_tasks: Vec::new(),
+            market_history_loaded: false,
             market_cancels: HashMap::new(),
             next_market_task_id: 1,
             update_status: initial_update_status,
@@ -251,6 +259,9 @@ impl TelemetryState {
     }
 
     pub fn set_active_page(&mut self, page: ActivePage, cx: &mut Context<Self>) {
+        if page != ActivePage::Settings {
+            self.last_non_settings_page = page;
+        }
         self.active_page = page;
         if page != ActivePage::Processes {
             self.context_menu_frozen = false;
@@ -333,14 +344,47 @@ impl TelemetryState {
         }
     }
 
-    /// Lazily initializes the curated 56-app catalog, managed AppImage records,
-    /// host distro capabilities, and 25 environment probes when App Center is first opened.
+    pub fn open_or_toggle_settings(&mut self, cx: &mut Context<Self>) {
+        if self.active_page == ActivePage::Settings {
+            let back = self.last_non_settings_page;
+            self.set_active_page(back, cx);
+        } else {
+            self.set_active_page(ActivePage::Settings, cx);
+        }
+    }
+
+    pub fn set_github_token(&mut self, token: Option<String>, cx: &mut Context<Self>) {
+        let cleaned = token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        if let Err(err) = self.hub.update_settings(|s| {
+            s.github_token = cleaned;
+        }) {
+            tracing::warn!("failed to persist github_token setting: {err}");
+        }
+        cx.notify();
+    }
+
+    pub fn clear_completed_tasks(&mut self, cx: &mut Context<Self>) {
+        clear_completed_task_history(&mut self.market_tasks);
+        cx.notify();
+    }
+
+    /// Lazily initializes the curated 66-app catalog, managed AppImage records,
+    /// persisted task history, host distro capabilities, and 25 environment probes.
     pub fn ensure_market_initialized(&mut self, cx: &mut Context<Self>) {
         if self.market_catalog.is_empty() {
             self.market_catalog = curated_catalog();
         }
         if self.market_managed_apps.is_empty() {
             self.market_managed_apps = load_managed_apps();
+        }
+        if !self.market_history_loaded {
+            self.market_history_loaded = true;
+            let loaded = load_task_history();
+            let max_id = loaded.iter().map(|t| t.task_id).max().unwrap_or(0);
+            self.next_market_task_id = self.next_market_task_id.max(max_id + 1);
+            self.market_tasks = loaded;
         }
         if self.market_caps.is_none() && !self.env_loading {
             self.refresh_env_items_async(cx);
@@ -352,20 +396,31 @@ impl TelemetryState {
             return;
         }
         self.env_loading = true;
+        let bin_candidates: Vec<String> = self
+            .market_catalog
+            .iter()
+            .filter_map(|a| a.detect_bin.clone())
+            .collect();
         cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
-            let (caps, items, managed) = cx
+            let (caps, items, managed, found_bins) = cx
                 .background_executor()
                 .spawn(async move {
                     let caps = detect_host_capabilities();
                     let items = probe_all_environments(&caps);
                     let managed = load_managed_apps();
-                    (caps, items, managed)
+                    let path_str = augmented_user_path();
+                    let found_bins: HashSet<String> = bin_candidates
+                        .into_iter()
+                        .filter(|b| binary_in_path(b, &path_str))
+                        .collect();
+                    (caps, items, managed, found_bins)
                 })
                 .await;
             let _ = this.update(cx, |state, cx| {
                 state.market_caps = Some(caps);
                 state.env_items = items;
                 state.market_managed_apps = managed;
+                state.detected_bins = found_bins;
                 state.env_loading = false;
                 cx.notify();
             });
@@ -489,6 +544,38 @@ impl TelemetryState {
         cx.notify();
     }
 
+    fn now_unix_secs() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    fn push_cleaned_log(lines: &mut Vec<String>, raw: String) {
+        let replace_last = raw.starts_with('\r');
+        let cleaned = strip_ansi_codes(raw.trim_start_matches('\r'))
+            .trim_end()
+            .to_string();
+        if cleaned.is_empty() {
+            return;
+        }
+        let chunk = LogChunk {
+            text: cleaned,
+            replace_last,
+        };
+        if chunk.replace_last
+            && let Some(last) = lines.last_mut()
+        {
+            *last = chunk.text;
+        } else {
+            lines.push(chunk.text);
+        }
+        if lines.len() > 150 {
+            let excess = lines.len() - 150;
+            lines.drain(0..excess);
+        }
+    }
+
     pub fn start_market_install(
         &mut self,
         app: MarketApp,
@@ -506,22 +593,31 @@ impl TelemetryState {
         let command_preview = preview_install_command(&app, &method, &caps);
         let cancel = CancelHandle::new();
         self.market_cancels.insert(task_id, cancel.clone());
+        let started = Self::now_unix_secs();
         self.market_tasks.insert(
             0,
             MarketTask {
                 task_id,
                 title: app.name.clone(),
-                command_preview,
+                kind: TaskKind::AppInstall,
+                command_preview: command_preview.clone(),
                 phase: TaskPhase::Running,
-                log_lines: vec![format!("→ Preparing installation for {}...", app.name)],
+                started_at_unix: started,
+                finished_at_unix: None,
+                log_lines: vec![
+                    format!("$ {command_preview}"),
+                    format!("→ Preparing installation for {}...", app.name),
+                ],
             },
         );
-        if self.market_tasks.len() > 20 {
-            self.market_tasks.truncate(20);
+        if self.market_tasks.len() > 50 {
+            self.market_tasks.truncate(50);
         }
+        save_task_history(&self.market_tasks);
 
         let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         let hub = self.hub.clone();
+        let detect_bin_after = app.detect_bin.clone();
 
         // Forward live streaming log lines into GPUI state.
         cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
@@ -529,11 +625,7 @@ impl TelemetryState {
                 let updated = this.update(cx, |state, cx| {
                     if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
                     {
-                        task.log_lines.push(line);
-                        if task.log_lines.len() > 120 {
-                            let excess = task.log_lines.len() - 120;
-                            task.log_lines.drain(0..excess);
-                        }
+                        Self::push_cleaned_log(&mut task.log_lines, line);
                         cx.notify();
                     }
                 });
@@ -565,18 +657,26 @@ impl TelemetryState {
                     } else {
                         None
                     };
-                    (res, managed, installed)
+                    let bin_present = detect_bin_after.and_then(|bin| {
+                        let p = augmented_user_path();
+                        binary_in_path(&bin, &p).then_some(bin)
+                    });
+                    (res, managed, installed, bin_present)
                 })
                 .await;
 
-            let (res, managed, installed) = result;
+            let (res, managed, installed, bin_present) = result;
             let _ = this.update(cx, |state, cx| {
                 state.market_cancels.remove(&task_id);
                 state.market_managed_apps = managed;
                 if let Some(list) = installed {
                     state.apps_cache = list;
                 }
+                if let Some(bin) = bin_present {
+                    state.detected_bins.insert(bin);
+                }
                 if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                    task.finished_at_unix = Some(Self::now_unix_secs());
                     match res {
                         Ok(summary) => {
                             task.phase = TaskPhase::Succeeded;
@@ -592,6 +692,7 @@ impl TelemetryState {
                         }
                     }
                 }
+                save_task_history(&state.market_tasks);
                 cx.notify();
             });
         })
@@ -615,19 +716,27 @@ impl TelemetryState {
 
         let cancel = CancelHandle::new();
         self.market_cancels.insert(task_id, cancel.clone());
+        let started = Self::now_unix_secs();
         self.market_tasks.insert(
             0,
             MarketTask {
                 task_id,
                 title: title.clone(),
-                command_preview,
+                kind: TaskKind::EnvSetup,
+                command_preview: command_preview.clone(),
                 phase: TaskPhase::Running,
-                log_lines: vec![format!("→ Starting setup: {title}...")],
+                started_at_unix: started,
+                finished_at_unix: None,
+                log_lines: vec![
+                    format!("$ {command_preview}"),
+                    format!("→ Starting setup: {title}..."),
+                ],
             },
         );
-        if self.market_tasks.len() > 20 {
-            self.market_tasks.truncate(20);
+        if self.market_tasks.len() > 50 {
+            self.market_tasks.truncate(50);
         }
+        save_task_history(&self.market_tasks);
 
         let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
@@ -636,11 +745,7 @@ impl TelemetryState {
                 let updated = this.update(cx, |state, cx| {
                     if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
                     {
-                        task.log_lines.push(line);
-                        if task.log_lines.len() > 120 {
-                            let excess = task.log_lines.len() - 120;
-                            task.log_lines.drain(0..excess);
-                        }
+                        Self::push_cleaned_log(&mut task.log_lines, line);
                         cx.notify();
                     }
                 });
@@ -670,6 +775,7 @@ impl TelemetryState {
                 state.market_caps = Some(new_caps);
                 state.env_items = new_env_items;
                 if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                    task.finished_at_unix = Some(Self::now_unix_secs());
                     match res {
                         Ok(summary) => {
                             task.phase = TaskPhase::Succeeded;
@@ -685,6 +791,7 @@ impl TelemetryState {
                         }
                     }
                 }
+                save_task_history(&state.market_tasks);
                 cx.notify();
             });
         })

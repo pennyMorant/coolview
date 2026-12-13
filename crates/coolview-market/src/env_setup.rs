@@ -1,13 +1,12 @@
 //! 25-item cross-distro Linux developer environment prober and 1-click streaming provisioner.
 
-use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::Duration;
 
 use crate::distro::{augmented_user_path, host_command};
-use crate::installer::CancelHandle;
+use crate::installer::{CancelHandle, is_pkexec_command, stream_reader_to_channel};
 use crate::model::{CpuArch, EnvCategory, EnvItemStatus, EnvMode, HostCapabilities, PkgManager};
 
 /// Builds a host command with AppImage env scrubbed and augmented user `PATH` applied so
@@ -1328,7 +1327,18 @@ where
         return Err("Cancelled by user.".to_string());
     }
 
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+
+    #[cfg(unix)]
+    let use_pgid = !is_pkexec_command(cmd);
+    #[cfg(unix)]
+    if use_pgid {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+
     let mut child = cmd
         .spawn()
         .map_err(|err| format!("failed to spawn command: {err}"))?;
@@ -1337,31 +1347,23 @@ where
 
     let stdout_handle = child.stdout.take().map(|stdout| {
         let tx = tx.clone();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        })
+        std::thread::spawn(move || stream_reader_to_channel(stdout, tx))
     });
 
     let stderr_handle = child.stderr.take().map(|stderr| {
         let tx = tx.clone();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stderr);
-            for line in reader.lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
-                    break;
-                }
-            }
-        })
+        std::thread::spawn(move || stream_reader_to_channel(stderr, tx))
     });
     drop(tx);
 
     loop {
         if cancel.is_cancelled() {
+            #[cfg(unix)]
+            if use_pgid {
+                unsafe {
+                    libc::kill(-(child.id() as libc::pid_t), libc::SIGKILL);
+                }
+            }
             let _ = child.kill();
             let _ = child.wait();
             if let Some(h) = stdout_handle {

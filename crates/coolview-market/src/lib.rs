@@ -10,13 +10,14 @@ pub mod providers;
 
 pub use catalog::{curated_catalog, filter_curated_catalog};
 pub use distro::{
-    augmented_user_path, detect_host_capabilities, host_command, pick_recommended_method,
-    rank_methods_for_host,
+    augmented_user_path, binary_in_path, detect_host_capabilities, host_command,
+    pick_recommended_method, rank_methods_for_host,
 };
 pub use env_setup::{probe_all_environments, run_env_setup_streaming};
 pub use installer::{
-    CancelHandle, list_managed_apps, load_managed_apps, preview_install_command,
-    run_market_install_streaming,
+    CancelHandle, clear_completed_task_history, list_managed_apps, load_managed_apps,
+    load_task_history, preview_install_command, run_market_install_streaming, save_task_history,
+    strip_ansi_codes,
 };
 pub use model::*;
 pub use providers::{

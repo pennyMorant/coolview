@@ -1,11 +1,12 @@
-use std::time::Duration;
+use std::collections::HashSet;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use coolview_app::{AppLanguage, AppSource, InstalledApp, preview_uninstall_command};
 use coolview_core::model::ProcessOrigin;
 use coolview_market::{
     CpuArch, EnvCategory, EnvItemStatus, EnvMode, HostCapabilities, InstallMethod,
-    ManagedAppRecord, MarketApp, MarketCategory, MarketOrigin, MarketTask, PkgManager, TaskPhase,
-    filter_curated_catalog, parse_github_repo_input, preview_install_command,
+    ManagedAppRecord, MarketApp, MarketCategory, MarketOrigin, MarketTask, PkgManager, TaskKind,
+    TaskPhase, filter_curated_catalog, parse_github_repo_input, preview_install_command,
     rank_methods_for_host,
 };
 use coolview_view_logic::{avatar_initials, format_bytes};
@@ -53,6 +54,23 @@ impl AppSourceFilter {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskFilter {
+    All,
+    Running,
+    Failed,
+}
+
+impl TaskFilter {
+    fn matches(self, phase: TaskPhase) -> bool {
+        match self {
+            Self::All => true,
+            Self::Running => phase == TaskPhase::Running,
+            Self::Failed => phase == TaskPhase::Failed,
+        }
+    }
+}
+
 /// App Center & Environment Manager — 4-tab unified hub combining:
 /// 1. Discover (Curated 56-App Market + Flathub Search + GitHub Direct Install)
 /// 2. Env Setup (25-item System, Languages & Frameworks Provisioner)
@@ -74,6 +92,11 @@ pub struct AppsView {
     selected_id: Option<String>,
     remove_residuals: bool,
     confirm_target: Option<InstalledApp>,
+
+    // Tasks / Terminal console state
+    selected_task_id: Option<u64>,
+    task_filter: TaskFilter,
+    managed_apps_expanded: bool,
 
     // Transient clipboard feedback key
     copied_key: Option<String>,
@@ -97,6 +120,9 @@ impl AppsView {
             selected_id: None,
             remove_residuals: false,
             confirm_target: None,
+            selected_task_id: None,
+            task_filter: TaskFilter::All,
+            managed_apps_expanded: true,
             copied_key: None,
             icon_poll_active: false,
             last_icon_rev: crate::market_icons::icon_revision(),
@@ -248,11 +274,102 @@ impl AppsView {
         }
     }
 
+    fn now_unix_secs() -> u64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    fn format_elapsed(
+        started_at_unix: u64,
+        finished_at_unix: Option<u64>,
+        now_unix: u64,
+    ) -> String {
+        if started_at_unix == 0 {
+            return "--".to_string();
+        }
+        let end = finished_at_unix.unwrap_or(now_unix).max(started_at_unix);
+        let secs = end.saturating_sub(started_at_unix);
+        if secs < 60 {
+            format!("{secs}s")
+        } else if secs < 3600 {
+            format!("{}m {}s", secs / 60, secs % 60)
+        } else {
+            format!("{}h {}m", secs / 3600, (secs % 3600) / 60)
+        }
+    }
+
+    fn format_relative_time(unix_ts: u64, now_unix: u64, lang: AppLanguage) -> String {
+        if unix_ts == 0 {
+            return t(lang, "刚刚", "Just now").to_string();
+        }
+        let diff = now_unix.saturating_sub(unix_ts);
+        if diff < 10 {
+            t(lang, "刚刚", "Just now").to_string()
+        } else if diff < 60 {
+            if lang.is_zh() {
+                format!("{diff}秒前")
+            } else {
+                format!("{diff}s ago")
+            }
+        } else if diff < 3600 {
+            let mins = diff / 60;
+            if lang.is_zh() {
+                format!("{mins}分钟前")
+            } else {
+                format!("{mins}m ago")
+            }
+        } else if diff < 86_400 {
+            let hours = diff / 3600;
+            if lang.is_zh() {
+                format!("{hours}小时前")
+            } else {
+                format!("{hours}h ago")
+            }
+        } else {
+            let days = diff / 86_400;
+            if lang.is_zh() {
+                format!("{days}天前")
+            } else {
+                format!("{days}d ago")
+            }
+        }
+    }
+
+    fn log_line_color(line: &str, theme: &ThemePalette) -> Hsla {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("$ ") || trimmed.starts_with("→ ") {
+            theme.accent
+        } else if trimmed.starts_with("✓ ") {
+            theme.status_healthy
+        } else if trimmed.starts_with("⚠ ") {
+            theme.status_warning
+        } else if trimmed.starts_with("✕ ") || trimmed.starts_with("⏹ ") {
+            theme.status_critical
+        } else {
+            let lower = trimmed.to_ascii_lowercase();
+            if lower.contains("error:") || lower.contains("failed") {
+                theme.status_critical
+            } else {
+                theme.text_secondary
+            }
+        }
+    }
+
     fn is_market_app_installed(
         app: &MarketApp,
         installed: &[InstalledApp],
         managed: &[ManagedAppRecord],
+        detected_bins: &HashSet<String>,
     ) -> bool {
+        if app
+            .detect_bin
+            .as_ref()
+            .is_some_and(|b| detected_bins.contains(b))
+        {
+            return true;
+        }
         if managed
             .iter()
             .any(|m| m.app_id == app.id || m.name.eq_ignore_ascii_case(&app.name))
@@ -828,7 +945,7 @@ impl AppsView {
 
         if is_installed {
             badges = badges.child(Self::render_chip(
-                t(lang, "已安装", "Installed"),
+                t(lang, "✓ 已安装", "✓ Installed"),
                 theme.status_healthy,
                 theme.status_healthy_bg,
                 false,
@@ -926,6 +1043,7 @@ impl AppsView {
         selected_id: Option<&str>,
         installed_apps: &[InstalledApp],
         managed_apps: &[ManagedAppRecord],
+        detected_bins: &HashSet<String>,
         lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
@@ -938,7 +1056,8 @@ impl AppsView {
             for (col_idx, app) in chunk.iter().enumerate() {
                 let global_idx = row_idx * cols + col_idx;
                 let is_selected = selected_id == Some(app.id.as_str());
-                let is_installed = Self::is_market_app_installed(app, installed_apps, managed_apps);
+                let is_installed =
+                    Self::is_market_app_installed(app, installed_apps, managed_apps, detected_bins);
                 row = row.child(self.render_market_card(
                     id_prefix,
                     global_idx,
@@ -966,6 +1085,7 @@ impl AppsView {
         caps: &HostCapabilities,
         installed_apps: &[InstalledApp],
         managed_apps: &[ManagedAppRecord],
+        detected_bins: &HashSet<String>,
         latest_task: Option<&MarketTask>,
         wide_layout: bool,
         lang: AppLanguage,
@@ -1006,6 +1126,8 @@ impl AppsView {
                     .justify_between()
                     .gap(px(8.0))
                     .on_click(cx.listener(|this, _, _, cx| {
+                        this.selected_task_id = None;
+                        this.task_filter = TaskFilter::All;
                         this.active_tab = AppCenterTab::Tasks;
                         cx.notify();
                     }))
@@ -1068,7 +1190,8 @@ impl AppsView {
         };
 
         let (origin_label, origin_fg, origin_bg) = Self::origin_badge_spec(app.origin, theme);
-        let is_installed = Self::is_market_app_installed(app, installed_apps, managed_apps);
+        let is_installed =
+            Self::is_market_app_installed(app, installed_apps, managed_apps, detected_bins);
         let ranked = rank_methods_for_host(&app.methods, caps);
         let active_idx = if ranked.is_empty() {
             0
@@ -1427,6 +1550,8 @@ impl AppsView {
                     this.telemetry.update(cx, |state, cx| {
                         state.start_market_install(app_c, method_c, cx);
                     });
+                    this.selected_task_id = None;
+                    this.task_filter = TaskFilter::All;
                     this.active_tab = AppCenterTab::Tasks;
                     cx.notify();
                 }))
@@ -1468,6 +1593,7 @@ impl AppsView {
         github_error: Option<&str>,
         installed_apps: &[InstalledApp],
         managed_apps: &[ManagedAppRecord],
+        detected_bins: &HashSet<String>,
         caps: &HostCapabilities,
         latest_task: Option<&MarketTask>,
         vw: f32,
@@ -1551,6 +1677,7 @@ impl AppsView {
                         selected_id,
                         installed_apps,
                         managed_apps,
+                        detected_bins,
                         lang,
                         theme,
                         cx,
@@ -1594,6 +1721,7 @@ impl AppsView {
                     selected_id,
                     installed_apps,
                     managed_apps,
+                    detected_bins,
                     lang,
                     theme,
                     cx,
@@ -1638,6 +1766,7 @@ impl AppsView {
                     selected_id,
                     installed_apps,
                     managed_apps,
+                    detected_bins,
                     lang,
                     theme,
                     cx,
@@ -1651,6 +1780,7 @@ impl AppsView {
             caps,
             installed_apps,
             managed_apps,
+            detected_bins,
             latest_task,
             wide_layout,
             lang,
@@ -1790,6 +1920,8 @@ impl AppsView {
                                 this.telemetry.update(cx, |state, cx| {
                                     state.start_env_setup(id_c, title_c, cmd_c, cx);
                                 });
+                                this.selected_task_id = None;
+                                this.task_filter = TaskFilter::All;
                                 this.active_tab = AppCenterTab::Tasks;
                                 cx.notify();
                             }))
@@ -2197,78 +2329,240 @@ impl AppsView {
     // Sub-Tab 4: Tasks (Live Streaming Logs & Managed AppImages)
     // -------------------------------------------------------------------------
 
+    #[allow(clippy::too_many_arguments)]
     fn render_tasks_tab(
         &self,
         tasks: &[MarketTask],
         managed_apps: &[ManagedAppRecord],
+        vw: f32,
         lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let mut scroll = div()
-            .id("market-tasks-scroll")
+        let split_layout = vw >= 980.0;
+        let now_unix = Self::now_unix_secs();
+
+        let filtered_tasks: Vec<&MarketTask> = tasks
+            .iter()
+            .filter(|task| self.task_filter.matches(task.phase))
+            .collect();
+
+        let running_count = tasks
+            .iter()
+            .filter(|task| task.phase == TaskPhase::Running)
+            .count();
+        let failed_count = tasks
+            .iter()
+            .filter(|task| task.phase == TaskPhase::Failed)
+            .count();
+        let completed_count = tasks
+            .iter()
+            .filter(|task| task.phase != TaskPhase::Running)
+            .count();
+
+        let active_task: Option<&MarketTask> = self
+            .selected_task_id
+            .and_then(|id| tasks.iter().find(|task| task.task_id == id))
+            .or_else(|| {
+                filtered_tasks
+                    .iter()
+                    .copied()
+                    .find(|task| task.phase == TaskPhase::Running)
+            })
+            .or_else(|| filtered_tasks.first().copied())
+            .or_else(|| tasks.iter().find(|task| task.phase == TaskPhase::Running))
+            .or_else(|| tasks.first());
+        let active_task_id = active_task.map(|task| task.task_id);
+
+        // ---------------------------------------------------------------------
+        // Left Pane: Top Filter Bar + Single Scrollable Task History & Managed AppImages
+        // ---------------------------------------------------------------------
+        let filter_hover = theme.surface_high;
+        let clear_hover = theme.surface_highest;
+        let current_filter = self.task_filter;
+
+        let filter_specs = [
+            (
+                TaskFilter::All,
+                if tasks.is_empty() {
+                    t(lang, "全部", "All").to_string()
+                } else {
+                    format!("{} ({})", t(lang, "全部", "All"), tasks.len())
+                },
+            ),
+            (
+                TaskFilter::Running,
+                if running_count > 0 {
+                    format!("{} ({running_count})", t(lang, "进行中", "Running"))
+                } else {
+                    t(lang, "进行中", "Running").to_string()
+                },
+            ),
+            (
+                TaskFilter::Failed,
+                if failed_count > 0 {
+                    format!("{} ({failed_count})", t(lang, "失败", "Failed"))
+                } else {
+                    t(lang, "失败", "Failed").to_string()
+                },
+            ),
+        ];
+
+        let mut filter_chips = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0));
+
+        for (idx, (filter_val, label)) in filter_specs.into_iter().enumerate() {
+            let is_active = current_filter == filter_val;
+            let mut chip = div()
+                .id(("task-filter-chip", idx))
+                .px(px(9.0))
+                .py(px(4.5))
+                .rounded(px(SHAPE_SM))
+                .cursor_pointer()
+                .text_size(px(11.0))
+                .whitespace_nowrap()
+                .font_weight(if is_active {
+                    FontWeight::SEMIBOLD
+                } else {
+                    FontWeight::MEDIUM
+                })
+                .bg(if is_active {
+                    theme.secondary_container
+                } else {
+                    theme.surface_container
+                })
+                .text_color(if is_active {
+                    theme.on_secondary_container
+                } else {
+                    theme.text_secondary
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.task_filter = filter_val;
+                    cx.notify();
+                }));
+
+            if !is_active {
+                chip = chip.hover(move |s| s.bg(filter_hover));
+            }
+            filter_chips = filter_chips.child(chip.child(SharedString::from(label)));
+        }
+
+        let mut clear_btn = div()
+            .id("tasks-clear-done-btn")
+            .px(px(10.0))
+            .py(px(4.5))
+            .rounded_full()
+            .text_size(px(11.0))
+            .font_weight(FontWeight::MEDIUM)
+            .whitespace_nowrap()
+            .bg(if completed_count > 0 {
+                theme.surface_high
+            } else {
+                theme.surface_container
+            })
+            .text_color(if completed_count > 0 {
+                theme.text_secondary
+            } else {
+                theme.text_muted
+            });
+
+        if completed_count > 0 {
+            clear_btn = clear_btn
+                .cursor_pointer()
+                .hover(move |s| s.bg(clear_hover))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.telemetry.update(cx, |state, cx| {
+                        state.clear_completed_tasks(cx);
+                    });
+                    cx.notify();
+                }));
+        }
+
+        let top_filter_bar = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .child(filter_chips)
+            .child(clear_btn.child(t(lang, "清空已完成", "Clear Done")));
+
+        let mut left_scroll = div()
+            .id("market-tasks-list-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(16.0))
+            .gap(px(8.0))
             .pr(px(4.0));
 
-        // Section 1: Background Tasks & Streaming Logs
-        let mut tasks_section = div().flex().flex_col().gap(px(10.0)).child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.text_primary)
-                        .child(t(lang, "实时安装与配置任务", "Live Install & Setup Tasks")),
+        if filtered_tasks.is_empty() {
+            let empty_title = if tasks.is_empty() {
+                t(lang, "暂无运行中或历史任务", "No active or recent tasks")
+            } else {
+                t(lang, "当前筛选下无匹配任务", "No tasks match this filter")
+            };
+            let empty_hint = if tasks.is_empty() {
+                t(
+                    lang,
+                    "在「探索商店」或「基础与环境」发起一键操作后，将在此实时显示任务历史",
+                    "Start a 1-click install or env setup to track tasks here",
                 )
-                .child(Self::render_chip(
-                    format!("{}", tasks.len()),
-                    theme.text_secondary,
-                    theme.surface_high,
-                    true,
-                )),
-        );
-
-        if tasks.is_empty() {
-            tasks_section = tasks_section.child(
+            } else {
+                t(
+                    lang,
+                    "切换到「全部」以查看其他任务记录",
+                    "Switch to All to view other task records",
+                )
+            };
+            left_scroll = left_scroll.child(
                 div()
-                    .p(px(20.0))
+                    .p(px(16.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.surface_container)
                     .flex()
                     .flex_col()
-                    .items_center()
-                    .justify_center()
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_size(px(12.5))
+                            .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
-                            .child(t(lang, "暂无运行中或历史任务", "No active or recent tasks")),
+                            .child(empty_title),
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
+                            .text_size(px(11.0))
                             .text_color(theme.text_muted)
-                            .child(t(
-                                lang,
-                                "在「探索商店」或「基础与环境」发起一键操作后，将在此实时显示终端输出日志",
-                                "Start a 1-click install or environment setup to stream live terminal logs here",
-                            )),
+                            .child(empty_hint),
                     ),
             );
         } else {
+            let card_hover = theme.surface_high;
             let cancel_hover = theme.status_critical_bg;
-            for task in tasks {
+
+            for task in &filtered_tasks {
+                let task_id = task.task_id;
+                let is_selected = active_task_id == Some(task_id);
+
+                let (kind_label, kind_fg, kind_bg) = match task.kind {
+                    TaskKind::AppInstall => {
+                        (t(lang, "应用", "App"), theme.cpu_blue, theme.cpu_blue_fill)
+                    }
+                    TaskKind::EnvSetup => (
+                        t(lang, "环境", "Env"),
+                        theme.mem_violet,
+                        theme.mem_violet_fill,
+                    ),
+                };
+
                 let (phase_label, phase_fg, phase_bg) = match task.phase {
                     TaskPhase::Running => (
                         t(lang, "运行中", "Running"),
@@ -2276,7 +2570,7 @@ impl AppsView {
                         theme.cpu_blue_fill,
                     ),
                     TaskPhase::Succeeded => (
-                        t(lang, "✓ 已完成", "✓ Completed"),
+                        t(lang, "✓ 完成", "✓ Done"),
                         theme.status_healthy,
                         theme.status_healthy_bg,
                     ),
@@ -2292,260 +2586,561 @@ impl AppsView {
                     ),
                 };
 
-                let task_id = task.task_id;
-                let mut header = div()
+                let rel_time = Self::format_relative_time(task.started_at_unix, now_unix, lang);
+                let elapsed =
+                    Self::format_elapsed(task.started_at_unix, task.finished_at_unix, now_unix);
+
+                let mut bottom_row = div()
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(6.0))
                     .child(
                         div()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(8.0))
+                            .gap(px(6.0))
+                            .child(Self::render_chip(phase_label, phase_fg, phase_bg, false))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(SharedString::from(task.title.clone())),
-                            )
-                            .child(Self::render_chip(phase_label, phase_fg, phase_bg, false)),
+                                    .font_family(mono_font_family())
+                                    .text_size(px(10.5))
+                                    .text_color(if is_selected {
+                                        theme.on_secondary_container
+                                    } else {
+                                        theme.text_muted
+                                    })
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(format!("{rel_time} · {elapsed}"))),
+                            ),
                     );
 
                 if task.phase == TaskPhase::Running {
-                    header = header.child(
+                    bottom_row = bottom_row.child(
                         div()
-                            .id(("task-cancel-btn", task_id as usize))
-                            .px(px(12.0))
-                            .py(px(5.0))
+                            .id(("task-card-cancel-btn", task_id as usize))
+                            .px(px(9.0))
+                            .py(px(3.0))
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.err_container)
                             .hover(move |s| s.bg(cancel_hover))
-                            .text_size(px(11.0))
+                            .text_size(px(10.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.danger)
+                            .whitespace_nowrap()
                             .on_click(cx.listener(move |this, _, _, cx| {
+                                cx.stop_propagation();
                                 this.telemetry.update(cx, |state, cx| {
                                     state.cancel_market_task(task_id, cx);
                                 });
                             }))
-                            .child(t(lang, "取消任务", "Cancel")),
+                            .child(t(lang, "取消", "Cancel")),
                     );
                 }
 
-                let log_box = div()
-                    .id(("task-log-scroll", task_id as usize))
-                    .max_h(px(220.0))
-                    .overflow_y_scroll()
-                    .p(px(10.0))
-                    .rounded(px(SHAPE_SM))
-                    .bg(theme.surface_lowest)
+                let mut card = div()
+                    .id(("task-history-card", task_id as usize))
+                    .p(px(11.0))
+                    .rounded(px(SHAPE_MD))
+                    .cursor_pointer()
+                    .bg(if is_selected {
+                        theme.secondary_container
+                    } else {
+                        theme.surface_container
+                    })
                     .flex()
                     .flex_col()
-                    .gap(px(3.0))
-                    .children(task.log_lines.iter().map(|line| {
-                        let line_color = if line.starts_with('✓') {
-                            theme.status_healthy
-                        } else if line.starts_with('✕') {
-                            theme.status_critical
-                        } else if line.starts_with('⏹') {
-                            theme.status_warning
-                        } else if line.starts_with('→') {
-                            theme.accent
-                        } else {
-                            theme.text_secondary
-                        };
-                        div()
-                            .font_family(mono_font_family())
-                            .text_size(px(10.5))
-                            .text_color(line_color)
-                            .child(SharedString::from(line.clone()))
+                    .gap(px(7.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_task_id = Some(task_id);
+                        cx.notify();
                     }));
 
-                tasks_section = tasks_section.child(
-                    div()
-                        .p(px(14.0))
-                        .rounded(px(SHAPE_MD))
-                        .bg(theme.surface_container)
-                        .flex()
-                        .flex_col()
-                        .gap(px(8.0))
-                        .child(header)
-                        .child(
-                            div()
-                                .font_family(mono_font_family())
-                                .text_size(px(10.5))
-                                .text_color(theme.text_muted)
-                                .truncate()
-                                .child(SharedString::from(task.command_preview.clone())),
-                        )
-                        .child(log_box),
-                );
+                if !is_selected {
+                    card = card.hover(move |s| s.bg(card_hover));
+                }
+
+                card = card
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if is_selected {
+                                        theme.on_secondary_container
+                                    } else {
+                                        theme.text_primary
+                                    })
+                                    .truncate()
+                                    .child(SharedString::from(task.title.clone())),
+                            )
+                            .child(Self::render_chip(kind_label, kind_fg, kind_bg, false)),
+                    )
+                    .child(bottom_row);
+
+                left_scroll = left_scroll.child(card);
             }
         }
 
-        scroll = scroll.child(tasks_section);
+        // Compact Collapsible Section: Coolview-Managed AppImages
+        let managed_toggle_hover = theme.surface_high;
+        let managed_header = div()
+            .id("managed-apps-collapse-toggle")
+            .mt(px(4.0))
+            .px(px(11.0))
+            .py(px(8.0))
+            .rounded(px(SHAPE_MD))
+            .bg(theme.surface_container)
+            .hover(move |s| s.bg(managed_toggle_hover))
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.managed_apps_expanded = !this.managed_apps_expanded;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
+                            .child(if self.managed_apps_expanded {
+                                "▾"
+                            } else {
+                                "▸"
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(t(lang, "Coolview 托管 AppImage", "Managed AppImages")),
+                    ),
+            )
+            .child(Self::render_chip(
+                format!("{}", managed_apps.len()),
+                theme.text_secondary,
+                theme.surface_high,
+                true,
+            ));
 
-        // Section 2: Coolview-Managed AppImages
-        let mut managed_section = div().flex().flex_col().gap(px(10.0)).child(
-            div()
+        left_scroll = left_scroll.child(managed_header);
+
+        if self.managed_apps_expanded {
+            if managed_apps.is_empty() {
+                left_scroll = left_scroll.child(
+                    div()
+                        .px(px(12.0))
+                        .py(px(10.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_container)
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child(t(
+                            lang,
+                            "尚未通过 Coolview 托管安装任何 AppImage 应用",
+                            "No Coolview-managed AppImages installed yet",
+                        )),
+                );
+            } else {
+                let copy_hover = theme.surface_highest;
+                for (idx, rec) in managed_apps.iter().enumerate() {
+                    let path_str = rec.install_path.to_string_lossy().into_owned();
+                    let path_copy = path_str.clone();
+                    let copy_key = format!("managed-path:{}", rec.app_id);
+                    let is_copied = self.copied_key.as_deref() == Some(copy_key.as_str());
+
+                    left_scroll = left_scroll.child(
+                        div()
+                            .p(px(10.0))
+                            .rounded(px(SHAPE_MD))
+                            .bg(theme.surface_container)
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(12.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text_primary)
+                                            .truncate()
+                                            .child(SharedString::from(rec.name.clone())),
+                                    )
+                                    .child(Self::render_chip(
+                                        rec.version.clone(),
+                                        theme.on_primary_container,
+                                        theme.primary_container,
+                                        true,
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .font_family(mono_font_family())
+                                            .text_size(px(10.0))
+                                            .text_color(theme.text_muted)
+                                            .truncate()
+                                            .child(SharedString::from(path_str)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("managed-copy-path-btn", idx))
+                                            .px(px(9.0))
+                                            .py(px(3.5))
+                                            .rounded_full()
+                                            .cursor_pointer()
+                                            .bg(if is_copied {
+                                                theme.status_healthy_bg
+                                            } else {
+                                                theme.surface_high
+                                            })
+                                            .hover(move |s| s.bg(copy_hover))
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(if is_copied {
+                                                theme.status_healthy
+                                            } else {
+                                                theme.text_secondary
+                                            })
+                                            .whitespace_nowrap()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.copy_with_feedback(
+                                                    copy_key.clone(),
+                                                    path_copy.clone(),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(if is_copied {
+                                                t(lang, "✓ 已复制", "✓ Copied")
+                                            } else {
+                                                t(lang, "复制路径", "Copy Path")
+                                            }),
+                                    ),
+                            ),
+                    );
+                }
+            }
+        }
+
+        let mut left_pane = div().flex().flex_col().gap(px(10.0)).min_h_0();
+        if split_layout {
+            left_pane = left_pane.w(px(340.0)).flex_shrink_0().h_full();
+        } else {
+            left_pane = left_pane.w_full().h(px(280.0)).flex_shrink_0();
+        }
+        left_pane = left_pane.child(top_filter_bar).child(left_scroll);
+
+        // ---------------------------------------------------------------------
+        // Right Pane: Dedicated Full-Height Terminal Console
+        // ---------------------------------------------------------------------
+        let mut right_pane = div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .p(px(14.0))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .flex()
+            .flex_col()
+            .gap(px(10.0));
+        if split_layout {
+            right_pane = right_pane.h_full();
+        } else {
+            right_pane = right_pane.min_h(px(280.0));
+        }
+
+        if let Some(task) = active_task {
+            let task_id = task.task_id;
+            let (dot_color, phase_label, phase_fg, phase_bg) = match task.phase {
+                TaskPhase::Running => (
+                    theme.accent,
+                    t(lang, "运行中", "Running"),
+                    theme.accent,
+                    theme.cpu_blue_fill,
+                ),
+                TaskPhase::Succeeded => (
+                    theme.status_healthy,
+                    t(lang, "✓ 完成", "✓ Done"),
+                    theme.status_healthy,
+                    theme.status_healthy_bg,
+                ),
+                TaskPhase::Failed => (
+                    theme.status_critical,
+                    t(lang, "✕ 失败", "✕ Failed"),
+                    theme.status_critical,
+                    theme.err_container,
+                ),
+                TaskPhase::Cancelled => (
+                    theme.text_muted,
+                    t(lang, "⏹ 已取消", "⏹ Cancelled"),
+                    theme.text_muted,
+                    theme.surface_high,
+                ),
+            };
+
+            let elapsed =
+                Self::format_elapsed(task.started_at_unix, task.finished_at_unix, now_unix);
+            let rel_time = Self::format_relative_time(task.started_at_unix, now_unix, lang);
+            let copy_log_key = format!("task-log:{task_id}");
+            let log_copied = self.copied_key.as_deref() == Some(copy_log_key.as_str());
+            let full_log_text = if task.log_lines.is_empty() {
+                format!("$ {}", task.command_preview)
+            } else {
+                format!("$ {}\n{}", task.command_preview, task.log_lines.join("\n"))
+            };
+            let cancel_hover = theme.status_critical_bg;
+            let copy_hover = theme.surface_highest;
+
+            let mut header_actions = div()
+                .flex_shrink_0()
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(8.0))
+                .gap(px(8.0));
+
+            if task.phase == TaskPhase::Running {
+                header_actions = header_actions.child(
+                    div()
+                        .id(("console-cancel-btn", task_id as usize))
+                        .px(px(12.0))
+                        .py(px(5.5))
+                        .rounded_full()
+                        .cursor_pointer()
+                        .bg(theme.err_container)
+                        .hover(move |s| s.bg(cancel_hover))
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.danger)
+                        .whitespace_nowrap()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.telemetry.update(cx, |state, cx| {
+                                state.cancel_market_task(task_id, cx);
+                            });
+                        }))
+                        .child(t(lang, "取消任务", "Cancel")),
+                );
+            }
+
+            header_actions = header_actions.child(
+                div()
+                    .id(("console-copy-log-btn", task_id as usize))
+                    .px(px(12.0))
+                    .py(px(5.5))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(if log_copied {
+                        theme.status_healthy_bg
+                    } else {
+                        theme.surface_high
+                    })
+                    .hover(move |s| s.bg(copy_hover))
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if log_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.text_secondary
+                    })
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_with_feedback(copy_log_key.clone(), full_log_text.clone(), cx);
+                    }))
+                    .child(if log_copied {
+                        t(lang, "✓ 已复制日志", "✓ Log Copied")
+                    } else {
+                        t(lang, "复制完整日志", "Copy Full Log")
+                    }),
+            );
+
+            let console_header = div()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
                 .child(
                     div()
-                        .text_size(px(13.5))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(theme.text_primary)
-                        .child(t(
-                            lang,
-                            "Coolview 托管的 AppImage 应用",
-                            "Coolview-Managed AppImages",
-                        )),
-                )
-                .child(Self::render_chip(
-                    format!("{}", managed_apps.len()),
-                    theme.text_secondary,
-                    theme.surface_high,
-                    true,
-                )),
-        );
-
-        if managed_apps.is_empty() {
-            managed_section = managed_section.child(
-                div()
-                    .p(px(16.0))
-                    .rounded(px(SHAPE_MD))
-                    .bg(theme.surface_container)
-                    .text_size(px(11.5))
-                    .text_color(theme.text_muted)
-                    .child(t(
-                        lang,
-                        "尚未通过 Coolview 托管安装任何 AppImage 应用",
-                        "No Coolview-managed AppImages installed yet",
-                    )),
-            );
-        } else {
-            let hover_bg = theme.surface_highest;
-            for (idx, rec) in managed_apps.iter().enumerate() {
-                let path_str = rec.install_path.to_string_lossy().into_owned();
-                let path_copy = path_str.clone();
-                let copy_key = format!("managed-path:{}", rec.app_id);
-                let is_copied = self.copied_key.as_deref() == Some(copy_key.as_str());
-
-                let mut meta_chips = div()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(Self::render_chip(
-                        rec.version.clone(),
-                        theme.on_primary_container,
-                        theme.primary_container,
-                        true,
-                    ));
-
-                if let Some(repo) = rec.github_repo.as_ref()
-                    && !repo.trim().is_empty()
-                {
-                    meta_chips = meta_chips.child(Self::render_chip(
-                        repo.clone(),
-                        theme.mem_violet,
-                        theme.mem_violet_fill,
-                        true,
-                    ));
-                }
-
-                managed_section = managed_section.child(
-                    div()
-                        .p(px(12.0))
-                        .rounded(px(SHAPE_MD))
-                        .bg(theme.surface_container)
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .flex_wrap()
                         .items_center()
-                        .justify_between()
-                        .gap(px(10.0))
+                        .gap(px(8.0))
                         .child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(5.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .flex_wrap()
-                                        .items_center()
-                                        .gap(px(8.0))
-                                        .child(
-                                            div()
-                                                .text_size(px(13.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(SharedString::from(rec.name.clone())),
-                                        )
-                                        .child(meta_chips),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono_font_family())
-                                        .text_size(px(10.5))
-                                        .text_color(theme.text_muted)
-                                        .truncate()
-                                        .child(SharedString::from(path_str)),
-                                ),
+                                .w(px(9.0))
+                                .h(px(9.0))
+                                .flex_shrink_0()
+                                .rounded_full()
+                                .bg(dot_color),
                         )
                         .child(
                             div()
-                                .id(("managed-copy-path-btn", idx))
-                                .px(px(12.0))
-                                .py(px(6.0))
-                                .rounded_full()
-                                .cursor_pointer()
-                                .bg(if is_copied {
-                                    theme.status_healthy_bg
-                                } else {
-                                    theme.surface_high
-                                })
-                                .hover(move |s| s.bg(hover_bg))
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(if is_copied {
-                                    theme.status_healthy
-                                } else {
-                                    theme.text_secondary
-                                })
-                                .whitespace_nowrap()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.copy_with_feedback(
-                                        copy_key.clone(),
-                                        path_copy.clone(),
-                                        cx,
-                                    );
-                                }))
-                                .child(if is_copied {
-                                    t(lang, "✓ 已复制", "✓ Copied")
-                                } else {
-                                    t(lang, "复制路径", "Copy Path")
-                                }),
-                        ),
-                );
+                                .min_w_0()
+                                .text_size(px(13.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .truncate()
+                                .child(SharedString::from(task.title.clone())),
+                        )
+                        .child(Self::render_chip(phase_label, phase_fg, phase_bg, false))
+                        .child(Self::render_chip(
+                            format!("{rel_time} · {elapsed}"),
+                            theme.text_secondary,
+                            theme.surface_high,
+                            true,
+                        )),
+                )
+                .child(header_actions);
+
+            let cmd_display = if task.command_preview.trim_start().starts_with("$ ") {
+                task.command_preview.clone()
+            } else {
+                format!("$ {}", task.command_preview)
+            };
+
+            let command_strip = div()
+                .flex_shrink_0()
+                .px(px(10.0))
+                .py(px(7.0))
+                .rounded(px(SHAPE_SM))
+                .bg(theme.stage_bg)
+                .font_family(mono_font_family())
+                .text_size(px(11.0))
+                .text_color(theme.accent)
+                .truncate()
+                .child(SharedString::from(cmd_display));
+
+            let mut terminal_output = div()
+                .id(("task-console-scroll", task_id as usize))
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .bg(theme.surface_lowest)
+                .rounded(px(SHAPE_MD))
+                .p(px(12.0))
+                .font_family(mono_font_family())
+                .text_size(px(11.5))
+                .flex()
+                .flex_col()
+                .gap(px(3.5));
+
+            if task.log_lines.is_empty() {
+                terminal_output =
+                    terminal_output.child(div().text_color(theme.text_muted).child(t(
+                        lang,
+                        "正在等待终端输出…",
+                        "Waiting for terminal output…",
+                    )));
+            } else {
+                terminal_output = terminal_output.children(task.log_lines.iter().map(|line| {
+                    let color = Self::log_line_color(line, theme);
+                    div()
+                        .text_color(color)
+                        .child(SharedString::from(line.clone()))
+                }));
             }
+
+            right_pane = right_pane
+                .child(console_header)
+                .child(command_strip)
+                .child(terminal_output);
+        } else {
+            right_pane = right_pane.child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.surface_lowest)
+                    .p(px(24.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .font_family(mono_font_family())
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .child(t(lang, "实时终端控制台", "Live Terminal Console")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(t(
+                                lang,
+                                "发起任意应用安装或环境配置任务后，将在此实时输出完整终端日志",
+                                "Run any app install or environment setup to stream live terminal output here",
+                            )),
+                    ),
+            );
         }
 
-        scroll = scroll.child(managed_section);
-        scroll.into_any_element()
+        if split_layout {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .gap(px(14.0))
+                .child(left_pane)
+                .child(right_pane)
+                .into_any_element()
+        } else {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(left_pane)
+                .child(right_pane)
+                .into_any_element()
+        }
     }
 
     // -------------------------------------------------------------------------
@@ -3858,6 +4453,7 @@ impl Render for AppsView {
             market_github_loading,
             market_github_error,
             market_managed_apps,
+            detected_bins,
             env_items,
             env_loading,
             market_tasks,
@@ -3877,6 +4473,7 @@ impl Render for AppsView {
                 state.market_github_loading,
                 state.market_github_error.clone(),
                 state.market_managed_apps.clone(),
+                state.detected_bins.clone(),
                 state.env_items.clone(),
                 state.env_loading,
                 state.market_tasks.clone(),
@@ -3914,6 +4511,7 @@ impl Render for AppsView {
                 market_github_error.as_deref(),
                 &apps_cache,
                 &market_managed_apps,
+                &detected_bins,
                 &effective_caps,
                 market_tasks.first(),
                 vw,
@@ -3935,7 +4533,7 @@ impl Render for AppsView {
                 cx,
             ),
             AppCenterTab::Tasks => {
-                self.render_tasks_tab(&market_tasks, &market_managed_apps, lang, &theme, cx)
+                self.render_tasks_tab(&market_tasks, &market_managed_apps, vw, lang, &theme, cx)
             }
         };
 
