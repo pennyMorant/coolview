@@ -1,4 +1,4 @@
-//! Curated Top 56 Linux application catalog across 8 categories with
+//! Curated Top 66 Linux application catalog across 8 categories with
 //! bilingual (Chinese & English) metadata, search keywords, and multi-distro
 //! install methods.
 
@@ -56,17 +56,242 @@ fn uv_tool(package: &str, binary: &str) -> InstallMethod {
     }
 }
 
+fn webapp(url: &str, wm_class: &str) -> InstallMethod {
+    InstallMethod::WebApp {
+        url: url.to_string(),
+        wm_class: wm_class.to_string(),
+    }
+}
+
+fn flathub_icon(app_id: &str) -> Option<String> {
+    Some(format!(
+        "https://dl.flathub.org/repo/appstream/x86_64/icons/128x128/{app_id}.png"
+    ))
+}
+
+fn gh_avatar(owner: &str) -> Option<String> {
+    Some(format!(
+        "https://avatars.githubusercontent.com/{owner}?s=128"
+    ))
+}
+
+fn favicon(domain: &str) -> Option<String> {
+    Some(format!(
+        "https://www.google.com/s2/favicons?domain={domain}&sz=128"
+    ))
+}
+
 fn tags(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
-/// Returns the 56 curated Top Linux applications spanning all 8
+/// Returns the 66 curated Top Linux applications spanning all 8
 /// [`MarketCategory`] variants.
 pub fn curated_catalog() -> Vec<MarketApp> {
     vec![
         // =====================================================================
-        // 1. AiAgents (10)
+        // 1. AiAgents (20)
         // =====================================================================
+        MarketApp {
+            id: "antigravity".into(),
+            name: "Google Antigravity".into(),
+            summary_zh: "Google 推出的新一代 AI Agent 驱动开发平台与智能 IDE".into(),
+            summary_en: "Google's agent-first AI development platform and intelligent IDE".into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::Official,
+            homepage: "https://antigravity.google".into(),
+            icon_hint: "antigravity".into(),
+            icon_url: favicon("antigravity.google"),
+            tags: tags(&["反重力", "antigravity", "google", "ide", "agent", "ai"]),
+            methods: vec![
+                official(
+                    "sh",
+                    "https://antigravity.google/cli/install.sh",
+                    vec![CpuArch::X86_64, CpuArch::Aarch64],
+                ),
+                webapp("https://antigravity.google/download", "antigravity.google"),
+            ],
+            detect_bin: Some("antigravity".into()),
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: Some(1),
+        },
+        MarketApp {
+            id: "antigravity-cli".into(),
+            name: "Antigravity CLI (agy)".into(),
+            summary_zh: "Google Antigravity 官方命令行工具（agy），在终端编排 AI Agent 工作流"
+                .into(),
+            summary_en: "Official Google Antigravity CLI (agy) for terminal agentic workflows"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::Official,
+            homepage: "https://antigravity.google/docs/cli".into(),
+            icon_hint: "antigravity".into(),
+            icon_url: favicon("antigravity.google"),
+            tags: tags(&["反重力", "agy", "antigravity", "cli", "agent", "google"]),
+            methods: vec![official(
+                "sh",
+                "https://antigravity.google/cli/install.sh",
+                vec![CpuArch::X86_64, CpuArch::Aarch64],
+            )],
+            detect_bin: Some("agy".into()),
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: Some(2),
+        },
+        MarketApp {
+            id: "chatgpt".into(),
+            name: "ChatGPT".into(),
+            summary_zh: "OpenAI 官方 AI 对话助手，以独立桌面 WebApp 窗口运行".into(),
+            summary_en: "OpenAI's official AI assistant launched as a standalone desktop WebApp"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::Official,
+            homepage: "https://chatgpt.com".into(),
+            icon_hint: "chatgpt".into(),
+            icon_url: favicon("chatgpt.com"),
+            tags: tags(&["chatgpt", "openai", "gpt", "ai", "对话"]),
+            methods: vec![webapp("https://chatgpt.com", "chatgpt.com")],
+            detect_bin: None,
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: Some(3),
+        },
+        MarketApp {
+            id: "windsurf".into(),
+            name: "Windsurf".into(),
+            summary_zh: "Codeium 出品的 Agentic AI 代码编辑器，深度融合 Cascade 协作流".into(),
+            summary_en: "Agentic AI code editor by Codeium with Cascade multi-file workflows"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::Official,
+            homepage: "https://windsurf.com".into(),
+            icon_hint: "windsurf".into(),
+            icon_url: favicon("windsurf.com"),
+            tags: tags(&["windsurf", "codeium", "ide", "agent", "ai"]),
+            methods: vec![webapp(
+                "https://windsurf.com/editor/download-linux",
+                "windsurf.com",
+            )],
+            detect_bin: Some("windsurf".into()),
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: Some(4),
+        },
+        MarketApp {
+            id: "lm-studio".into(),
+            name: "LM Studio".into(),
+            summary_zh: "一站式发现、下载并离线运行本地 GGUF 大模型的桌面工具".into(),
+            summary_en: "Discover, download, and run local GGUF LLMs privately on your desktop"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::Official,
+            homepage: "https://lmstudio.ai".into(),
+            icon_hint: "lm-studio".into(),
+            icon_url: favicon("lmstudio.ai"),
+            tags: tags(&["lmstudio", "llm", "local", "本地大模型", "gguf", "ai"]),
+            methods: vec![webapp(
+                "https://lmstudio.ai/download?os=linux",
+                "lmstudio.ai",
+            )],
+            detect_bin: None,
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: Some(5),
+        },
+        MarketApp {
+            id: "anything-llm".into(),
+            name: "AnythingLLM".into(),
+            summary_zh: "全能开源桌面 RAG 知识库与 AI Agent 平台，支持本地文档与多模型".into(),
+            summary_en: "All-in-one open-source desktop RAG knowledge base and AI Agent platform"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::GitHub,
+            homepage: "https://github.com/Mintplex-Labs/anything-llm".into(),
+            icon_hint: "anything-llm".into(),
+            icon_url: gh_avatar("Mintplex-Labs"),
+            tags: tags(&["anythingllm", "rag", "知识库", "agent", "llm", "开源"]),
+            methods: vec![gh("Mintplex-Labs", "anything-llm", Some("AppImage"))],
+            detect_bin: None,
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: None,
+        },
+        MarketApp {
+            id: "goose-agent".into(),
+            name: "Goose".into(),
+            summary_zh: "Block 开源的可扩展本地 AI 编程与自动化 Agent，原生支持 MCP".into(),
+            summary_en: "Open-source extensible AI coding and automation agent by Block with MCP"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::GitHub,
+            homepage: "https://github.com/block/goose".into(),
+            icon_hint: "goose".into(),
+            icon_url: gh_avatar("block"),
+            tags: tags(&["goose", "block", "agent", "coding", "开源", "ai"]),
+            methods: vec![gh("block", "goose", Some("AppImage"))],
+            detect_bin: Some("goose".into()),
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: None,
+        },
+        MarketApp {
+            id: "open-webui".into(),
+            name: "Open WebUI".into(),
+            summary_zh: "功能强大的开源自托管 AI 界面，无缝衔接 Ollama 与 OpenAI 兼容接口".into(),
+            summary_en: "Extensible self-hosted open-source AI web UI for Ollama and OpenAI APIs"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::GitHub,
+            homepage: "https://github.com/open-webui/open-webui".into(),
+            icon_hint: "open-webui".into(),
+            icon_url: gh_avatar("open-webui"),
+            tags: tags(&["open-webui", "ollama", "llm", "webui", "开源", "ai"]),
+            methods: vec![uv_tool("open-webui", "open-webui")],
+            detect_bin: Some("open-webui".into()),
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: None,
+        },
+        MarketApp {
+            id: "gpt4all".into(),
+            name: "GPT4All".into(),
+            summary_zh: "Nomic 开源的隐私优先本地大模型桌面客户端，支持离线文档检索".into(),
+            summary_en: "Privacy-first open-source local LLM desktop app by Nomic with LocalDocs"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::GitHub,
+            homepage: "https://github.com/nomic-ai/gpt4all".into(),
+            icon_hint: "gpt4all".into(),
+            icon_url: gh_avatar("nomic-ai"),
+            tags: tags(&["gpt4all", "nomic", "llm", "本地大模型", "开源", "ai"]),
+            methods: vec![gh("nomic-ai", "gpt4all", Some("AppImage"))],
+            detect_bin: None,
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: None,
+        },
+        MarketApp {
+            id: "lobechat".into(),
+            name: "LobeChat".into(),
+            summary_zh: "现代化开源多模型 AI 对话与 Agent 助手框架，支持插件与知识库".into(),
+            summary_en: "Modern open-source multi-model AI chat and agent framework with plugins"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::GitHub,
+            homepage: "https://github.com/lobehub/lobe-chat".into(),
+            icon_hint: "lobechat".into(),
+            icon_url: gh_avatar("lobehub"),
+            tags: tags(&["lobechat", "lobehub", "ai", "agent", "开源", "对话"]),
+            methods: vec![
+                webapp("https://lobechat.com", "lobechat.com"),
+                gh("lobehub", "lobe-chat", Some("AppImage")),
+            ],
+            detect_bin: None,
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: None,
+        },
         MarketApp {
             id: "cursor".into(),
             name: "Cursor".into(),
@@ -76,7 +301,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://www.cursor.com".into(),
             icon_hint: "cursor".into(),
-            icon_url: None,
+            icon_url: favicon("cursor.com"),
             tags: tags(&[
                 "ai",
                 "agent",
@@ -114,7 +339,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://cherry-ai.com".into(),
             icon_hint: "cherry-studio".into(),
-            icon_url: None,
+            icon_url: gh_avatar("CherryHQ"),
             tags: tags(&[
                 "ai",
                 "chat",
@@ -141,7 +366,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://chatboxai.app".into(),
             icon_hint: "chatbox".into(),
-            icon_url: None,
+            icon_url: gh_avatar("Bin-Huang"),
             tags: tags(&["ai", "chat", "llm", "openai", "claude", "聊天", "大模型"]),
             methods: vec![gh("Bin-Huang", "chatbox", Some("AppImage"))],
             detect_bin: Some("chatbox".into()),
@@ -158,7 +383,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://jan.ai".into(),
             icon_hint: "jan".into(),
-            icon_url: None,
+            icon_url: gh_avatar("janhq"),
             tags: tags(&["ai", "local", "llm", "offline", "隐私", "本地模型", "对话"]),
             methods: vec![gh("janhq", "jan", Some("AppImage"))],
             detect_bin: Some("jan".into()),
@@ -175,7 +400,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://ollama.com".into(),
             icon_hint: "ollama".into(),
-            icon_url: None,
+            icon_url: favicon("ollama.com"),
             tags: tags(&["ai", "llm", "local", "inference", "cli", "本地模型", "推理"]),
             methods: vec![
                 sys(PkgManager::Pacman, "ollama"),
@@ -196,7 +421,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://docs.anthropic.com/en/docs/claude-code".into(),
             icon_hint: "claude".into(),
-            icon_url: None,
+            icon_url: favicon("claude.ai"),
             tags: tags(&[
                 "ai",
                 "agent",
@@ -222,7 +447,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://github.com/openai/codex".into(),
             icon_hint: "codex".into(),
-            icon_url: None,
+            icon_url: favicon("openai.com"),
             tags: tags(&["ai", "agent", "cli", "openai", "codex", "终端", "编程"]),
             methods: vec![npm_cli("@openai/codex", "codex")],
             detect_bin: Some("codex".into()),
@@ -239,7 +464,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://github.com/google-gemini/gemini-cli".into(),
             icon_hint: "gemini".into(),
-            icon_url: None,
+            icon_url: favicon("gemini.google.com"),
             tags: tags(&["ai", "agent", "cli", "google", "gemini", "终端", "编程"]),
             methods: vec![npm_cli("@google/gemini-cli", "gemini")],
             detect_bin: Some("gemini".into()),
@@ -257,7 +482,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://opencode.ai".into(),
             icon_hint: "opencode".into(),
-            icon_url: None,
+            icon_url: gh_avatar("sst"),
             tags: tags(&["ai", "agent", "cli", "tui", "coding", "开源", "终端"]),
             methods: vec![
                 npm_cli("opencode-ai", "opencode"),
@@ -277,7 +502,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://aider.chat".into(),
             icon_hint: "aider".into(),
-            icon_url: None,
+            icon_url: favicon("aider.chat"),
             tags: tags(&["ai", "agent", "cli", "git", "python", "结对编程", "终端"]),
             methods: vec![uv_tool("aider-chat", "aider")],
             detect_bin: Some("aider".into()),
@@ -297,7 +522,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://code.visualstudio.com".into(),
             icon_hint: "vscode".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.visualstudio.code"),
             tags: tags(&["ide", "editor", "code", "dev", "开发", "编辑器", "代码"]),
             methods: vec![
                 official(
@@ -336,7 +561,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://zed.dev".into(),
             icon_hint: "zed".into(),
-            icon_url: None,
+            icon_url: flathub_icon("dev.zed.Zed"),
             tags: tags(&["ide", "editor", "rust", "fast", "gpu", "编辑器", "开发"]),
             methods: vec![
                 sys(PkgManager::Pacman, "zed"),
@@ -358,7 +583,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://vscodium.com".into(),
             icon_hint: "vscodium".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.vscodium.codium"),
             tags: tags(&["ide", "editor", "foss", "vscode", "开源", "编辑器"]),
             methods: vec![
                 flathub("com.vscodium.codium"),
@@ -378,7 +603,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://alacritty.org".into(),
             icon_hint: "alacritty".into(),
-            icon_url: None,
+            icon_url: gh_avatar("alacritty"),
             tags: tags(&["terminal", "shell", "rust", "gpu", "终端", "命令行"]),
             methods: {
                 let mut m = sys_all("alacritty");
@@ -400,7 +625,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://wezterm.org".into(),
             icon_hint: "wezterm".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.wezfurlong.wezterm"),
             tags: tags(&["terminal", "lua", "multiplexer", "gpu", "终端", "命令行"]),
             methods: vec![
                 sys(PkgManager::Pacman, "wezterm"),
@@ -421,7 +646,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://neovim.io".into(),
             icon_hint: "neovim".into(),
-            icon_url: None,
+            icon_url: flathub_icon("io.neovim.nvim"),
             tags: tags(&["editor", "vim", "terminal", "lua", "lsp", "编辑器", "终端"]),
             methods: {
                 let mut m = sys_all("neovim");
@@ -443,7 +668,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://dbeaver.io".into(),
             icon_hint: "dbeaver".into(),
-            icon_url: None,
+            icon_url: flathub_icon("io.dbeaver.DBeaverCommunity"),
             tags: tags(&["database", "sql", "postgres", "mysql", "数据库", "开发"]),
             methods: vec![
                 flathub("io.dbeaver.DBeaverCommunity"),
@@ -463,7 +688,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://www.usebruno.com".into(),
             icon_hint: "bruno".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.usebruno.Bruno"),
             tags: tags(&["api", "http", "rest", "postman", "接口调试", "开发"]),
             methods: vec![
                 flathub("com.usebruno.Bruno"),
@@ -483,7 +708,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://github.com/jesseduffield/lazygit".into(),
             icon_hint: "lazygit".into(),
-            icon_url: None,
+            icon_url: gh_avatar("jesseduffield"),
             tags: tags(&["git", "tui", "terminal", "cli", "版本控制", "终端"]),
             methods: vec![
                 sys(PkgManager::Pacman, "lazygit"),
@@ -503,7 +728,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://podman-desktop.io".into(),
             icon_hint: "podman".into(),
-            icon_url: None,
+            icon_url: flathub_icon("io.podman_desktop.PodmanDesktop"),
             tags: tags(&["container", "docker", "podman", "k8s", "容器", "运维"]),
             methods: vec![
                 flathub("io.podman_desktop.PodmanDesktop"),
@@ -526,7 +751,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Official,
             homepage: "https://www.google.com/chrome".into(),
             icon_hint: "chrome".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.google.Chrome"),
             tags: tags(&["browser", "web", "google", "chrome", "浏览器", "网页"]),
             methods: vec![
                 official(
@@ -555,7 +780,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::System,
             homepage: "https://www.mozilla.org/firefox".into(),
             icon_hint: "firefox".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.mozilla.firefox"),
             tags: tags(&["browser", "web", "mozilla", "privacy", "浏览器", "火狐"]),
             methods: {
                 let mut m = sys_all("firefox");
@@ -577,7 +802,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://brave.com".into(),
             icon_hint: "brave".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.brave.Browser"),
             tags: tags(&["browser", "web", "privacy", "adblock", "浏览器", "隐私"]),
             methods: vec![
                 flathub("com.brave.Browser"),
@@ -598,7 +823,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://zen-browser.app".into(),
             icon_hint: "zen-browser".into(),
-            icon_url: None,
+            icon_url: flathub_icon("app.zen_browser.zen"),
             tags: tags(&["browser", "firefox", "vertical-tabs", "浏览器", "垂直标签"]),
             methods: vec![
                 flathub("app.zen_browser.zen"),
@@ -618,7 +843,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://www.microsoft.com/edge".into(),
             icon_hint: "edge".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.microsoft.Edge"),
             tags: tags(&["browser", "web", "microsoft", "edge", "浏览器"]),
             methods: vec![flathub("com.microsoft.Edge")],
             detect_bin: Some("microsoft-edge".into()),
@@ -635,7 +860,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://localsend.org".into(),
             icon_hint: "localsend".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.localsend.localsend_app"),
             tags: tags(&[
                 "transfer",
                 "airdrop",
@@ -664,7 +889,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://motrix.app".into(),
             icon_hint: "motrix".into(),
-            icon_url: None,
+            icon_url: gh_avatar("agalwood"),
             tags: tags(&["download", "torrent", "aria2", "下载", "磁力", "传输"]),
             methods: vec![gh("agalwood", "Motrix", Some("AppImage"))],
             detect_bin: Some("motrix".into()),
@@ -681,7 +906,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://github.com/clash-verge-rev/clash-verge-rev".into(),
             icon_hint: "clash-verge".into(),
-            icon_url: None,
+            icon_url: gh_avatar("clash-verge-rev"),
             tags: tags(&["proxy", "network", "mihomo", "clash", "代理", "网络"]),
             methods: vec![gh("clash-verge-rev", "clash-verge-rev", Some("AppImage"))],
             detect_bin: Some("clash-verge".into()),
@@ -701,7 +926,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://desktop.telegram.org".into(),
             icon_hint: "telegram".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.telegram.desktop"),
             tags: tags(&["chat", "im", "messaging", "social", "聊天", "社交", "电报"]),
             methods: vec![
                 sys(PkgManager::Pacman, "telegram-desktop"),
@@ -723,7 +948,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://discord.com".into(),
             icon_hint: "discord".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.discordapp.Discord"),
             tags: tags(&[
                 "chat",
                 "voice",
@@ -751,7 +976,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://im.qq.com/linuxqq".into(),
             icon_hint: "qq".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.qq.QQ"),
             tags: tags(&["chat", "im", "tencent", "qq", "社交", "聊天", "腾讯"]),
             methods: vec![flathub("com.qq.QQ")],
             detect_bin: Some("qq".into()),
@@ -768,7 +993,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://weixin.qq.com".into(),
             icon_hint: "wechat".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.tencent.WeChat"),
             tags: tags(&["chat", "im", "weixin", "wechat", "微信", "社交", "聊天"]),
             methods: vec![flathub("com.tencent.WeChat")],
             detect_bin: Some("wechat".into()),
@@ -785,7 +1010,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::System,
             homepage: "https://www.thunderbird.net".into(),
             icon_hint: "thunderbird".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.mozilla.Thunderbird"),
             tags: tags(&["email", "mail", "calendar", "rss", "邮件", "日历"]),
             methods: {
                 let mut m = sys_all("thunderbird");
@@ -806,7 +1031,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://element.io".into(),
             icon_hint: "element".into(),
-            icon_url: None,
+            icon_url: flathub_icon("im.riot.Riot"),
             tags: tags(&["matrix", "chat", "e2ee", "privacy", "加密聊天", "社交"]),
             methods: vec![
                 sys(PkgManager::Pacman, "element-desktop"),
@@ -830,7 +1055,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://obsidian.md".into(),
             icon_hint: "obsidian".into(),
-            icon_url: None,
+            icon_url: flathub_icon("md.obsidian.Obsidian"),
             tags: tags(&["notes", "markdown", "pkm", "wiki", "笔记", "知识库", "效率"]),
             methods: vec![
                 flathub("md.obsidian.Obsidian"),
@@ -851,7 +1076,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://logseq.com".into(),
             icon_hint: "logseq".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.logseq.Logseq"),
             tags: tags(&[
                 "notes",
                 "outliner",
@@ -880,7 +1105,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::System,
             homepage: "https://www.libreoffice.org".into(),
             icon_hint: "libreoffice".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.libreoffice.LibreOffice"),
             tags: tags(&[
                 "office",
                 "docs",
@@ -912,7 +1137,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://www.onlyoffice.com".into(),
             icon_hint: "onlyoffice".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.onlyoffice.desktopeditors"),
             tags: tags(&["office", "docx", "xlsx", "pptx", "办公", "文档", "兼容"]),
             methods: vec![
                 flathub("org.onlyoffice.desktopeditors"),
@@ -933,7 +1158,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://bitwarden.com".into(),
             icon_hint: "bitwarden".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.bitwarden.desktop"),
             tags: tags(&["password", "security", "vault", "passkey", "密码", "安全"]),
             methods: vec![
                 flathub("com.bitwarden.desktop"),
@@ -954,7 +1179,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://rustdesk.com".into(),
             icon_hint: "rustdesk".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.rustdesk.RustDesk"),
             tags: tags(&["remote", "rdp", "vnc", "rust", "远程桌面", "远控"]),
             methods: vec![
                 flathub("com.rustdesk.RustDesk"),
@@ -978,7 +1203,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::System,
             homepage: "https://www.videolan.org/vlc".into(),
             icon_hint: "vlc".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.videolan.VLC"),
             tags: tags(&[
                 "video",
                 "audio",
@@ -1008,7 +1233,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://obsproject.com".into(),
             icon_hint: "obs".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.obsproject.Studio"),
             tags: tags(&[
                 "record", "stream", "video", "screen", "录屏", "直播", "推流",
             ]),
@@ -1032,7 +1257,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://www.blender.org".into(),
             icon_hint: "blender".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.blender.Blender"),
             tags: tags(&[
                 "3d",
                 "modeling",
@@ -1061,7 +1286,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://www.gimp.org".into(),
             icon_hint: "gimp".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.gimp.GIMP"),
             tags: tags(&[
                 "image",
                 "photo",
@@ -1091,7 +1316,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://kdenlive.org".into(),
             icon_hint: "kdenlive".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.kde.kdenlive"),
             tags: tags(&["video", "editor", "cut", "kde", "剪辑", "视频编辑"]),
             methods: {
                 let mut m = sys_all("kdenlive");
@@ -1112,7 +1337,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://www.spotify.com".into(),
             icon_hint: "spotify".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.spotify.Client"),
             tags: tags(&["music", "audio", "podcast", "streaming", "音乐", "播客"]),
             methods: vec![flathub("com.spotify.Client")],
             detect_bin: Some("spotify".into()),
@@ -1130,7 +1355,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://inkscape.org".into(),
             icon_hint: "inkscape".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.inkscape.Inkscape"),
             tags: tags(&[
                 "vector",
                 "svg",
@@ -1159,7 +1384,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://www.audacityteam.org".into(),
             icon_hint: "audacity".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.audacityteam.Audacity"),
             tags: tags(&[
                 "audio", "sound", "record", "podcast", "音频", "录音", "剪辑",
             ]),
@@ -1186,7 +1411,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://store.steampowered.com".into(),
             icon_hint: "steam".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.valvesoftware.Steam"),
             tags: tags(&["game", "gaming", "proton", "valve", "游戏", "平台"]),
             methods: {
                 let mut m = sys_all("steam");
@@ -1208,7 +1433,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://heroicgameslauncher.com".into(),
             icon_hint: "heroic".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.heroicgameslauncher.hgl"),
             tags: tags(&["game", "epic", "gog", "launcher", "wine", "游戏", "启动器"]),
             methods: vec![
                 flathub("com.heroicgameslauncher.hgl"),
@@ -1233,7 +1458,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::Flathub,
             homepage: "https://lutris.net".into(),
             icon_hint: "lutris".into(),
-            icon_url: None,
+            icon_url: flathub_icon("net.lutris.Lutris"),
             tags: tags(&["game", "wine", "emulator", "launcher", "游戏", "模拟器"]),
             methods: {
                 let mut m = sys_all("lutris");
@@ -1255,7 +1480,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://prismlauncher.org".into(),
             icon_hint: "prism-launcher".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.prismlauncher.PrismLauncher"),
             tags: tags(&[
                 "minecraft",
                 "game",
@@ -1286,7 +1511,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://flameshot.org".into(),
             icon_hint: "flameshot".into(),
-            icon_url: None,
+            icon_url: flathub_icon("org.flameshot.Flameshot"),
             tags: tags(&[
                 "screenshot",
                 "capture",
@@ -1317,7 +1542,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://hluk.github.io/CopyQ".into(),
             icon_hint: "copyq".into(),
-            icon_url: None,
+            icon_url: flathub_icon("com.github.hluk.copyq"),
             tags: tags(&["clipboard", "history", "utils", "剪贴板", "历史", "工具"]),
             methods: {
                 let mut m = sys_all("copyq");
@@ -1340,7 +1565,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::GitHub,
             homepage: "https://peazip.github.io".into(),
             icon_hint: "peazip".into(),
-            icon_url: None,
+            icon_url: flathub_icon("io.github.peazip.PeaZip"),
             tags: tags(&["archive", "zip", "7z", "extract", "压缩", "解压", "工具"]),
             methods: vec![
                 flathub("io.github.peazip.PeaZip"),
@@ -1361,7 +1586,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             origin: MarketOrigin::System,
             homepage: "https://gparted.org".into(),
             icon_hint: "gparted".into(),
-            icon_url: None,
+            icon_url: favicon("gparted.org"),
             tags: tags(&[
                 "disk",
                 "partition",
@@ -1414,11 +1639,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn curated_catalog_has_all_56_apps_across_all_8_categories_with_unique_ids() {
+    fn curated_catalog_has_all_66_apps_across_all_8_categories_with_unique_ids() {
         let apps = curated_catalog();
-        assert!(
-            apps.len() >= 56,
-            "expected at least 56 curated apps, got {}",
+        assert_eq!(
+            apps.len(),
+            66,
+            "expected exactly 66 curated apps, got {}",
             apps.len()
         );
 
@@ -1443,6 +1669,13 @@ mod tests {
             );
             assert!(!app.homepage.is_empty(), "empty homepage for {}", app.id);
             assert!(!app.methods.is_empty(), "no install methods for {}", app.id);
+            assert!(
+                app.icon_url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("https://")),
+                "missing or invalid icon_url for {}",
+                app.id
+            );
             *counts.entry(app.category).or_insert(0) += 1;
         }
 
@@ -1453,7 +1686,7 @@ mod tests {
                 cat
             );
         }
-        assert_eq!(counts.get(&MarketCategory::AiAgents), Some(&10));
+        assert_eq!(counts.get(&MarketCategory::AiAgents), Some(&20));
         assert_eq!(counts.get(&MarketCategory::DevTools), Some(&10));
         assert_eq!(counts.get(&MarketCategory::BrowsersNet), Some(&8));
         assert_eq!(counts.get(&MarketCategory::Social), Some(&6));
@@ -1461,6 +1694,25 @@ mod tests {
         assert_eq!(counts.get(&MarketCategory::MediaCreative), Some(&8));
         assert_eq!(counts.get(&MarketCategory::Gaming), Some(&4));
         assert_eq!(counts.get(&MarketCategory::SystemUtils), Some(&4));
+
+        for required_id in [
+            "antigravity",
+            "antigravity-cli",
+            "chatgpt",
+            "windsurf",
+            "lm-studio",
+            "anything-llm",
+            "goose-agent",
+            "open-webui",
+            "gpt4all",
+            "lobechat",
+        ] {
+            assert!(
+                apps.iter()
+                    .any(|a| a.id == required_id && a.category == MarketCategory::AiAgents),
+                "expected AiAgents app '{required_id}'"
+            );
+        }
     }
 
     #[test]

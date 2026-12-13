@@ -10,7 +10,7 @@ use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::distro::host_command;
+use crate::distro::{augmented_user_path, binary_in_path, host_command};
 use crate::model::{
     HostCapabilities, InstallMethod, ManagedAppRecord, MarketApp, MarketCategory, PkgManager,
 };
@@ -144,6 +144,9 @@ pub fn preview_install_command(
             } else {
                 format!("pipx install {package}")
             }
+        }
+        InstallMethod::WebApp { url, .. } => {
+            format!("Create standalone desktop WebApp launcher -> {url}")
         }
     }
 }
@@ -355,6 +358,144 @@ pub(crate) fn render_desktop_entry(app: &MarketApp, exec_path: &Path) -> String 
         categories = categories,
         app_id = app.id,
     )
+}
+
+const WEBAPP_BROWSER_CANDIDATES: &[&str] = &[
+    "google-chrome-stable",
+    "google-chrome",
+    "brave-browser",
+    "brave",
+    "microsoft-edge-stable",
+    "microsoft-edge",
+    "chromium",
+    "chromium-browser",
+    "firefox",
+];
+
+fn detect_webapp_browser(path_env: &str) -> Option<&'static str> {
+    WEBAPP_BROWSER_CANDIDATES
+        .iter()
+        .copied()
+        .find(|browser| binary_in_path(browser, path_env))
+}
+
+pub(crate) fn render_webapp_desktop_entry(
+    app: &MarketApp,
+    browser: &str,
+    url: &str,
+    wm_class: &str,
+    icon_value: &str,
+) -> String {
+    let exec_line = if browser == "firefox" {
+        format!("firefox --new-window {url}")
+    } else {
+        format!("{browser} --app={url} --class={wm_class}")
+    };
+    let summary = if !app.summary_en.trim().is_empty() {
+        app.summary_en.trim()
+    } else {
+        app.summary_zh.trim()
+    };
+    format!(
+        "[Desktop Entry]\n\
+         Type=Application\n\
+         Name={name}\n\
+         Comment={summary}\n\
+         Exec={exec_line}\n\
+         Icon={icon}\n\
+         Terminal=false\n\
+         Categories=Network;Utility;\n\
+         StartupNotify=true\n\
+         StartupWMClass={wm_class}\n\
+         X-Coolview-Managed=true\n\
+         X-Coolview-AppId={app_id}\n",
+        name = app.name.replace('\n', " "),
+        summary = summary.replace('\n', " "),
+        exec_line = exec_line,
+        icon = icon_value,
+        wm_class = wm_class.replace('\n', " "),
+        app_id = app.id,
+    )
+}
+
+fn install_webapp_launcher<F>(
+    app: &MarketApp,
+    url: &str,
+    wm_class: &str,
+    on_log: &mut F,
+) -> Result<String, String>
+where
+    F: FnMut(String),
+{
+    let path_env = augmented_user_path();
+    let browser = detect_webapp_browser(&path_env).ok_or_else(|| {
+        "No supported browser found in PATH (tried Chrome, Brave, Edge, Chromium, Firefox)."
+            .to_string()
+    })?;
+    on_log(format!("Detected browser for WebApp: {browser}"));
+
+    let safe_id = sanitize_id(&app.id);
+    let mut icon_value = if !app.icon_hint.trim().is_empty() {
+        app.icon_hint.trim().to_string()
+    } else {
+        "web-browser".to_string()
+    };
+
+    if let Some(icon_url) = app.icon_url.as_deref().filter(|u| !u.trim().is_empty()) {
+        let icon_dir = local_share_dir()
+            .join("icons")
+            .join("hicolor")
+            .join("128x128")
+            .join("apps");
+        if fs::create_dir_all(&icon_dir).is_ok() {
+            let icon_path = icon_dir.join(format!("coolview-webapp-{safe_id}.png"));
+            on_log(format!("Fetching WebApp icon from {icon_url}..."));
+            let output = host_command("curl")
+                .args([
+                    "-fsSL",
+                    "--connect-timeout",
+                    "8",
+                    "--max-time",
+                    "15",
+                    "-o",
+                    &icon_path.to_string_lossy(),
+                    icon_url,
+                ])
+                .output();
+            let downloaded_ok = matches!(output, Ok(ref out) if out.status.success())
+                && fs::metadata(&icon_path)
+                    .map(|m| m.len() > 0)
+                    .unwrap_or(false);
+            if downloaded_ok {
+                on_log(format!("Cached WebApp icon: {}", icon_path.display()));
+                icon_value = icon_path.to_string_lossy().into_owned();
+            } else {
+                let _ = fs::remove_file(&icon_path);
+                on_log(
+                    "Icon download skipped (offline or unavailable); using fallback icon."
+                        .to_string(),
+                );
+            }
+        }
+    }
+
+    let desktop_dir = local_share_dir().join("applications");
+    fs::create_dir_all(&desktop_dir)
+        .map_err(|e| format!("Failed to create {}: {e}", desktop_dir.display()))?;
+    let desktop_file = desktop_dir.join(format!("coolview-webapp-{safe_id}.desktop"));
+    let desktop_content = render_webapp_desktop_entry(app, browser, url, wm_class, &icon_value);
+    fs::write(&desktop_file, desktop_content)
+        .map_err(|e| format!("Failed to write {}: {e}", desktop_file.display()))?;
+    on_log(format!(
+        "Created WebApp desktop launcher: {}",
+        desktop_file.display()
+    ));
+
+    Ok(format!(
+        "Created WebApp launcher for {} ({})",
+        app.name,
+        desktop_file.display()
+    ))
 }
 
 fn download_file_streaming<F>(
@@ -779,6 +920,10 @@ where
 
             Ok(format!("Installed {} (CLI: {binary})", app.name))
         }
+
+        InstallMethod::WebApp { url, wm_class } => {
+            install_webapp_launcher(app, url, wm_class, &mut on_log)
+        }
     }
 }
 
@@ -942,6 +1087,49 @@ mod tests {
             ),
             "pipx install aider-chat"
         );
+        assert_eq!(
+            preview_install_command(
+                &app,
+                &InstallMethod::WebApp {
+                    url: "https://chatgpt.com".into(),
+                    wm_class: "chatgpt.com".into(),
+                },
+                &caps
+            ),
+            "Create standalone desktop WebApp launcher -> https://chatgpt.com"
+        );
+    }
+
+    #[test]
+    fn renders_valid_webapp_desktop_entries() {
+        let app = sample_app();
+        let chrome_entry = render_webapp_desktop_entry(
+            &app,
+            "google-chrome-stable",
+            "https://chatgpt.com",
+            "chatgpt.com",
+            "/home/user/.local/share/icons/hicolor/128x128/apps/coolview-webapp-obsidian.png",
+        );
+        assert!(
+            chrome_entry.contains(
+                "Exec=google-chrome-stable --app=https://chatgpt.com --class=chatgpt.com\n"
+            )
+        );
+        assert!(chrome_entry.contains("StartupWMClass=chatgpt.com\n"));
+        assert!(chrome_entry.contains("Categories=Network;Utility;\n"));
+        assert!(chrome_entry.contains(
+            "Icon=/home/user/.local/share/icons/hicolor/128x128/apps/coolview-webapp-obsidian.png\n"
+        ));
+
+        let firefox_entry = render_webapp_desktop_entry(
+            &app,
+            "firefox",
+            "https://chatgpt.com",
+            "chatgpt.com",
+            "chatgpt",
+        );
+        assert!(firefox_entry.contains("Exec=firefox --new-window https://chatgpt.com\n"));
+        assert!(firefox_entry.contains("StartupWMClass=chatgpt.com\n"));
     }
 
     #[test]

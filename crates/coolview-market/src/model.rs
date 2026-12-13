@@ -166,6 +166,8 @@ pub enum InstallMethod {
     NpmCli { package: String, binary: String },
     /// Python user-space CLI via `uv tool install <pkg>` (fallback `pipx`).
     UvTool { package: String, binary: String },
+    /// Standalone chromeless browser WebApp `.desktop` launcher pinned to the Linux Dock.
+    WebApp { url: String, wm_class: String },
 }
 
 impl InstallMethod {
@@ -194,6 +196,13 @@ impl InstallMethod {
             }
             Self::NpmCli { .. } => "npm CLI (~/.local)".to_string(),
             Self::UvTool { .. } => "uv / pipx CLI".to_string(),
+            Self::WebApp { .. } => {
+                if is_zh {
+                    "独立桌面窗口 (WebApp)".to_string()
+                } else {
+                    "Desktop WebApp".to_string()
+                }
+            }
         }
     }
 

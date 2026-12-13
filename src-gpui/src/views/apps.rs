@@ -77,6 +77,10 @@ pub struct AppsView {
 
     // Transient clipboard feedback key
     copied_key: Option<String>,
+
+    // Reactive market icon download watcher
+    icon_poll_active: bool,
+    last_icon_rev: u64,
 }
 
 impl AppsView {
@@ -94,7 +98,44 @@ impl AppsView {
             remove_residuals: false,
             confirm_target: None,
             copied_key: None,
+            icon_poll_active: false,
+            last_icon_rev: crate::market_icons::icon_revision(),
         }
+    }
+
+    fn ensure_icon_poll(&mut self, cx: &mut Context<Self>) {
+        if self.icon_poll_active || !crate::market_icons::has_pending_downloads() {
+            return;
+        }
+        self.icon_poll_active = true;
+        self.last_icon_rev = crate::market_icons::icon_revision();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                let rev = crate::market_icons::icon_revision();
+                let pending = crate::market_icons::has_pending_downloads();
+                let keep_going = this
+                    .update(cx, |view, cx| {
+                        if rev != view.last_icon_rev {
+                            view.last_icon_rev = rev;
+                            cx.notify();
+                        }
+                        if !pending {
+                            view.icon_poll_active = false;
+                            false
+                        } else {
+                            true
+                        }
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn set_search(&mut self, query: String, cx: &mut Context<Self>) {
@@ -307,15 +348,13 @@ impl AppsView {
     }
 
     fn render_market_icon(app: &MarketApp, size_px: f32, theme: &ThemePalette) -> AnyElement {
-        let origin = ProcessOrigin::DesktopApp {
-            app_id: app.icon_hint.clone(),
-        };
-        let hint = if app.icon_hint.is_empty() {
-            app.id.as_str()
-        } else {
-            app.icon_hint.as_str()
-        };
-        if let Some(path) = resolve_process_icon(&app.name, hint, &origin) {
+        let fallback_bin = app.detect_bin.as_deref().unwrap_or(&app.icon_hint);
+        if let Some(path) = crate::market_icons::resolve_or_fetch_market_icon(
+            &app.id,
+            app.icon_url.as_deref(),
+            &app.name,
+            fallback_bin,
+        ) {
             return div()
                 .w(px(size_px))
                 .h(px(size_px))
@@ -3899,6 +3938,8 @@ impl Render for AppsView {
                 self.render_tasks_tab(&market_tasks, &market_managed_apps, lang, &theme, cx)
             }
         };
+
+        self.ensure_icon_poll(cx);
 
         let mut root = div()
             .relative()

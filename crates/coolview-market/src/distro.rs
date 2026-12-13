@@ -127,7 +127,7 @@ fn detect_flathub_remote() -> bool {
     }
 }
 
-fn binary_in_path(binary: &str, path_env: &str) -> bool {
+pub(crate) fn binary_in_path(binary: &str, path_env: &str) -> bool {
     let sep = if cfg!(windows) { ';' } else { ':' };
     for dir in path_env.split(sep) {
         if dir.is_empty() {
@@ -209,6 +209,7 @@ fn score_method_for_host(method: &InstallMethod, caps: &HostCapabilities) -> Opt
         }
         InstallMethod::Flathub { .. } => Some(if caps.has_flatpak { 85 } else { 40 }),
         InstallMethod::GitHubRelease { .. } => Some(80),
+        InstallMethod::WebApp { .. } => Some(78),
     }
 }
 
@@ -434,5 +435,32 @@ mod tests {
                 app_id: "com.google.Chrome".into(),
             })
         );
+    }
+
+    #[test]
+    fn webapp_scores_78_between_github_release_and_appimage_url() {
+        let host = caps(CpuArch::X86_64, PkgManager::Apt, false);
+        let methods = vec![
+            InstallMethod::OfficialUrl {
+                format: ".AppImage".into(),
+                url: "https://example.com/app.AppImage".into(),
+                supported_archs: vec![CpuArch::X86_64],
+            },
+            InstallMethod::WebApp {
+                url: "https://chatgpt.com".into(),
+                wm_class: "chatgpt.com".into(),
+            },
+            InstallMethod::GitHubRelease {
+                owner: "org".into(),
+                repo: "app".into(),
+                preferred_format: Some("AppImage".into()),
+            },
+        ];
+
+        let ranked = rank_methods_for_host(&methods, &host);
+        assert_eq!(ranked.len(), 3);
+        assert!(matches!(ranked[0], InstallMethod::GitHubRelease { .. }));
+        assert!(matches!(ranked[1], InstallMethod::WebApp { .. }));
+        assert!(matches!(ranked[2], InstallMethod::OfficialUrl { .. }));
     }
 }

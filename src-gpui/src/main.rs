@@ -2,6 +2,7 @@ mod app_icons;
 mod command_palette;
 mod desktop_integration;
 mod i18n;
+mod market_icons;
 mod settings_modal;
 mod state;
 mod theme;
