@@ -485,13 +485,13 @@ struct FlathubSearchResponse {
 struct FlathubHit {
     app_id: String,
     #[serde(default)]
-    name: String,
+    name: Option<String>,
     #[serde(default)]
-    summary: String,
+    summary: Option<String>,
     #[serde(default)]
     icon: Option<String>,
     #[serde(default)]
-    categories: Vec<String>,
+    categories: Option<Vec<String>>,
 }
 
 fn infer_flathub_category(categories: &[String]) -> MarketCategory {
@@ -534,17 +534,22 @@ pub fn search_flathub(query: &str) -> Result<Vec<MarketApp>, String> {
         .take(FLATHUB_MAX_RESULTS)
         .filter(|h| !h.app_id.trim().is_empty())
         .map(|hit| {
-            let name = if hit.name.trim().is_empty() {
-                hit.app_id.clone()
-            } else {
-                hit.name
-            };
-            let summary = if hit.summary.trim().is_empty() {
-                "Flathub Linux application".to_string()
-            } else {
-                hit.summary
-            };
-            let category = infer_flathub_category(&hit.categories);
+            let name = hit
+                .name
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| hit.app_id.clone());
+            let summary = hit
+                .summary
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| "Flathub Linux application".to_string());
+            let cats = hit.categories.unwrap_or_default();
+            let category = infer_flathub_category(&cats);
             let icon_url = hit.icon.filter(|u| !u.trim().is_empty());
 
             MarketApp {
@@ -895,5 +900,22 @@ mod tests {
             score_github_asset("tool_1.0_amd64.deb", CpuArch::X86_64, PkgManager::Dnf, None)
                 .unwrap();
         assert!(rpm_dnf.0 > deb_dnf.0);
+    }
+
+    #[test]
+    fn parses_flathub_response_with_null_categories() {
+        let json = r#"{
+            "hits": [{
+                "app_id": "com.obsproject.Studio",
+                "name": "OBS Studio",
+                "summary": "Live stream and record videos",
+                "icon": "https://dl.flathub.org/icon.png",
+                "categories": null
+            }]
+        }"#;
+        let parsed: FlathubSearchResponse = serde_json::from_str(json).expect("should parse null");
+        assert_eq!(parsed.hits.len(), 1);
+        assert_eq!(parsed.hits[0].app_id, "com.obsproject.Studio");
+        assert!(parsed.hits[0].categories.is_none());
     }
 }

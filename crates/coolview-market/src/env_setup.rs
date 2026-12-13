@@ -1132,7 +1132,7 @@ where
                      if [ -z \"$URL\" ]; then echo 'Failed to resolve Kotlin compiler download URL' >&2; exit 1; fi\n\
                      echo \"Downloading $URL\"\n\
                      curl -fL \"$URL\" -o \"$TMP_ZIP\"\n\
-                     rm -rf \"{dir}\"\n\
+                     rm -rf \"{dir}\" \"$HOME/.local/share/kotlinc\"\n\
                      mkdir -p \"$HOME/.local/share\"\n\
                      unzip -q \"$TMP_ZIP\" -d \"$HOME/.local/share\"\n\
                      mv \"$HOME/.local/share/kotlinc\" \"{dir}\"\n\
@@ -1297,11 +1297,11 @@ where
 {
     let mut cmd = if caps.has_pkexec {
         let mut c = env_command("pkexec");
-        c.args(["sh", "-c", script]);
+        c.args(["env", "DEBIAN_FRONTEND=noninteractive", "sh", "-c", script]);
         c
     } else {
         let mut c = env_command("sudo");
-        c.args(["sh", "-c", script]);
+        c.args(["env", "DEBIAN_FRONTEND=noninteractive", "sh", "-c", script]);
         c
     };
     run_command_streaming(&mut cmd, cancel, on_log)
