@@ -23,6 +23,23 @@ pub fn warmup_async() {
         .ok();
 }
 
+/// Resolves a local `.png` / `.svg` / `.webp` icon path from a `.desktop` `Icon=` value.
+///
+/// Direct absolute file paths are checked immediately (without requiring a registry rescan)
+/// so newly installed apps display their real logo right away.
+pub fn resolve_icon_name(icon_name: &str) -> Option<PathBuf> {
+    let trimmed = icon_name.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let direct = Path::new(trimmed);
+    if direct.is_absolute() && direct.is_file() {
+        return Some(direct.to_path_buf());
+    }
+    let registry = REGISTRY.get()?;
+    registry.resolve_icon_name(trimmed)
+}
+
 /// Resolves a local `.png` / `.svg` / `.webp` icon path for a process, if available.
 ///
 /// Returns `None` immediately while the one-time background scan is still running so the

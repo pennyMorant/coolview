@@ -526,6 +526,20 @@ fn trash_local_app(app: &InstalledApp) -> (bool, String) {
 
     if all_ok {
         remove_from_managed_apps_manifest(app);
+        // Clean up user-local launcher icon if it lives under ~/.local/share/icons/hicolor or coolview/icons.
+        if let Some(icon_str) = app.icon_name.as_deref() {
+            let icon_path = Path::new(icon_str);
+            if icon_path.is_file()
+                && let Some(data_dir) = dirs::data_local_dir()
+                    .or_else(|| dirs::home_dir().map(|h| h.join(".local/share")))
+            {
+                let hicolor = data_dir.join("icons").join("hicolor");
+                let cv_icons = data_dir.join("coolview").join("icons");
+                if icon_path.starts_with(&hicolor) || icon_path.starts_with(&cv_icons) {
+                    let _ = std::fs::remove_file(icon_path);
+                }
+            }
+        }
     }
 
     (all_ok, logs.join("\n"))
@@ -739,6 +753,7 @@ struct DesktopEntryInfo {
     exec_bin: Option<String>,
     icon: Option<String>,
     flatpak_id: Option<String>,
+    coolview_managed: bool,
 }
 
 #[allow(dead_code)]
@@ -750,6 +765,7 @@ fn parse_desktop_file(path: &Path) -> Option<DesktopEntryInfo> {
     let mut exec_raw: Option<String> = None;
     let mut icon: Option<String> = None;
     let mut flatpak_id: Option<String> = None;
+    let mut coolview_managed = false;
     let mut no_display = false;
     let mut hidden = false;
 
@@ -777,6 +793,7 @@ fn parse_desktop_file(path: &Path) -> Option<DesktopEntryInfo> {
             "Exec" => exec_raw = Some(val.to_string()),
             "Icon" => icon = Some(val.to_string()),
             "X-Flatpak" => flatpak_id = Some(val.to_string()),
+            "X-Coolview-Managed" => coolview_managed = val.eq_ignore_ascii_case("true"),
             "NoDisplay" => no_display = val.eq_ignore_ascii_case("true"),
             "Hidden" => hidden = val.eq_ignore_ascii_case("true"),
             _ => {}
@@ -809,6 +826,7 @@ fn parse_desktop_file(path: &Path) -> Option<DesktopEntryInfo> {
         exec_bin,
         icon,
         flatpak_id,
+        coolview_managed,
     })
 }
 
@@ -1026,9 +1044,10 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
                     exec_path: Some(exec_bin),
                     desktop_file: Some(entry.desktop_path.clone()),
                     icon_name: entry.icon.clone(),
-                    is_protected: is_protected_package(&entry.desktop_stem)
-                        || is_protected_package(&pkg_key)
-                        || is_protected_package(&entry.name),
+                    is_protected: !entry.coolview_managed
+                        && (is_protected_package(&entry.desktop_stem)
+                            || is_protected_package(&pkg_key)
+                            || is_protected_package(&entry.name)),
                     residuals: Vec::new(),
                 };
                 app.residuals = scan_residual_paths(&app);
@@ -1066,9 +1085,10 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
                     exec_path: entry.exec_bin.clone(),
                     desktop_file: Some(entry.desktop_path.clone()),
                     icon_name: entry.icon.clone(),
-                    is_protected: is_protected_package(&entry.desktop_stem)
-                        || is_protected_package(&pkg_key)
-                        || is_protected_package(&entry.name),
+                    is_protected: !entry.coolview_managed
+                        && (is_protected_package(&entry.desktop_stem)
+                            || is_protected_package(&pkg_key)
+                            || is_protected_package(&entry.name)),
                     residuals: Vec::new(),
                 };
                 app.residuals = scan_residual_paths(&app);

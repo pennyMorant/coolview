@@ -211,7 +211,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "anything-llm".into(),
             icon_url: gh_avatar("Mintplex-Labs"),
             tags: tags(&["anythingllm", "rag", "知识库", "agent", "llm", "开源"]),
-            methods: vec![gh("Mintplex-Labs", "anything-llm", Some("AppImage"))],
+            methods: vec![gh("Mintplex-Labs", "anything-llm", None)],
             detect_bin: None,
             detect_flatpak: None,
             stars: None,
@@ -229,7 +229,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "goose".into(),
             icon_url: gh_avatar("block"),
             tags: tags(&["goose", "block", "agent", "coding", "开源", "ai"]),
-            methods: vec![gh("block", "goose", Some("AppImage"))],
+            methods: vec![gh("block", "goose", None)],
             detect_bin: Some("goose".into()),
             detect_flatpak: None,
             stars: None,
@@ -265,7 +265,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "gpt4all".into(),
             icon_url: gh_avatar("nomic-ai"),
             tags: tags(&["gpt4all", "nomic", "llm", "本地大模型", "开源", "ai"]),
-            methods: vec![gh("nomic-ai", "gpt4all", Some("AppImage"))],
+            methods: vec![gh("nomic-ai", "gpt4all", None)],
             detect_bin: None,
             detect_flatpak: None,
             stars: None,
@@ -285,7 +285,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["lobechat", "lobehub", "ai", "agent", "开源", "对话"]),
             methods: vec![
                 webapp("https://lobechat.com", "lobechat.com"),
-                gh("lobehub", "lobe-chat", Some("AppImage")),
+                gh("lobehub", "lobe-chat", None),
             ],
             detect_bin: None,
             detect_flatpak: None,
@@ -350,7 +350,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
                 "知识库",
                 "聊天",
             ]),
-            methods: vec![gh("CherryHQ", "cherry-studio", Some("AppImage"))],
+            methods: vec![gh("CherryHQ", "cherry-studio", None)],
             detect_bin: Some("cherry-studio".into()),
             detect_flatpak: None,
             stars: None,
@@ -368,7 +368,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "chatbox".into(),
             icon_url: gh_avatar("Bin-Huang"),
             tags: tags(&["ai", "chat", "llm", "openai", "claude", "聊天", "大模型"]),
-            methods: vec![gh("Bin-Huang", "chatbox", Some("AppImage"))],
+            methods: vec![gh("Bin-Huang", "chatbox", None)],
             detect_bin: Some("chatbox".into()),
             detect_flatpak: None,
             stars: None,
@@ -385,7 +385,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "jan".into(),
             icon_url: gh_avatar("janhq"),
             tags: tags(&["ai", "local", "llm", "offline", "隐私", "本地模型", "对话"]),
-            methods: vec![gh("janhq", "jan", Some("AppImage"))],
+            methods: vec![gh("janhq", "jan", None)],
             detect_bin: Some("jan".into()),
             detect_flatpak: None,
             stars: None,
@@ -627,7 +627,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["ide", "editor", "foss", "vscode", "开源", "编辑器"]),
             methods: vec![
                 flathub("com.vscodium.codium"),
-                gh("VSCodium", "vscodium", Some("AppImage")),
+                gh("VSCodium", "vscodium", None),
             ],
             detect_bin: Some("codium".into()),
             detect_flatpak: Some("com.vscodium.codium".into()),
@@ -670,7 +670,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             methods: vec![
                 sys(PkgManager::Pacman, "wezterm"),
                 flathub("org.wezfurlong.wezterm"),
-                gh("wezterm", "wezterm", Some("AppImage")),
+                gh("wezterm", "wezterm", None),
             ],
             detect_bin: Some("wezterm".into()),
             detect_flatpak: Some("org.wezfurlong.wezterm".into()),
@@ -691,7 +691,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             methods: {
                 let mut m = sys_all("neovim");
                 m.push(flathub("io.neovim.nvim"));
-                m.push(gh("neovim", "neovim", Some("AppImage")));
+                m.push(gh("neovim", "neovim", None));
                 m
             },
             detect_bin: Some("nvim".into()),
@@ -730,10 +730,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "bruno".into(),
             icon_url: flathub_icon("com.usebruno.Bruno"),
             tags: tags(&["api", "http", "rest", "postman", "接口调试", "开发"]),
-            methods: vec![
-                flathub("com.usebruno.Bruno"),
-                gh("usebruno", "bruno", Some("AppImage")),
-            ],
+            methods: vec![flathub("com.usebruno.Bruno"), gh("usebruno", "bruno", None)],
             detect_bin: Some("bruno".into()),
             detect_flatpak: Some("com.usebruno.Bruno".into()),
             stars: None,
@@ -867,7 +864,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["browser", "firefox", "vertical-tabs", "浏览器", "垂直标签"]),
             methods: vec![
                 flathub("app.zen_browser.zen"),
-                gh("zen-browser", "desktop", Some("AppImage")),
+                gh("zen-browser", "desktop", None),
             ],
             detect_bin: Some("zen".into()),
             detect_flatpak: Some("app.zen_browser.zen".into()),
@@ -912,7 +909,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             ]),
             methods: vec![
                 flathub("org.localsend.localsend_app"),
-                gh("localsend", "localsend", Some("AppImage")),
+                gh("localsend", "localsend", None),
             ],
             detect_bin: Some("localsend_app".into()),
             detect_flatpak: Some("org.localsend.localsend_app".into()),
@@ -931,7 +928,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "motrix".into(),
             icon_url: gh_avatar("agalwood"),
             tags: tags(&["download", "torrent", "aria2", "下载", "磁力", "传输"]),
-            methods: vec![gh("agalwood", "Motrix", Some("AppImage"))],
+            methods: vec![gh("agalwood", "Motrix", None)],
             detect_bin: Some("motrix".into()),
             detect_flatpak: None,
             stars: None,
@@ -948,7 +945,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             icon_hint: "clash-verge".into(),
             icon_url: gh_avatar("clash-verge-rev"),
             tags: tags(&["proxy", "network", "mihomo", "clash", "代理", "网络"]),
-            methods: vec![gh("clash-verge-rev", "clash-verge-rev", Some("AppImage"))],
+            methods: vec![gh("clash-verge-rev", "clash-verge-rev", None)],
             detect_bin: Some("clash-verge".into()),
             detect_flatpak: None,
             stars: None,
@@ -1099,7 +1096,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["notes", "markdown", "pkm", "wiki", "笔记", "知识库", "效率"]),
             methods: vec![
                 flathub("md.obsidian.Obsidian"),
-                gh("obsidianmd", "obsidian-releases", Some("AppImage")),
+                gh("obsidianmd", "obsidian-releases", None),
             ],
             detect_bin: Some("obsidian".into()),
             detect_flatpak: Some("md.obsidian.Obsidian".into()),
@@ -1126,10 +1123,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
                 "大纲",
                 "知识库",
             ]),
-            methods: vec![
-                flathub("com.logseq.Logseq"),
-                gh("logseq", "logseq", Some("AppImage")),
-            ],
+            methods: vec![flathub("com.logseq.Logseq"), gh("logseq", "logseq", None)],
             detect_bin: Some("logseq".into()),
             detect_flatpak: Some("com.logseq.Logseq".into()),
             stars: None,
@@ -1181,7 +1175,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["office", "docx", "xlsx", "pptx", "办公", "文档", "兼容"]),
             methods: vec![
                 flathub("org.onlyoffice.desktopeditors"),
-                gh("ONLYOFFICE", "DesktopEditors", Some("AppImage")),
+                gh("ONLYOFFICE", "DesktopEditors", None),
             ],
             detect_bin: Some("onlyoffice-desktopeditors".into()),
             detect_flatpak: Some("org.onlyoffice.desktopeditors".into()),
@@ -1202,7 +1196,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["password", "security", "vault", "passkey", "密码", "安全"]),
             methods: vec![
                 flathub("com.bitwarden.desktop"),
-                gh("bitwarden", "clients", Some("AppImage")),
+                gh("bitwarden", "clients", None),
             ],
             detect_bin: Some("bitwarden".into()),
             detect_flatpak: Some("com.bitwarden.desktop".into()),
@@ -1223,7 +1217,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["remote", "rdp", "vnc", "rust", "远程桌面", "远控"]),
             methods: vec![
                 flathub("com.rustdesk.RustDesk"),
-                gh("rustdesk", "rustdesk", Some("AppImage")),
+                gh("rustdesk", "rustdesk", None),
             ],
             detect_bin: Some("rustdesk".into()),
             detect_flatpak: Some("com.rustdesk.RustDesk".into()),
@@ -1477,11 +1471,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             tags: tags(&["game", "epic", "gog", "launcher", "wine", "游戏", "启动器"]),
             methods: vec![
                 flathub("com.heroicgameslauncher.hgl"),
-                gh(
-                    "Heroic-Games-Launcher",
-                    "HeroicGamesLauncher",
-                    Some("AppImage"),
-                ),
+                gh("Heroic-Games-Launcher", "HeroicGamesLauncher", None),
             ],
             detect_bin: Some("heroic".into()),
             detect_flatpak: Some("com.heroicgameslauncher.hgl".into()),
@@ -1532,7 +1522,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             ]),
             methods: vec![
                 flathub("org.prismlauncher.PrismLauncher"),
-                gh("PrismLauncher", "PrismLauncher", Some("AppImage")),
+                gh("PrismLauncher", "PrismLauncher", None),
             ],
             detect_bin: Some("prismlauncher".into()),
             detect_flatpak: Some("org.prismlauncher.PrismLauncher".into()),
@@ -1564,7 +1554,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             methods: {
                 let mut m = sys_all("flameshot");
                 m.push(flathub("org.flameshot.Flameshot"));
-                m.push(gh("flameshot-org", "flameshot", Some("AppImage")));
+                m.push(gh("flameshot-org", "flameshot", None));
                 m
             },
             detect_bin: Some("flameshot".into()),
@@ -1587,7 +1577,7 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             methods: {
                 let mut m = sys_all("copyq");
                 m.push(flathub("com.github.hluk.copyq"));
-                m.push(gh("hluk", "CopyQ", Some("AppImage")));
+                m.push(gh("hluk", "CopyQ", None));
                 m
             },
             detect_bin: Some("copyq".into()),

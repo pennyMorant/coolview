@@ -241,23 +241,24 @@ pub fn score_github_asset(
         }
     };
 
-    // 4. Determine format and base score.
-    let (format, base_score): (&str, i32) = if lower.ends_with(".appimage") {
-        ("AppImage", 95)
-    } else if lower.ends_with(".deb") {
+    // 4. Determine format and base score — strictly prefer native distro packages (.deb/.rpm)
+    //    when they match the host package manager, falling back to AppImage only when needed.
+    let (format, base_score): (&str, i32) = if lower.ends_with(".deb") {
         let s = if pkg_manager == PkgManager::Apt {
-            92
+            105
         } else {
-            30
+            25
         };
         ("deb", s)
     } else if lower.ends_with(".rpm") {
         let s = if matches!(pkg_manager, PkgManager::Dnf | PkgManager::Zypper) {
-            92
+            105
         } else {
-            30
+            25
         };
         ("rpm", s)
+    } else if lower.ends_with(".appimage") {
+        ("AppImage", 90)
     } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
         ("tar.gz", 45)
     } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
@@ -853,6 +854,7 @@ mod tests {
 
     #[test]
     fn scores_appimage_vs_deb_and_preferred_format() {
+        // On APT hosts, native .deb strictly beats AppImage when no format override is given.
         let appimage = score_github_asset(
             "Obsidian-1.7.7-x86_64.AppImage",
             CpuArch::X86_64,
@@ -869,26 +871,43 @@ mod tests {
         .unwrap();
         assert_eq!(appimage.1, "AppImage");
         assert_eq!(deb.1, "deb");
-        assert!(appimage.0 > deb.0);
+        assert!(deb.0 > appimage.0);
 
-        // When deb is explicitly preferred on Apt, deb wins.
-        let deb_pref = score_github_asset(
-            "obsidian_1.7.7_amd64.deb",
+        // On Arch/Pacman hosts (no native .deb/.rpm), AppImage beats foreign .deb.
+        let appimage_arch = score_github_asset(
+            "Obsidian-1.7.7-x86_64.AppImage",
             CpuArch::X86_64,
-            PkgManager::Apt,
-            Some("deb"),
+            PkgManager::Pacman,
+            None,
         )
         .unwrap();
-        let appimage_non_pref = score_github_asset(
+        let deb_arch = score_github_asset(
+            "obsidian_1.7.7_amd64.deb",
+            CpuArch::X86_64,
+            PkgManager::Pacman,
+            None,
+        )
+        .unwrap();
+        assert!(appimage_arch.0 > deb_arch.0);
+
+        // Explicit preferred_format override still boosts the chosen format.
+        let appimage_pref = score_github_asset(
             "Obsidian-1.7.7-x86_64.AppImage",
             CpuArch::X86_64,
             PkgManager::Apt,
-            Some("deb"),
+            Some("AppImage"),
         )
         .unwrap();
-        assert!(deb_pref.0 > appimage_non_pref.0);
+        let deb_non_pref = score_github_asset(
+            "obsidian_1.7.7_amd64.deb",
+            CpuArch::X86_64,
+            PkgManager::Apt,
+            Some("AppImage"),
+        )
+        .unwrap();
+        assert!(appimage_pref.0 > deb_non_pref.0);
 
-        // On Dnf, rpm beats deb.
+        // On Dnf, native .rpm beats both .deb and .AppImage.
         let rpm_dnf = score_github_asset(
             "tool-1.0.x86_64.rpm",
             CpuArch::X86_64,
@@ -899,7 +918,15 @@ mod tests {
         let deb_dnf =
             score_github_asset("tool_1.0_amd64.deb", CpuArch::X86_64, PkgManager::Dnf, None)
                 .unwrap();
+        let appimage_dnf = score_github_asset(
+            "tool-1.0-x86_64.AppImage",
+            CpuArch::X86_64,
+            PkgManager::Dnf,
+            None,
+        )
+        .unwrap();
         assert!(rpm_dnf.0 > deb_dnf.0);
+        assert!(rpm_dnf.0 > appimage_dnf.0);
     }
 
     #[test]

@@ -43,13 +43,12 @@ impl AppSourceFilter {
     fn matches(self, source: AppSource) -> bool {
         match self {
             Self::All => true,
-            Self::SystemPkg => matches!(
-                source,
-                AppSource::Apt | AppSource::Dnf | AppSource::Pacman | AppSource::LocalDesktop
-            ),
+            Self::SystemPkg => {
+                matches!(source, AppSource::Apt | AppSource::Dnf | AppSource::Pacman)
+            }
             Self::Flatpak => matches!(source, AppSource::Flatpak),
             Self::Snap => matches!(source, AppSource::Snap),
-            Self::AppImage => matches!(source, AppSource::AppImage),
+            Self::AppImage => matches!(source, AppSource::AppImage | AppSource::LocalDesktop),
         }
     }
 }
@@ -434,10 +433,26 @@ impl AppsView {
     }
 
     fn render_app_icon(app: &InstalledApp, size_px: f32, theme: &ThemePalette) -> AnyElement {
-        let origin = ProcessOrigin::DesktopApp {
-            app_id: app.id.clone(),
-        };
-        if let Some(path) = resolve_process_icon(&app.name, &app.package_name, &origin) {
+        let resolved_path = app
+            .icon_name
+            .as_deref()
+            .and_then(crate::app_icons::resolve_icon_name)
+            .or_else(|| {
+                let origin = ProcessOrigin::DesktopApp {
+                    app_id: app.id.clone(),
+                };
+                resolve_process_icon(&app.name, &app.package_name, &origin)
+            })
+            .or_else(|| {
+                crate::market_icons::resolve_or_fetch_market_icon(
+                    &app.package_name,
+                    None,
+                    &app.name,
+                    &app.package_name,
+                )
+            });
+
+        if let Some(path) = resolved_path {
             return div()
                 .w(px(size_px))
                 .h(px(size_px))
@@ -2741,7 +2756,7 @@ impl AppsView {
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
-                            .child(t(lang, "Coolview 托管 AppImage", "Managed AppImages")),
+                            .child(t(lang, "本地 AppImage 应用", "Local AppImages")),
                     ),
             )
             .child(Self::render_chip(
@@ -2765,8 +2780,8 @@ impl AppsView {
                         .text_color(theme.text_muted)
                         .child(t(
                             lang,
-                            "尚未通过 Coolview 托管安装任何 AppImage 应用",
-                            "No Coolview-managed AppImages installed yet",
+                            "尚未在 ~/Applications 安装任何本地 AppImage 应用",
+                            "No local AppImages installed in ~/Applications yet",
                         )),
                 );
             } else {
@@ -3167,7 +3182,10 @@ impl AppsView {
             (AppSourceFilter::SystemPkg, t(lang, "系统包", "System")),
             (AppSourceFilter::Flatpak, "Flatpak"),
             (AppSourceFilter::Snap, "Snap"),
-            (AppSourceFilter::AppImage, "AppImage"),
+            (
+                AppSourceFilter::AppImage,
+                t(lang, "AppImage / 本地", "AppImage / Local"),
+            ),
         ];
         let current = self.source_filter;
         let sort_by_size = self.sort_by_size;

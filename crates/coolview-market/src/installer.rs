@@ -56,9 +56,11 @@ fn local_share_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/tmp/coolview-local-share"))
 }
 
-/// Directory storing Coolview-managed AppImages (`~/.local/share/coolview/apps`).
+/// Standard user directory storing local AppImage binaries (`~/Applications`).
 pub fn managed_apps_dir() -> PathBuf {
-    local_share_dir().join("coolview").join("apps")
+    dirs::home_dir()
+        .map(|h| h.join("Applications"))
+        .unwrap_or_else(|| local_share_dir().join("Applications"))
 }
 
 /// JSON manifest tracking Coolview-managed AppImages (`~/.local/share/coolview/managed_apps.json`).
@@ -535,14 +537,182 @@ fn desktop_categories(category: MarketCategory) -> &'static str {
     }
 }
 
-/// Renders a Freedesktop `.desktop` entry for a Coolview-managed AppImage.
-pub(crate) fn render_desktop_entry(app: &MarketApp, exec_path: &Path) -> String {
+/// Detects valid desktop-compatible icon format from magic bytes (PNG, SVG, JPEG, WebP).
+/// Rejects HTML error pages and raw ICO blobs that Linux desktop launchers fail to decode.
+fn detect_desktop_icon_ext(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 8 && bytes.starts_with(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A]) {
+        return Some("png");
+    }
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpg");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    let head = std::str::from_utf8(&bytes[..bytes.len().min(512)]).ok()?;
+    let trimmed = head.trim_start();
+    if trimmed.starts_with("<svg")
+        || (trimmed.starts_with("<?xml") && head.to_ascii_lowercase().contains("<svg"))
+    {
+        return Some("svg");
+    }
+    None
+}
+
+/// Persists validated icon bytes into the standard Freedesktop hicolor icon hierarchy
+/// (`~/.local/share/icons/hicolor/...`) so GNOME/KDE/XFCE launchers display the real logo.
+fn install_icon_to_hicolor(safe_id: &str, bytes: &[u8]) -> Option<PathBuf> {
+    let ext = detect_desktop_icon_ext(bytes)?;
+    let subdir = if ext == "svg" {
+        "scalable/apps"
+    } else {
+        "128x128/apps"
+    };
+    let icon_dir = local_share_dir().join("icons").join("hicolor").join(subdir);
+    fs::create_dir_all(&icon_dir).ok()?;
+    let icon_path = icon_dir.join(format!("{safe_id}.{ext}"));
+    fs::write(&icon_path, bytes).ok()?;
+    Some(icon_path)
+}
+
+/// Attempts lightweight extraction of an AppImage's bundled `.DirIcon` / top-level icon
+/// without executing the application itself.
+fn extract_appimage_icon(appimage_path: &Path, safe_id: &str) -> Option<PathBuf> {
+    let tmp_dir = PathBuf::from(format!("/tmp/coolview-icon-extract-{}", temp_nonce()));
+    fs::create_dir_all(&tmp_dir).ok()?;
+
+    let result = (|| {
+        // Extract `.DirIcon` first; if it is a symlink (common in Electron AppImages),
+        // also extract the target file name it points to.
+        let _ = host_command(&appimage_path.to_string_lossy())
+            .current_dir(&tmp_dir)
+            .env("APPIMAGE_EXTRACT_AND_RUN", "0")
+            .args(["--appimage-extract", ".DirIcon"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .output();
+
+        let squash_root = tmp_dir.join("squashfs-root");
+        let dir_icon = squash_root.join(".DirIcon");
+
+        if let Ok(bytes) = fs::read(&dir_icon)
+            && let Some(installed) = install_icon_to_hicolor(safe_id, &bytes)
+        {
+            return Some(installed);
+        }
+
+        // If `.DirIcon` was a symlink pointing to e.g. `cursor.png` or `usr/share/icons/...`,
+        // extract that target directly.
+        if let Ok(link_target) = fs::read_link(&dir_icon) {
+            let target_str = link_target
+                .to_string_lossy()
+                .trim_start_matches("./")
+                .to_string();
+            if !target_str.is_empty() && !target_str.starts_with('/') && !target_str.contains("..")
+            {
+                let _ = host_command(&appimage_path.to_string_lossy())
+                    .current_dir(&tmp_dir)
+                    .env("APPIMAGE_EXTRACT_AND_RUN", "0")
+                    .args(["--appimage-extract", &target_str])
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
+                    .output();
+                let resolved = squash_root.join(&target_str);
+                if let Ok(bytes) = fs::read(&resolved)
+                    && let Some(installed) = install_icon_to_hicolor(safe_id, &bytes)
+                {
+                    return Some(installed);
+                }
+            }
+        }
+
+        None
+    })();
+
+    let _ = fs::remove_dir_all(&tmp_dir);
+    result
+}
+
+/// Downloads `app.icon_url`, validates its magic bytes, and installs it into
+/// `~/.local/share/icons/hicolor/...` with the real extension.
+fn download_app_icon_to_hicolor<F>(
+    app: &MarketApp,
+    safe_id: &str,
+    on_log: &mut F,
+) -> Option<PathBuf>
+where
+    F: FnMut(String),
+{
+    let icon_url = app
+        .icon_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|u| !u.is_empty())?;
+    let tmp_path = PathBuf::from(format!("/tmp/coolview-icon-dl-{}", temp_nonce()));
+    on_log(format!("Fetching app icon from {icon_url}..."));
+    let output = host_command("curl")
+        .args([
+            "-fsSL",
+            "--connect-timeout",
+            "8",
+            "--max-time",
+            "15",
+            "-o",
+            &tmp_path.to_string_lossy(),
+            icon_url,
+        ])
+        .output();
+
+    let installed = if matches!(output, Ok(ref out) if out.status.success()) {
+        fs::read(&tmp_path)
+            .ok()
+            .and_then(|bytes| install_icon_to_hicolor(safe_id, &bytes))
+    } else {
+        None
+    };
+    let _ = fs::remove_file(&tmp_path);
+
+    if let Some(ref path) = installed {
+        on_log(format!("Installed launcher icon: {}", path.display()));
+    } else {
+        on_log("Icon download skipped or unsupported format; using fallback icon.".to_string());
+    }
+    installed
+}
+
+/// Refreshes standard Freedesktop application and icon theme caches when available
+/// so GNOME/KDE/XFCE launchers display the new app and logo immediately.
+fn refresh_desktop_icon_caches() {
+    let apps_dir = local_share_dir().join("applications");
+    let _ = host_command("update-desktop-database")
+        .arg(&apps_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+
+    let hicolor_dir = local_share_dir().join("icons").join("hicolor");
+    let _ = host_command("gtk-update-icon-cache")
+        .args(["-f", "-t"])
+        .arg(&hicolor_dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .output();
+}
+
+/// Renders a standard Freedesktop `.desktop` entry for a local AppImage.
+pub(crate) fn render_desktop_entry(app: &MarketApp, exec_path: &Path, icon_value: &str) -> String {
     let summary = if !app.summary_en.trim().is_empty() {
         app.summary_en.trim()
     } else {
         app.summary_zh.trim()
     };
-    let icon = if !app.icon_hint.trim().is_empty() {
+    let icon = if !icon_value.trim().is_empty() {
+        icon_value.trim()
+    } else if !app.icon_hint.trim().is_empty() {
         app.icon_hint.trim()
     } else {
         "application-x-executable"
@@ -644,57 +814,24 @@ where
     on_log(format!("Detected browser for WebApp: {browser}"));
 
     let safe_id = sanitize_id(&app.id);
-    let mut icon_value = if !app.icon_hint.trim().is_empty() {
-        app.icon_hint.trim().to_string()
-    } else {
-        "web-browser".to_string()
-    };
-
-    if let Some(icon_url) = app.icon_url.as_deref().filter(|u| !u.trim().is_empty()) {
-        let icon_dir = local_share_dir()
-            .join("icons")
-            .join("hicolor")
-            .join("128x128")
-            .join("apps");
-        if fs::create_dir_all(&icon_dir).is_ok() {
-            let icon_path = icon_dir.join(format!("coolview-webapp-{safe_id}.png"));
-            on_log(format!("Fetching WebApp icon from {icon_url}..."));
-            let output = host_command("curl")
-                .args([
-                    "-fsSL",
-                    "--connect-timeout",
-                    "8",
-                    "--max-time",
-                    "15",
-                    "-o",
-                    &icon_path.to_string_lossy(),
-                    icon_url,
-                ])
-                .output();
-            let downloaded_ok = matches!(output, Ok(ref out) if out.status.success())
-                && fs::metadata(&icon_path)
-                    .map(|m| m.len() > 0)
-                    .unwrap_or(false);
-            if downloaded_ok {
-                on_log(format!("Cached WebApp icon: {}", icon_path.display()));
-                icon_value = icon_path.to_string_lossy().into_owned();
+    let icon_value = download_app_icon_to_hicolor(app, &safe_id, on_log)
+        .map(|p| p.to_string_lossy().into_owned())
+        .unwrap_or_else(|| {
+            if !app.icon_hint.trim().is_empty() {
+                app.icon_hint.trim().to_string()
             } else {
-                let _ = fs::remove_file(&icon_path);
-                on_log(
-                    "Icon download skipped (offline or unavailable); using fallback icon."
-                        .to_string(),
-                );
+                "web-browser".to_string()
             }
-        }
-    }
+        });
 
     let desktop_dir = local_share_dir().join("applications");
     fs::create_dir_all(&desktop_dir)
         .map_err(|e| format!("Failed to create {}: {e}", desktop_dir.display()))?;
-    let desktop_file = desktop_dir.join(format!("coolview-webapp-{safe_id}.desktop"));
+    let desktop_file = desktop_dir.join(format!("{safe_id}.desktop"));
     let desktop_content = render_webapp_desktop_entry(app, browser, url, wm_class, &icon_value);
     fs::write(&desktop_file, desktop_content)
         .map_err(|e| format!("Failed to write {}: {e}", desktop_file.display()))?;
+    refresh_desktop_icon_caches();
     on_log(format!(
         "Created WebApp desktop launcher: {}",
         desktop_file.display()
@@ -777,13 +914,32 @@ where
     download_file_streaming(url, &install_path, cancel, on_log)?;
     set_file_mode(&install_path, 0o755)?;
 
+    // Prefer the AppImage's own bundled icon, falling back to magic-byte validated `icon_url`.
+    let icon_value = extract_appimage_icon(&install_path, &safe_id)
+        .map(|p| {
+            on_log(format!("Extracted bundled AppImage icon: {}", p.display()));
+            p.to_string_lossy().into_owned()
+        })
+        .or_else(|| {
+            download_app_icon_to_hicolor(app, &safe_id, on_log)
+                .map(|p| p.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| {
+            if !app.icon_hint.trim().is_empty() {
+                app.icon_hint.trim().to_string()
+            } else {
+                "application-x-executable".to_string()
+            }
+        });
+
     let desktop_dir = local_share_dir().join("applications");
     fs::create_dir_all(&desktop_dir)
         .map_err(|e| format!("Failed to create {}: {e}", desktop_dir.display()))?;
-    let desktop_file = desktop_dir.join(format!("coolview-app-{safe_id}.desktop"));
-    let desktop_content = render_desktop_entry(app, &install_path);
+    let desktop_file = desktop_dir.join(format!("{safe_id}.desktop"));
+    let desktop_content = render_desktop_entry(app, &install_path, &icon_value);
     fs::write(&desktop_file, desktop_content)
         .map_err(|e| format!("Failed to write {}: {e}", desktop_file.display()))?;
+    refresh_desktop_icon_caches();
     on_log(format!("Created desktop entry: {}", desktop_file.display()));
 
     let record = ManagedAppRecord {
@@ -1345,17 +1501,22 @@ mod tests {
     #[test]
     fn renders_valid_desktop_entry() {
         let app = sample_app();
-        let exec = Path::new("/home/user/.local/share/coolview/apps/obsidian/Obsidian.AppImage");
-        let entry = render_desktop_entry(&app, exec);
+        let exec = Path::new("/home/user/Applications/obsidian/Obsidian.AppImage");
+        let entry = render_desktop_entry(
+            &app,
+            exec,
+            "/home/user/.local/share/icons/hicolor/128x128/apps/obsidian.png",
+        );
 
         assert!(entry.starts_with("[Desktop Entry]\n"));
         assert!(entry.contains("Type=Application\n"));
         assert!(entry.contains("Name=Obsidian\n"));
         assert!(entry.contains("Comment=Local-first Markdown knowledge base\n"));
-        assert!(entry.contains(
-            "Exec=\"/home/user/.local/share/coolview/apps/obsidian/Obsidian.AppImage\" %U\n"
-        ));
-        assert!(entry.contains("Icon=obsidian\n"));
+        assert!(entry.contains("Exec=\"/home/user/Applications/obsidian/Obsidian.AppImage\" %U\n"));
+        assert!(
+            entry
+                .contains("Icon=/home/user/.local/share/icons/hicolor/128x128/apps/obsidian.png\n")
+        );
         assert!(entry.contains("Categories=Office;Utility;\n"));
         assert!(entry.contains("X-Coolview-Managed=true\n"));
         assert!(entry.contains("X-Coolview-AppId=obsidian\n"));
