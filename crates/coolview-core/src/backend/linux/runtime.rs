@@ -15,10 +15,11 @@ use crate::{
             gpu_nvml::NvmlProbe,
             hw_ids::{
                 LinuxHardwareCatalog, classify_and_sort_gpus, collapse_whitespace,
-                read_cpu_cache_levels, read_cpu_features, read_cpu_governor, read_cpu_max_freq_mhz,
-                read_disk_hwmon_temp, read_dmi_bios_date, read_dmi_bios_version,
-                read_dmi_motherboard, read_gpu_hwmon_fan_rpm, read_gpu_hwmon_power,
-                read_gpu_hwmon_temp, read_interface_ipv4_map, read_memory_details, read_pcie_link,
+                parent_whole_disk_name, read_cpu_cache_levels, read_cpu_features,
+                read_cpu_governor, read_cpu_max_freq_mhz, read_disk_hwmon_temp, read_dmi_bios_date,
+                read_dmi_bios_version, read_dmi_motherboard, read_gpu_hwmon_fan_rpm,
+                read_gpu_hwmon_power, read_gpu_hwmon_temp, read_interface_ipv4_map,
+                read_memory_details, read_pcie_link,
             },
             parsers::{
                 parse_cgroup_v2_origin, parse_desktop_entry, parse_proc_diskstats,
@@ -33,11 +34,11 @@ use crate::{
     },
     error::{CoreError, CoreResult},
     model::{
-        BatteryInfo, CpuCoreMetric, CpuSnapshot, DiskSnapshot, FileLockMatch, GpuSnapshot,
-        HostStaticInfo, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry, ProcessEntry,
-        ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal, PsiMetrics, SensorKind,
-        SensorReading, ServiceScope, SocketProtocol, StartupEntry, SystemSnapshot, SystemdUnit,
-        ZramInfo,
+        BatteryInfo, CpuCoreMetric, CpuSnapshot, DiskMountInfo, DiskSnapshot, FileLockMatch,
+        GpuSnapshot, HostStaticInfo, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry,
+        ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal,
+        PsiMetrics, SensorKind, SensorReading, ServiceScope, SocketProtocol, StartupEntry,
+        SystemSnapshot, SystemdUnit, ZramInfo,
     },
 };
 
@@ -453,33 +454,51 @@ impl LinuxBackend {
         let Ok(content) = fs::read_to_string("/proc/diskstats") else {
             return Vec::new();
         };
+        let mut mounts_map = read_disk_mounts_map();
         parse_proc_diskstats(&content)
             .into_iter()
             .map(|(name, counters)| {
-                let (read_bps, write_bps, busy_pct) =
-                    self.delta.update_disk(&name, counters, elapsed_ms);
+                let metrics = self.delta.update_disk_metrics(&name, counters, elapsed_ms);
                 let meta = self.hw_catalog.disk_meta(&name);
                 let model = meta.model.clone();
                 let kind = meta.kind.clone();
                 let total_bytes = meta.total_bytes;
                 let interface = meta.interface.clone();
                 let firmware_rev = meta.firmware_rev.clone();
+                let serial = meta.serial.clone();
+                let io_scheduler = meta.io_scheduler.clone();
+                let logical_block_size = meta.logical_block_size;
+                let physical_block_size = meta.physical_block_size;
+                let queue_depth = meta.queue_depth;
+                let trim_supported = meta.trim_supported;
                 let temp_celsius = meta
                     .hwmon_temp_path
                     .as_deref()
                     .and_then(read_disk_hwmon_temp);
+                let mount_points = mounts_map.remove(&name).unwrap_or_default();
                 DiskSnapshot {
                     name,
                     model,
                     kind,
                     total_bytes,
-                    read_bps,
-                    write_bps,
-                    busy_pct,
+                    read_bps: metrics.read_bps,
+                    write_bps: metrics.write_bps,
+                    busy_pct: metrics.busy_pct,
                     temp_celsius,
                     smart_health_pct: None,
                     interface,
                     firmware_rev,
+                    serial,
+                    io_scheduler,
+                    logical_block_size,
+                    physical_block_size,
+                    queue_depth,
+                    trim_supported,
+                    read_iops: metrics.read_iops,
+                    write_iops: metrics.write_iops,
+                    avg_latency_ms: metrics.avg_latency_ms,
+                    in_flight: metrics.in_flight,
+                    mount_points,
                 }
             })
             .collect()
@@ -1432,6 +1451,87 @@ fn sample_battery() -> Option<BatteryInfo> {
         power_watts,
         time_remaining_mins,
     })
+}
+
+fn read_disk_mounts_map() -> HashMap<String, Vec<DiskMountInfo>> {
+    let mut map: HashMap<String, Vec<DiskMountInfo>> = HashMap::new();
+    let Ok(raw) = fs::read_to_string("/proc/mounts") else {
+        return map;
+    };
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+
+    for line in raw.lines() {
+        let mut parts = line.split_whitespace();
+        let Some(source) = parts.next() else {
+            continue;
+        };
+        let Some(raw_mount) = parts.next() else {
+            continue;
+        };
+        let Some(fstype) = parts.next() else {
+            continue;
+        };
+        if !source.starts_with("/dev/") {
+            continue;
+        }
+        // Resolve `/dev/disk/by-uuid/...` or symlinks to the underlying block device node.
+        let resolved = fs::canonicalize(source)
+            .ok()
+            .and_then(|p| p.file_name().and_then(|n| n.to_str()).map(str::to_string))
+            .unwrap_or_else(|| source.rsplit('/').next().unwrap_or(source).to_string());
+
+        let Some(disk_name) = parent_whole_disk_name(&resolved) else {
+            continue;
+        };
+        let mount_point = raw_mount.replace("\\040", " ");
+        if !seen.insert((disk_name.clone(), mount_point.clone())) {
+            continue;
+        }
+        let (total_bytes, used_bytes, avail_bytes) =
+            statvfs_space(&mount_point).unwrap_or((0, 0, 0));
+        if total_bytes == 0 {
+            continue;
+        }
+        map.entry(disk_name).or_default().push(DiskMountInfo {
+            mount_point,
+            filesystem: fstype.to_string(),
+            total_bytes,
+            used_bytes,
+            avail_bytes,
+        });
+    }
+
+    for mounts in map.values_mut() {
+        mounts.sort_by(|a, b| {
+            let a_root = a.mount_point == "/";
+            let b_root = b.mount_point == "/";
+            b_root
+                .cmp(&a_root)
+                .then_with(|| b.total_bytes.cmp(&a.total_bytes))
+                .then_with(|| a.mount_point.cmp(&b.mount_point))
+        });
+    }
+    map
+}
+
+#[allow(clippy::unnecessary_cast)]
+fn statvfs_space(path: &str) -> Option<(u64, u64, u64)> {
+    let c_path = std::ffi::CString::new(path).ok()?;
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    let rc = unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) };
+    if rc != 0 {
+        return None;
+    }
+    let frsize = if stat.f_frsize > 0 {
+        stat.f_frsize as u64
+    } else {
+        stat.f_bsize as u64
+    };
+    let total = (stat.f_blocks as u64).saturating_mul(frsize);
+    let free = (stat.f_bfree as u64).saturating_mul(frsize);
+    let avail = (stat.f_bavail as u64).saturating_mul(frsize);
+    let used = total.saturating_sub(free);
+    Some((total, used, avail))
 }
 
 fn build_socket_inode_map() -> HashMap<u64, (u32, String)> {

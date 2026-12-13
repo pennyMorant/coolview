@@ -55,6 +55,23 @@ pub struct DiskCounterSnapshot {
     pub read_bytes: u64,
     pub write_bytes: u64,
     pub io_ms: u64,
+    pub reads_completed: u64,
+    pub writes_completed: u64,
+    pub read_ms: u64,
+    pub write_ms: u64,
+    pub in_flight: u32,
+}
+
+/// Instantaneous per-disk throughput, IOPS, latency, and queue telemetry.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct DiskDeltaMetrics {
+    pub read_bps: u64,
+    pub write_bps: u64,
+    pub busy_pct: f32,
+    pub read_iops: u64,
+    pub write_iops: u64,
+    pub avg_latency_ms: Option<f32>,
+    pub in_flight: u32,
 }
 
 /// Cumulative network interface byte counters.
@@ -232,20 +249,62 @@ impl DeltaCalculator {
         curr: DiskCounterSnapshot,
         elapsed_ms: u64,
     ) -> (u64, u64, f32) {
+        let m = self.update_disk_metrics(device_name, curr, elapsed_ms);
+        (m.read_bps, m.write_bps, m.busy_pct)
+    }
+
+    /// Updates a disk's cumulative counters and returns full throughput, IOPS, latency, and queue metrics.
+    pub fn update_disk_metrics(
+        &mut self,
+        device_name: &str,
+        curr: DiskCounterSnapshot,
+        elapsed_ms: u64,
+    ) -> DiskDeltaMetrics {
         let result = match self.prev_disks.get(device_name).copied() {
             Some(prev) => {
                 let read_bps = Self::compute_rate_bps(prev.read_bytes, curr.read_bytes, elapsed_ms);
                 let write_bps =
                     Self::compute_rate_bps(prev.write_bytes, curr.write_bytes, elapsed_ms);
+                let read_iops =
+                    Self::compute_rate_bps(prev.reads_completed, curr.reads_completed, elapsed_ms);
+                let write_iops = Self::compute_rate_bps(
+                    prev.writes_completed,
+                    curr.writes_completed,
+                    elapsed_ms,
+                );
                 let busy_pct = if elapsed_ms == 0 {
                     0.0
                 } else {
                     let delta_io_ms = curr.io_ms.saturating_sub(prev.io_ms);
                     ((delta_io_ms as f64 / elapsed_ms as f64) * 100.0).clamp(0.0, 100.0) as f32
                 };
-                (read_bps, write_bps, busy_pct)
+                let delta_ops = curr
+                    .reads_completed
+                    .saturating_sub(prev.reads_completed)
+                    .saturating_add(curr.writes_completed.saturating_sub(prev.writes_completed));
+                let delta_wait_ms = curr
+                    .read_ms
+                    .saturating_sub(prev.read_ms)
+                    .saturating_add(curr.write_ms.saturating_sub(prev.write_ms));
+                let avg_latency_ms = if delta_ops > 0 {
+                    Some((delta_wait_ms as f64 / delta_ops as f64) as f32)
+                } else {
+                    None
+                };
+                DiskDeltaMetrics {
+                    read_bps,
+                    write_bps,
+                    busy_pct,
+                    read_iops,
+                    write_iops,
+                    avg_latency_ms,
+                    in_flight: curr.in_flight,
+                }
             }
-            None => (0, 0, 0.0),
+            None => DiskDeltaMetrics {
+                in_flight: curr.in_flight,
+                ..DiskDeltaMetrics::default()
+            },
         };
         self.prev_disks.insert(device_name.to_string(), curr);
         result
@@ -373,21 +432,35 @@ mod tests {
                 read_bytes: 0,
                 write_bytes: 0,
                 io_ms: 100,
+                reads_completed: 10,
+                writes_completed: 20,
+                read_ms: 5,
+                write_ms: 10,
+                in_flight: 1,
             },
             0,
         );
-        let (r, w, busy) = calc.update_disk(
+        let m = calc.update_disk_metrics(
             "nvme0n1",
             DiskCounterSnapshot {
                 read_bytes: 500_000,
                 write_bytes: 250_000,
                 io_ms: 350,
+                reads_completed: 110,
+                writes_completed: 70,
+                read_ms: 35,
+                write_ms: 55,
+                in_flight: 4,
             },
             1000,
         );
-        assert_eq!(r, 500_000);
-        assert_eq!(w, 250_000);
-        assert!((busy - 25.0).abs() < 0.01);
+        assert_eq!(m.read_bps, 500_000);
+        assert_eq!(m.write_bps, 250_000);
+        assert!((m.busy_pct - 25.0).abs() < 0.01);
+        assert_eq!(m.read_iops, 100);
+        assert_eq!(m.write_iops, 50);
+        assert_eq!(m.in_flight, 4);
+        assert!((m.avg_latency_ms.unwrap_or_default() - 0.5).abs() < 0.01);
 
         calc.update_net(
             "wlan0",

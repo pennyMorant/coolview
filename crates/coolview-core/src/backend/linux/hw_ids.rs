@@ -437,6 +437,12 @@ pub struct CachedDiskMeta {
     pub hwmon_temp_path: Option<PathBuf>,
     pub interface: Option<String>,
     pub firmware_rev: Option<String>,
+    pub serial: Option<String>,
+    pub io_scheduler: Option<String>,
+    pub logical_block_size: Option<u32>,
+    pub physical_block_size: Option<u32>,
+    pub queue_depth: Option<u32>,
+    pub trim_supported: Option<bool>,
 }
 
 /// Cached network interface hardware metadata resolved once per interface name.
@@ -669,6 +675,55 @@ fn discover_drm_gpus(amdgpu_ids: Option<&str>, pci_ids: Option<&str>) -> Vec<Cac
     gpus
 }
 
+/// Extracts the active bracketed I/O scheduler name from `/sys/block/<dev>/queue/scheduler`
+/// (e.g. `"[none] mq-deadline kyber bfq"` -> `Some("none")`).
+pub fn parse_active_io_scheduler(raw: &str) -> Option<String> {
+    if let Some(start) = raw.find('[')
+        && let Some(end_rel) = raw[start + 1..].find(']')
+    {
+        let sched = raw[start + 1..start + 1 + end_rel].trim();
+        if !sched.is_empty() {
+            return Some(sched.to_string());
+        }
+    }
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() && !trimmed.contains(' ') {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
+}
+
+/// Maps a Linux partition block device name (e.g. `nvme0n1p2`, `sda1`, `mmcblk0p1`) back to
+/// its parent whole-disk name (`nvme0n1`, `sda`, `mmcblk0`).
+pub fn parent_whole_disk_name(dev_name: &str) -> Option<String> {
+    let base = dev_name.rsplit('/').next().unwrap_or(dev_name).trim();
+    if base.is_empty() {
+        return None;
+    }
+    if base.starts_with("nvme") || base.starts_with("mmcblk") {
+        if let Some((prefix, suffix)) = base.rsplit_once('p')
+            && !prefix.is_empty()
+            && !suffix.is_empty()
+            && suffix.bytes().all(|b| b.is_ascii_digit())
+        {
+            return Some(prefix.to_string());
+        }
+        return Some(base.to_string());
+    }
+    if base.starts_with("sd")
+        || base.starts_with("vd")
+        || base.starts_with("hd")
+        || base.starts_with("xvd")
+    {
+        let trimmed = base.trim_end_matches(|c: char| c.is_ascii_digit());
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    None
+}
+
 #[cfg(unix)]
 fn resolve_disk_meta(name: &str) -> CachedDiskMeta {
     let block_dir = PathBuf::from(format!("/sys/block/{name}"));
@@ -694,17 +749,43 @@ fn resolve_disk_meta(name: &str) -> CachedDiskMeta {
 
     let hwmon_temp_path = find_disk_hwmon_temp_path(&block_dir.join("device"));
 
+    let serial = read_trimmed_path(&block_dir.join("device/serial"))
+        .map(|s| collapse_whitespace(&s))
+        .filter(|s| !s.is_empty());
+
+    let queue_dir = block_dir.join("queue");
+    let io_scheduler =
+        read_trimmed_path(&queue_dir.join("scheduler")).and_then(|s| parse_active_io_scheduler(&s));
+    let logical_block_size = read_trimmed_path(&queue_dir.join("logical_block_size"))
+        .and_then(|s| s.parse::<u32>().ok());
+    let physical_block_size = read_trimmed_path(&queue_dir.join("physical_block_size"))
+        .and_then(|s| s.parse::<u32>().ok());
+    let queue_depth =
+        read_trimmed_path(&queue_dir.join("nr_requests")).and_then(|s| s.parse::<u32>().ok());
+    let trim_supported = read_trimmed_path(&queue_dir.join("discard_max_bytes"))
+        .and_then(|s| s.parse::<u64>().ok())
+        .map(|v| v > 0);
+
     let (interface, firmware_rev) = if name.starts_with("nvme") {
         let nvme_dev = block_dir.join("device");
         let firmware = read_trimmed_path(&nvme_dev.join("firmware_rev"))
             .map(|s| collapse_whitespace(&s))
             .filter(|s| !s.is_empty());
+        // Walk up canonical ancestors of `device` (e.g. `.../0000:01:00.0/nvme/nvme0` -> `0000:01:00.0`)
+        // so PCIe Gen/width is reliably resolved across all Linux kernels.
         let pcie = read_pcie_link(&nvme_dev.join("device"))
             .or_else(|| read_pcie_link(&nvme_dev))
             .or_else(|| {
-                fs::canonicalize(&nvme_dev)
-                    .ok()
-                    .and_then(|canon| canon.parent().and_then(read_pcie_link))
+                fs::canonicalize(&nvme_dev).ok().and_then(|canon| {
+                    let mut cur = canon.as_path();
+                    for _ in 0..4 {
+                        if let Some(link) = read_pcie_link(cur) {
+                            return Some(link);
+                        }
+                        cur = cur.parent()?;
+                    }
+                    None
+                })
             });
         let iface = match pcie {
             Some(link) => format!("NVMe · {link}"),
@@ -731,6 +812,12 @@ fn resolve_disk_meta(name: &str) -> CachedDiskMeta {
         hwmon_temp_path,
         interface,
         firmware_rev,
+        serial,
+        io_scheduler,
+        logical_block_size,
+        physical_block_size,
+        queue_depth,
+        trim_supported,
     }
 }
 
@@ -1633,5 +1720,34 @@ flags\t\t: fpu vme vmx aes avx2
         assert_eq!(gpus[2].is_discrete, Some(true));
         assert_eq!(gpus[3].name, "AMD Radeon Graphics (Granite Ridge)");
         assert_eq!(gpus[3].is_discrete, Some(false));
+    }
+
+    #[test]
+    fn parses_disk_io_scheduler_and_parent_whole_disk() {
+        assert_eq!(
+            parse_active_io_scheduler("[none] mq-deadline kyber bfq").as_deref(),
+            Some("none")
+        );
+        assert_eq!(
+            parse_active_io_scheduler("none [mq-deadline] bfq").as_deref(),
+            Some("mq-deadline")
+        );
+        assert_eq!(parse_active_io_scheduler("none").as_deref(), Some("none"));
+        assert_eq!(parse_active_io_scheduler(""), None);
+
+        assert_eq!(
+            parent_whole_disk_name("/dev/nvme0n1p2").as_deref(),
+            Some("nvme0n1")
+        );
+        assert_eq!(
+            parent_whole_disk_name("nvme1n1").as_deref(),
+            Some("nvme1n1")
+        );
+        assert_eq!(parent_whole_disk_name("/dev/sda1").as_deref(), Some("sda"));
+        assert_eq!(
+            parent_whole_disk_name("/dev/mmcblk0p1").as_deref(),
+            Some("mmcblk0")
+        );
+        assert_eq!(parent_whole_disk_name("loop0"), None);
     }
 }

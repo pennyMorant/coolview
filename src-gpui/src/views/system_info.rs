@@ -961,6 +961,13 @@ impl SystemInfoView {
                         theme.surface_high,
                     ));
                 }
+                if disk.trim_supported == Some(true) {
+                    chips = chips.child(Self::render_mono_chip(
+                        "TRIM",
+                        theme.gpu_emerald,
+                        theme.gpu_emerald_fill,
+                    ));
+                }
                 if let Some(temp) = disk.temp_celsius {
                     chips = chips.child(Self::render_mono_chip(
                         format!("{temp:.0}°C"),
@@ -977,46 +984,111 @@ impl SystemInfoView {
                     chips = chips.child(Self::render_mono_chip(format!("SMART {smart}%"), fg, bg));
                 }
 
-                list = list.child(
-                    div()
-                        .p(px(10.0))
-                        .rounded(px(SHAPE_MD))
-                        .bg(theme.stage_bg)
-                        .flex()
-                        .flex_col()
-                        .gap(px(5.0))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .truncate()
-                                        .child(SharedString::from(title)),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(10.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.disk_amber)
-                                        .flex_shrink_0()
-                                        .child(format!(
-                                            "R {} · W {}",
-                                            format_bps(disk.read_bps),
-                                            format_bps(disk.write_bps)
-                                        )),
-                                ),
-                        )
-                        .child(chips),
-                );
+                let mut spec_parts: Vec<String> = Vec::new();
+                if let Some(ref serial) = disk.serial
+                    && !serial.trim().is_empty()
+                {
+                    spec_parts.push(format!("S/N {}", serial.trim()));
+                }
+                if let (Some(lbs), Some(pbs)) = (disk.logical_block_size, disk.physical_block_size)
+                {
+                    if lbs == pbs {
+                        spec_parts.push(format!("{} {}B", t(lang, "扇区", "Sector"), lbs));
+                    } else {
+                        spec_parts.push(format!("{} {}B/{}B", t(lang, "扇区", "Sector"), lbs, pbs));
+                    }
+                }
+                if let Some(ref sched) = disk.io_scheduler
+                    && !sched.trim().is_empty()
+                {
+                    spec_parts.push(format!("{} {}", t(lang, "调度", "Sched"), sched.trim()));
+                }
+                if let Some(qd) = disk.queue_depth {
+                    spec_parts.push(format!("QD {qd}"));
+                }
+
+                let mut disk_card = div()
+                    .p(px(10.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.stage_bg)
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(SharedString::from(title)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.disk_amber)
+                                    .flex_shrink_0()
+                                    .child(format!(
+                                        "R {} · W {}",
+                                        format_bps(disk.read_bps),
+                                        format_bps(disk.write_bps)
+                                    )),
+                            ),
+                    )
+                    .child(chips);
+
+                if !spec_parts.is_empty() {
+                    disk_card = disk_card.child(
+                        div()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.0))
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(SharedString::from(spec_parts.join(" · "))),
+                    );
+                }
+
+                if !disk.mount_points.is_empty() {
+                    let mounts_text: Vec<String> = disk
+                        .mount_points
+                        .iter()
+                        .take(3)
+                        .map(|m| {
+                            let pct = if m.total_bytes > 0 {
+                                ((m.used_bytes as f64 / m.total_bytes as f64) * 100.0).round()
+                                    as u32
+                            } else {
+                                0
+                            };
+                            format!(
+                                "{} ({}) {}/{} ({pct}%)",
+                                m.mount_point,
+                                m.filesystem,
+                                format_bytes(m.used_bytes),
+                                format_bytes(m.total_bytes)
+                            )
+                        })
+                        .collect();
+                    disk_card = disk_card.child(
+                        div()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.0))
+                            .text_color(theme.text_secondary)
+                            .truncate()
+                            .child(SharedString::from(mounts_text.join("  |  "))),
+                    );
+                }
+
+                list = list.child(disk_card);
             }
         }
 

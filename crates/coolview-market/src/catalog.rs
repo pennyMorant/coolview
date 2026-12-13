@@ -90,7 +90,7 @@ fn tags(items: &[&str]) -> Vec<String> {
 pub fn curated_catalog() -> Vec<MarketApp> {
     vec![
         // =====================================================================
-        // 1. AiAgents (20)
+        // 1. AiAgents (21)
         // =====================================================================
         MarketApp {
             id: "antigravity".into(),
@@ -438,18 +438,58 @@ pub fn curated_catalog() -> Vec<MarketApp> {
             featured_rank: Some(4),
         },
         MarketApp {
+            id: "openai-codex-desktop".into(),
+            name: "OpenAI Codex".into(),
+            summary_zh: "OpenAI 官方 Codex 桌面工作区客户端，多任务异步代码 Agent 协作".into(),
+            summary_en: "OpenAI's official Codex desktop workspace for parallel coding agents"
+                .into(),
+            category: MarketCategory::AiAgents,
+            origin: MarketOrigin::Official,
+            homepage: "https://chatgpt.com/codex".into(),
+            icon_hint: "codex".into(),
+            icon_url: favicon("openai.com"),
+            tags: tags(&[
+                "ai",
+                "agent",
+                "codex",
+                "openai",
+                "desktop",
+                "客户端",
+                "编程",
+                "chatgpt",
+            ]),
+            methods: vec![webapp("https://chatgpt.com/codex", "openai-codex")],
+            detect_bin: None,
+            detect_flatpak: None,
+            stars: None,
+            featured_rank: Some(4),
+        },
+        MarketApp {
             id: "openai-codex".into(),
             name: "OpenAI Codex CLI".into(),
-            summary_zh: "OpenAI 官方开源终端编程 Agent，支持本地读写与命令执行".into(),
-            summary_en: "OpenAI's lightweight open-source coding agent that runs in your terminal"
+            summary_zh: "OpenAI 官方开源终端编程 Agent（@openai/codex），支持本地读写与命令执行"
+                .into(),
+            summary_en: "OpenAI's official open-source terminal coding agent (@openai/codex)"
                 .into(),
             category: MarketCategory::AiAgents,
             origin: MarketOrigin::Official,
             homepage: "https://github.com/openai/codex".into(),
             icon_hint: "codex".into(),
             icon_url: favicon("openai.com"),
-            tags: tags(&["ai", "agent", "cli", "openai", "codex", "终端", "编程"]),
-            methods: vec![npm_cli("@openai/codex", "codex")],
+            tags: tags(&[
+                "ai",
+                "agent",
+                "cli",
+                "codex",
+                "codex-cli",
+                "openai",
+                "终端",
+                "编程",
+            ]),
+            methods: vec![
+                npm_cli("@openai/codex", "codex"),
+                gh("openai", "codex", None),
+            ],
             detect_bin: Some("codex".into()),
             detect_flatpak: None,
             stars: None,
@@ -1643,8 +1683,8 @@ mod tests {
         let apps = curated_catalog();
         assert_eq!(
             apps.len(),
-            66,
-            "expected exactly 66 curated apps, got {}",
+            67,
+            "expected exactly 67 curated apps, got {}",
             apps.len()
         );
 
@@ -1686,7 +1726,7 @@ mod tests {
                 cat
             );
         }
-        assert_eq!(counts.get(&MarketCategory::AiAgents), Some(&20));
+        assert_eq!(counts.get(&MarketCategory::AiAgents), Some(&21));
         assert_eq!(counts.get(&MarketCategory::DevTools), Some(&10));
         assert_eq!(counts.get(&MarketCategory::BrowsersNet), Some(&8));
         assert_eq!(counts.get(&MarketCategory::Social), Some(&6));
@@ -1699,6 +1739,8 @@ mod tests {
             "antigravity",
             "antigravity-cli",
             "chatgpt",
+            "openai-codex-desktop",
+            "openai-codex",
             "windsurf",
             "lm-studio",
             "anything-llm",

@@ -579,8 +579,13 @@ pub fn parse_proc_diskstats(content: &str) -> Vec<(String, DiskCounterSnapshot)>
         if !is_whole_disk_device(name) {
             continue;
         }
+        let reads_completed = fields[3].parse::<u64>().unwrap_or(0);
         let sectors_read = fields[5].parse::<u64>().unwrap_or(0);
+        let read_ms = fields[6].parse::<u64>().unwrap_or(0);
+        let writes_completed = fields[7].parse::<u64>().unwrap_or(0);
         let sectors_written = fields[9].parse::<u64>().unwrap_or(0);
+        let write_ms = fields[10].parse::<u64>().unwrap_or(0);
+        let in_flight = fields[11].parse::<u32>().unwrap_or(0);
         let io_ms = fields[12].parse::<u64>().unwrap_or(0);
         out.push((
             name.to_string(),
@@ -588,6 +593,11 @@ pub fn parse_proc_diskstats(content: &str) -> Vec<(String, DiskCounterSnapshot)>
                 read_bytes: sectors_read.saturating_mul(512),
                 write_bytes: sectors_written.saturating_mul(512),
                 io_ms,
+                reads_completed,
+                writes_completed,
+                read_ms,
+                write_ms,
+                in_flight,
             },
         ));
     }

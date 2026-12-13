@@ -385,8 +385,34 @@ impl SystemBackend for MockBackend {
                 busy_pct: disk_busy,
                 temp_celsius: Some(39.5 + (disk_busy * 0.12)),
                 smart_health_pct: Some(99),
-                interface: Some("NVMe · PCIe 4.0 x4".to_string()),
+                interface: Some("NVMe · PCIe Gen4 x4".to_string()),
                 firmware_rev: Some("4B2QJXD7".to_string()),
+                serial: Some("S73WNJ0W401298K".to_string()),
+                io_scheduler: Some("none".to_string()),
+                logical_block_size: Some(512),
+                physical_block_size: Some(512),
+                queue_depth: Some(1023),
+                trim_supported: Some(true),
+                read_iops: (read_bps / (16 * 1024)).max(12),
+                write_iops: (write_bps / (16 * 1024)).max(8),
+                avg_latency_ms: Some((0.18 + disk_busy * 0.012).clamp(0.1, 12.0)),
+                in_flight: ((disk_busy / 12.0) as u32).max(1),
+                mount_points: vec![
+                    crate::model::DiskMountInfo {
+                        mount_point: "/".to_string(),
+                        filesystem: "btrfs".to_string(),
+                        total_bytes: 1860 * GIB,
+                        used_bytes: 612 * GIB,
+                        avail_bytes: 1248 * GIB,
+                    },
+                    crate::model::DiskMountInfo {
+                        mount_point: "/boot/efi".to_string(),
+                        filesystem: "vfat".to_string(),
+                        total_bytes: GIB,
+                        used_bytes: 142 * MIB,
+                        avail_bytes: 882 * MIB,
+                    },
+                ],
             }];
 
             let rx_bps = (420 * 1024) + ((t * 0.5).sin().abs() * (3 * MIB) as f64) as u64;

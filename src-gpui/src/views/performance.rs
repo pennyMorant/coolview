@@ -1521,7 +1521,15 @@ impl PerformanceView {
                     .flex_wrap()
                     .items_center()
                     .gap(px(5.0));
-                if !disk.kind.is_empty() {
+                if let Some(ref iface) = disk.interface
+                    && !iface.trim().is_empty()
+                {
+                    pills = pills.child(Self::render_chip(
+                        iface.trim().to_string(),
+                        theme.on_primary_container,
+                        theme.primary_container,
+                    ));
+                } else if !disk.kind.is_empty() {
                     pills = pills.child(Self::render_chip(
                         disk.kind.clone(),
                         theme.on_primary_container,
@@ -1535,11 +1543,27 @@ impl PerformanceView {
                         theme.surface_high,
                     ));
                 }
+                if let Some(ref fw) = disk.firmware_rev
+                    && !fw.trim().is_empty()
+                {
+                    pills = pills.child(Self::render_chip(
+                        format!("FW {}", fw.trim()),
+                        theme.text_muted,
+                        theme.surface_high,
+                    ));
+                }
+                if disk.trim_supported == Some(true) {
+                    pills = pills.child(Self::render_chip(
+                        "TRIM",
+                        theme.gpu_emerald,
+                        theme.gpu_emerald_fill,
+                    ));
+                }
                 if let Some(temp) = disk.temp_celsius {
                     pills = pills.child(Self::render_chip(
                         format!("{temp:.0}°C"),
-                        theme.text_secondary,
-                        theme.surface_high,
+                        theme.disk_amber,
+                        theme.warn_container,
                     ));
                 }
                 if let Some(smart) = disk.smart_health_pct {
@@ -1557,45 +1581,185 @@ impl PerformanceView {
                     format!("{} · {}", disk.name, disk.model.trim())
                 };
 
-                root = root.child(
-                    div()
-                        .p(px(10.0))
-                        .rounded(px(SHAPE_MD))
-                        .bg(theme.stage_bg)
+                // Hardware spec metadata line (Serial / Sector / I/O Scheduler / Queue Depth)
+                let mut hw_specs: Vec<String> = Vec::new();
+                if let Some(ref serial) = disk.serial
+                    && !serial.trim().is_empty()
+                {
+                    hw_specs.push(format!("S/N {}", serial.trim()));
+                }
+                if let (Some(lbs), Some(pbs)) = (disk.logical_block_size, disk.physical_block_size)
+                {
+                    if lbs == pbs {
+                        hw_specs.push(format!("{} {}B", t(lang, "扇区", "Sector"), lbs));
+                    } else {
+                        hw_specs.push(format!("{} {}B/{}B", t(lang, "扇区", "Sector"), lbs, pbs));
+                    }
+                }
+                if let Some(ref sched) = disk.io_scheduler
+                    && !sched.trim().is_empty()
+                {
+                    hw_specs.push(format!("{} {}", t(lang, "调度", "Sched"), sched.trim()));
+                }
+                if let Some(qd) = disk.queue_depth {
+                    hw_specs.push(format!("QD {qd}"));
+                }
+
+                // Live IOPS & Latency telemetry line
+                let mut io_meta_parts = vec![
+                    format!("R {} IOPS", disk.read_iops),
+                    format!("W {} IOPS", disk.write_iops),
+                ];
+                if let Some(lat) = disk.avg_latency_ms {
+                    io_meta_parts.push(format!("{} {lat:.2}ms", t(lang, "延迟", "Lat")));
+                }
+                if disk.in_flight > 0 {
+                    io_meta_parts.push(format!(
+                        "{} {}",
+                        t(lang, "队列", "In-Flight"),
+                        disk.in_flight
+                    ));
+                }
+
+                let mut disk_card = div()
+                    .p(px(10.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.stage_bg)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .truncate()
+                            .child(SharedString::from(title)),
+                    )
+                    .child(pills)
+                    .child(Self::render_labeled_bar_row(
+                        t(lang, "读取 Read", "Read"),
+                        format_bps(disk.read_bps),
+                        read_r,
+                        theme.net_cyan,
+                        theme,
+                    ))
+                    .child(Self::render_labeled_bar_row(
+                        t(lang, "写入 Write", "Write"),
+                        format_bps(disk.write_bps),
+                        write_r,
+                        theme.cpu_blue,
+                        theme,
+                    ))
+                    .child(Self::render_labeled_bar_row(
+                        t(lang, "繁忙度 Busy", "Busy"),
+                        format_pct(disk.busy_pct),
+                        busy_r,
+                        theme.disk_amber,
+                        theme,
+                    ))
+                    .child(
+                        div()
+                            .pt(px(2.0))
+                            .font_family(mono_font_family())
+                            .text_size(px(10.0))
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(SharedString::from(io_meta_parts.join(" · "))),
+                    );
+
+                if !hw_specs.is_empty() {
+                    disk_card = disk_card.child(
+                        div()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.0))
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(SharedString::from(hw_specs.join(" · "))),
+                    );
+                }
+
+                if !disk.mount_points.is_empty() {
+                    let mut mounts_col = div()
+                        .pt(px(4.0))
+                        .border_t_1()
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_col()
-                        .gap(px(6.0))
-                        .child(
+                        .gap(px(4.0));
+                    for m in disk.mount_points.iter().take(4) {
+                        let used_ratio = if m.total_bytes > 0 {
+                            (m.used_bytes as f32 / m.total_bytes as f32).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let pct = (used_ratio * 100.0).round() as u32;
+                        let bar_color = if used_ratio >= 0.90 {
+                            theme.status_critical
+                        } else if used_ratio >= 0.78 {
+                            theme.status_warning
+                        } else {
+                            theme.disk_amber
+                        };
+                        mounts_col = mounts_col.child(
                             div()
-                                .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_primary)
-                                .truncate()
-                                .child(SharedString::from(title)),
-                        )
-                        .child(pills)
-                        .child(Self::render_labeled_bar_row(
-                            t(lang, "读取 Read", "Read"),
-                            format_bps(disk.read_bps),
-                            read_r,
-                            theme.net_cyan,
-                            theme,
-                        ))
-                        .child(Self::render_labeled_bar_row(
-                            t(lang, "写入 Write", "Write"),
-                            format_bps(disk.write_bps),
-                            write_r,
-                            theme.cpu_blue,
-                            theme,
-                        ))
-                        .child(Self::render_labeled_bar_row(
-                            t(lang, "繁忙度 Busy", "Busy"),
-                            format_pct(disk.busy_pct),
-                            busy_r,
-                            theme.disk_amber,
-                            theme,
-                        )),
-                );
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.5))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .justify_between()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(10.0))
+                                                .text_color(theme.text_secondary)
+                                                .truncate()
+                                                .child(SharedString::from(format!(
+                                                    "{} ({})",
+                                                    m.mount_point, m.filesystem
+                                                ))),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(10.0))
+                                                .text_color(theme.text_muted)
+                                                .child(SharedString::from(format!(
+                                                    "{} / {} ({pct}%)",
+                                                    format_bytes(m.used_bytes),
+                                                    format_bytes(m.total_bytes)
+                                                ))),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .w_full()
+                                        .h(px(3.5))
+                                        .rounded_full()
+                                        .bg(theme.surface_high)
+                                        .overflow_hidden()
+                                        .child(
+                                            div()
+                                                .h_full()
+                                                .w(gpui_kit::relative(used_ratio))
+                                                .rounded_full()
+                                                .bg(bar_color),
+                                        ),
+                                ),
+                        );
+                    }
+                    disk_card = disk_card.child(mounts_col);
+                }
+
+                root = root.child(disk_card);
             }
         }
 

@@ -125,6 +125,15 @@ pub struct GpuSnapshot {
     pub fan_rpm: Option<u32>,
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct DiskMountInfo {
+    pub mount_point: String,
+    pub filesystem: String,
+    pub total_bytes: u64,
+    pub used_bytes: u64,
+    pub avail_bytes: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DiskSnapshot {
     pub name: String,
@@ -142,6 +151,28 @@ pub struct DiskSnapshot {
     pub interface: Option<String>,
     #[serde(default)]
     pub firmware_rev: Option<String>,
+    #[serde(default)]
+    pub serial: Option<String>,
+    #[serde(default)]
+    pub io_scheduler: Option<String>,
+    #[serde(default)]
+    pub logical_block_size: Option<u32>,
+    #[serde(default)]
+    pub physical_block_size: Option<u32>,
+    #[serde(default)]
+    pub queue_depth: Option<u32>,
+    #[serde(default)]
+    pub trim_supported: Option<bool>,
+    #[serde(default)]
+    pub read_iops: u64,
+    #[serde(default)]
+    pub write_iops: u64,
+    #[serde(default)]
+    pub avg_latency_ms: Option<f32>,
+    #[serde(default)]
+    pub in_flight: u32,
+    #[serde(default)]
+    pub mount_points: Vec<DiskMountInfo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
