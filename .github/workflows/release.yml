@@ -92,31 +92,36 @@ jobs:
 
       - name: Install Linux system build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            build-essential \
-            pkg-config \
-            curl \
-            desktop-file-utils \
-            file \
-            rpm \
-            libegl-dev \
-            libfontconfig1-dev \
-            libfreetype6-dev \
-            libssl-dev \
-            libvulkan-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxcb1-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libxcb-xkb-dev \
-            libxcursor-dev \
-            libxi-dev \
-            libxkbcommon-dev \
-            libxkbcommon-x11-dev \
-            libxrandr-dev
+          for attempt in 1 2 3; do
+            sudo apt-get update -o Acquire::Retries=3 && \
+            sudo apt-get install -y --no-install-recommends --fix-missing \
+              build-essential \
+              pkg-config \
+              curl \
+              desktop-file-utils \
+              file \
+              rpm \
+              libegl-dev \
+              libfontconfig1-dev \
+              libfreetype6-dev \
+              libssl-dev \
+              libvulkan-dev \
+              libwayland-dev \
+              libx11-dev \
+              libxcb1-dev \
+              libxcb-render0-dev \
+              libxcb-shape0-dev \
+              libxcb-xfixes0-dev \
+              libxcb-xkb-dev \
+              libxcursor-dev \
+              libxi-dev \
+              libxkbcommon-dev \
+              libxkbcommon-x11-dev \
+              libxrandr-dev && break
+            echo "apt-get attempt ${attempt} failed; retrying in 5s..."
+            if [ "${attempt}" -eq 3 ]; then exit 1; fi
+            sleep 5
+          done
 
       - name: Install Rust stable toolchain
         uses: dtolnay/rust-toolchain@stable
