@@ -237,7 +237,12 @@ where
         .id("command-palette-backdrop")
         .absolute()
         .inset_0()
-        .bg(gpui_kit::hsla(0.0, 0.0, 0.0, 0.52))
+        .bg(gpui_kit::hsla(
+            0.0,
+            0.0,
+            0.0,
+            if theme.is_dark { 0.54 } else { 0.36 },
+        ))
         .flex()
         .items_start()
         .justify_center()
@@ -252,7 +257,7 @@ where
                 .rounded(px(SHAPE_XL))
                 .bg(theme.surface_high)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(theme.border_strong)
                 .shadow_lg()
                 .p(px(16.0))
                 .flex()
@@ -314,6 +319,7 @@ where
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb(px(6.0))
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
@@ -464,7 +470,7 @@ where
                                                 .border_1()
                                                 .border_color(theme.border_subtle)
                                                 .font_family(mono_font_family())
-                                                .text_size(px(10.5))
+                                                .text_size(px(11.0))
                                                 .text_color(theme.text_secondary)
                                                 .child("Enter"),
                                         )
@@ -485,7 +491,7 @@ where
                                                 .border_1()
                                                 .border_color(theme.border_subtle)
                                                 .font_family(mono_font_family())
-                                                .text_size(px(10.5))
+                                                .text_size(px(11.0))
                                                 .text_color(theme.text_secondary)
                                                 .child("ESC"),
                                         )
@@ -495,7 +501,7 @@ where
                         .child(
                             div()
                                 .font_family(mono_font_family())
-                                .text_size(px(10.5))
+                                .text_size(px(11.0))
                                 .text_color(theme.text_muted)
                                 .child("Ctrl+K"),
                         ),

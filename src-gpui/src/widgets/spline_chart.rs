@@ -80,14 +80,14 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             // 7.2px hover beacon, nor 8.5px pulsing live halo clip at 0% or 100%.
             let pad_top = 10.0_f32.min((height * 0.25).max(4.0));
             let pad_bottom = 10.0_f32.min((height * 0.25).max(4.0));
-            let usable_h = (height - pad_top - pad_bottom).max(1.0);
-            let bottom_y = top + height - pad_bottom;
-
-            // 1. Hairline horizontal guides (25%, 50%, 75%) + subtle 0% baseline + faint vertical quarter guides
             let snapped_left = left.round();
             let snapped_width = width.round().max(1.0);
             let snapped_top = (top + pad_top).round();
+            let bottom_y = (top + height - pad_bottom).round();
+            let usable_h = (bottom_y - snapped_top).max(1.0);
             let snapped_usable_h = usable_h.round().max(1.0);
+
+            // 1. Hairline horizontal guides (25%, 50%, 75%) + subtle 0% baseline + faint vertical quarter guides
             let v_grid_color = hsla(
                 cfg.grid_color.h,
                 cfg.grid_color.s,
@@ -96,7 +96,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             );
             for step in 1..=3 {
                 let frac = step as f32 / 4.0;
-                let y = (top + pad_top + frac * usable_h).round();
+                let y = (snapped_top + frac * usable_h).round();
                 window.paint_quad(fill(
                     Bounds::new(
                         Point::new(px(snapped_left), px(y)),
@@ -117,7 +117,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             // Subtle 0% baseline quad at bottom_y
             window.paint_quad(fill(
                 Bounds::new(
-                    Point::new(px(snapped_left), px(bottom_y.round())),
+                    Point::new(px(snapped_left), px(bottom_y)),
                     Size::new(px(snapped_width), px(1.0)),
                 ),
                 hsla(
@@ -157,7 +157,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     .map(|(i, v)| {
                         let x = left + (i as f32 - phase) * step_x;
                         let norm = (*v / max_val).clamp(0.0, 1.0);
-                        let y = top + pad_top + (1.0 - norm) * usable_h;
+                        let y = snapped_top + (1.0 - norm) * usable_h;
                         (x, y)
                     })
                     .collect()
@@ -169,7 +169,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     .map(|(i, v)| {
                         let x = left + i as f32 * step_x;
                         let norm = (*v / max_val).clamp(0.0, 1.0);
-                        let y = top + pad_top + (1.0 - norm) * usable_h;
+                        let y = snapped_top + (1.0 - norm) * usable_h;
                         (x, y)
                     })
                     .collect()
@@ -257,9 +257,13 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     cfg.crosshair_color.l,
                     (cfg.crosshair_color.a * 1.45).clamp(0.42, 0.72),
                 );
+                let snapped_cx = cx_pos.round().clamp(
+                    snapped_left,
+                    (snapped_left + snapped_width - 1.0).max(snapped_left),
+                );
                 window.paint_quad(fill(
                     Bounds::new(
-                        Point::new(px(cx_pos.round()), px(snapped_top)),
+                        Point::new(px(snapped_cx), px(snapped_top)),
                         Size::new(px(1.0), px(snapped_usable_h)),
                     ),
                     v_guide_color,
@@ -277,9 +281,10 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     cfg.crosshair_color.l,
                     (cfg.crosshair_color.a * 0.85).clamp(0.24, 0.48),
                 );
+                let snapped_dot_y = dot_y.round().clamp(snapped_top, bottom_y);
                 window.paint_quad(fill(
                     Bounds::new(
-                        Point::new(px(snapped_left), px(dot_y.round())),
+                        Point::new(px(snapped_left), px(snapped_dot_y)),
                         Size::new(px(snapped_width), px(1.0)),
                     ),
                     h_guide_color,

@@ -1063,6 +1063,7 @@ impl ProcessesView {
         let studio_open = !self.studio_collapsed;
         let hover_bg = theme.surface_high;
         let row_hover = theme.row_hover;
+        let hover_text = theme.text_primary;
         let border_subtle = theme.border_subtle;
         let border_strong = theme.border_strong;
         let pill_h = 28.0_f32;
@@ -1071,6 +1072,7 @@ impl ProcessesView {
 
         let mode_segmented = div()
             .h(px(pill_h))
+            .flex_shrink_0()
             .flex()
             .flex_row()
             .items_center()
@@ -1086,10 +1088,11 @@ impl ProcessesView {
                     .enumerate()
                     .map(|(idx, (mode, label))| {
                         let active = current_mode == mode;
-                        let mut seg = div()
+                        div()
                             .id(("proc-view-mode", idx))
                             .h(px(seg_inner_h))
                             .px(px(if tier == TableTier::S { 9.0 } else { 11.0 }))
+                            .flex_shrink_0()
                             .rounded_full()
                             .flex()
                             .items_center()
@@ -1112,16 +1115,19 @@ impl ProcessesView {
                             } else {
                                 theme.text_secondary
                             })
+                            .hover(move |s| {
+                                if active {
+                                    s.opacity(0.92)
+                                } else {
+                                    s.bg(row_hover).text_color(hover_text)
+                                }
+                            })
                             .on_click(cx.listener(move |this, _ev, _window, cx| {
                                 this.query.mode = mode;
                                 this.bump_structure_rev();
                                 cx.notify();
-                            }));
-
-                        if !active {
-                            seg = seg.hover(move |s| s.bg(row_hover));
-                        }
-                        seg.child(label)
+                            }))
+                            .child(label)
                     }),
             );
 
@@ -1145,10 +1151,11 @@ impl ProcessesView {
 
         for (idx, (scope, label)) in scope_filters.into_iter().enumerate() {
             let active = current_scope == scope;
-            let mut chip = div()
+            let chip = div()
                 .id(("proc-scope-chip", idx))
                 .h(px(pill_h))
                 .px(px(pill_px))
+                .flex_shrink_0()
                 .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(if active { border_strong } else { border_subtle })
@@ -1173,15 +1180,21 @@ impl ProcessesView {
                 } else {
                     theme.text_secondary
                 })
+                .hover(move |s| {
+                    if active {
+                        s.opacity(0.92)
+                    } else {
+                        s.bg(hover_bg)
+                            .border_color(border_strong)
+                            .text_color(hover_text)
+                    }
+                })
                 .on_click(cx.listener(move |this, _ev, _window, cx| {
                     this.query.scope = scope;
                     this.bump_structure_rev();
                     cx.notify();
                 }));
 
-            if !active {
-                chip = chip.hover(move |s| s.bg(hover_bg).border_color(border_strong));
-            }
             left_controls = left_controls.child(chip.child(label));
         }
 
@@ -1193,10 +1206,11 @@ impl ProcessesView {
             ProcessViewMode::AppGrouped | ProcessViewMode::Tree
         ) {
             let expand_all = self.query.expand_all;
-            let mut expand_chip = div()
+            let expand_chip = div()
                 .id("proc-expand-all-chip")
                 .h(px(pill_h))
                 .px(px(pill_px))
+                .flex_shrink_0()
                 .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(if expand_all {
@@ -1225,13 +1239,18 @@ impl ProcessesView {
                     theme.text_secondary
                 })
                 .whitespace_nowrap()
+                .hover(move |s| {
+                    if expand_all {
+                        s.bg(hover_bg).border_color(border_strong)
+                    } else {
+                        s.bg(hover_bg)
+                            .border_color(border_strong)
+                            .text_color(hover_text)
+                    }
+                })
                 .on_click(cx.listener(|this, _ev, _window, cx| {
                     this.toggle_expand_all(cx);
                 }));
-            if !expand_all {
-                expand_chip =
-                    expand_chip.hover(move |s| s.bg(hover_bg).border_color(border_strong));
-            }
             left_controls = left_controls.child(expand_chip.child(if expand_all {
                 t(lang, "全部折叠", "Collapse All")
             } else {
@@ -1272,6 +1291,7 @@ impl ProcessesView {
             .id("proc-freeze-chip")
             .h(px(pill_h))
             .px(px(pill_px))
+            .flex_shrink_0()
             .rounded(px(SHAPE_SM))
             .border_1()
             .border_color(freeze_border)
@@ -1316,10 +1336,11 @@ impl ProcessesView {
 
         // Studio sidebar toggle chip (XL / L docked mode)
         if !tier.uses_overlay_inspector() {
-            let mut studio_chip = div()
+            let studio_chip = div()
                 .id("proc-studio-toggle")
                 .h(px(pill_h))
                 .px(px(pill_px))
+                .flex_shrink_0()
                 .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(if studio_open {
@@ -1348,14 +1369,19 @@ impl ProcessesView {
                     theme.text_secondary
                 })
                 .whitespace_nowrap()
+                .hover(move |s| {
+                    if studio_open {
+                        s.bg(hover_bg).border_color(border_strong)
+                    } else {
+                        s.bg(hover_bg)
+                            .border_color(border_strong)
+                            .text_color(hover_text)
+                    }
+                })
                 .on_click(cx.listener(|this, _ev, _window, cx| {
                     this.studio_collapsed = !this.studio_collapsed;
                     cx.notify();
                 }));
-            if !studio_open {
-                studio_chip =
-                    studio_chip.hover(move |s| s.bg(hover_bg).border_color(border_strong));
-            }
             left_controls =
                 left_controls.child(studio_chip.child(t(lang, "详情边栏", "Inspector")));
         }
@@ -1375,6 +1401,7 @@ impl ProcessesView {
             bar = bar.child(
                 div()
                     .h(px(pill_h))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .font_family(mono_font_family())
@@ -1936,6 +1963,7 @@ impl ProcessesView {
                 .child(
                     div().w(px(tier.state_col_w())).flex_shrink_0().child(
                         div()
+                            .flex_shrink_0()
                             .px(px(6.0))
                             .py(px(1.5))
                             .rounded(px(SHAPE_SM))
@@ -2279,15 +2307,19 @@ impl ProcessesView {
                     .flex_row()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.0))
                     .child(
                         div()
+                            .min_w_0()
                             .text_size(px(14.5))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
+                            .truncate()
                             .child(t(lang, "Cgroup 资源聚光灯", "Cgroup Resource Spotlight")),
                     )
                     .child(
                         div()
+                            .flex_shrink_0()
                             .px(px(8.0))
                             .py(px(2.5))
                             .rounded(px(SHAPE_SM))
@@ -2295,6 +2327,7 @@ impl ProcessesView {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
+                            .whitespace_nowrap()
                             .child(t(lang, "实时切片", "Live Slices")),
                     ),
             )
@@ -2305,6 +2338,7 @@ impl ProcessesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .pb(px(12.0))
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
@@ -2337,9 +2371,11 @@ impl ProcessesView {
                                     ))
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .font_family(mono_font_family())
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
+                                            .whitespace_nowrap()
                                             .child(format_bytes(total_bucket_mem)),
                                     ),
                             )
@@ -2427,12 +2463,14 @@ impl ProcessesView {
                                     ))
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .flex()
                                             .flex_row()
                                             .items_center()
                                             .gap(px(4.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.disk_amber)
+                                            .whitespace_nowrap()
                                             .child(
                                                 div()
                                                     .flex()
@@ -2553,6 +2591,7 @@ impl ProcessesView {
                                     .child(
                                         div()
                                             .id("spotlight-goto-sysinfo")
+                                            .flex_shrink_0()
                                             .px(px(7.0))
                                             .py(px(2.5))
                                             .rounded(px(SHAPE_SM))
@@ -2563,6 +2602,7 @@ impl ProcessesView {
                                             .cursor_pointer()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.accent)
+                                            .whitespace_nowrap()
                                             .hover(move |s| s.bg(hover_bg))
                                             .on_click(cx.listener(|this, _, _, cx| {
                                                 this.telemetry.update(cx, |s, cx| {
@@ -2798,6 +2838,7 @@ impl ProcessesView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .pb(px(12.0))
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -2826,9 +2867,11 @@ impl ProcessesView {
                             ))
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .font_family(mono_font_family())
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.cpu_blue)
+                                    .whitespace_nowrap()
                                     .child(format_pct(entry.cpu_pct)),
                             ),
                     )
@@ -2895,12 +2938,14 @@ impl ProcessesView {
                             ))
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .gap(px(6.0))
                                     .children((!has_detail).then(|| {
                                         div()
+                                            .flex_shrink_0()
                                             .px(px(5.0))
                                             .py(px(1.0))
                                             .rounded(px(SHAPE_SM))
@@ -2909,13 +2954,16 @@ impl ProcessesView {
                                             .border_color(theme.border_subtle)
                                             .text_size(px(11.0))
                                             .text_color(theme.text_muted)
+                                            .whitespace_nowrap()
                                             .child(t(lang, "估算", "Est."))
                                     }))
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .font_family(mono_font_family())
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.mem_violet)
+                                            .whitespace_nowrap()
                                             .child(format_bytes(private_b)),
                                     ),
                             ),
@@ -3150,6 +3198,7 @@ impl ProcessesView {
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
+                                .whitespace_nowrap()
                                 .hover(move |s| s.bg(btn_hover_bg).border_color(btn_hover_border))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let sig = if is_stopped {
@@ -3192,9 +3241,11 @@ impl ProcessesView {
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
+                                .font_family(mono_font_family())
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
+                                .whitespace_nowrap()
                                 .hover(move |s| s.bg(btn_hover_bg).border_color(btn_hover_border))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| {
@@ -3227,6 +3278,7 @@ impl ProcessesView {
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.danger)
+                                .whitespace_nowrap()
                                 .hover(move |s| s.bg(term_hover_bg).border_color(danger_color))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| {
@@ -3258,6 +3310,7 @@ impl ProcessesView {
                                 .cursor_pointer()
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
+                                .whitespace_nowrap()
                                 .text_color(if theme.is_dark {
                                     theme.surface_lowest
                                 } else {
@@ -3735,6 +3788,7 @@ impl Render for ProcessesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
+                    .pb(px(12.0))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))

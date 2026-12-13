@@ -22,7 +22,7 @@ pub fn init_font_families(cx: &gpui_kit::App) {
         fallback.to_string()
     };
 
-    let _ = UI_FONT_FAMILY.set(pick(
+    let ui_font = pick(
         &[
             "Inter",
             "HarmonyOS Sans SC",
@@ -38,9 +38,9 @@ pub fn init_font_families(cx: &gpui_kit::App) {
             "DejaVu Sans",
         ],
         ".SystemUIFont",
-    ));
+    );
 
-    let _ = MONO_FONT_FAMILY.set(pick(
+    let mono_font = pick(
         &[
             "JetBrains Mono",
             "IBM Plex Mono",
@@ -54,7 +54,11 @@ pub fn init_font_families(cx: &gpui_kit::App) {
             "Liberation Mono",
         ],
         "monospace",
-    ));
+    );
+
+    tracing::info!(ui_font = %ui_font, mono_font = %mono_font, "initialized font families");
+    let _ = UI_FONT_FAMILY.set(ui_font);
+    let _ = MONO_FONT_FAMILY.set(mono_font);
 }
 
 pub fn ui_font_family() -> &'static str {

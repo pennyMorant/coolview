@@ -705,7 +705,10 @@ impl WorkspaceView {
                                 .px(px(6.0))
                                 .rounded(px(SHAPE_SM))
                                 .bg(psi_bg)
+                                .border_1()
+                                .border_color(theme.border_subtle)
                                 .cursor_pointer()
+                                .hover(move |s| s.border_color(border_strong).opacity(0.90))
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -725,7 +728,7 @@ impl WorkspaceView {
                                 .child(
                                     div()
                                         .font_family(mono_font_family())
-                                        .text_size(px(10.5))
+                                        .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(psi_fg)
                                         .child(SharedString::from(collapsed_pulse_text)),
@@ -743,6 +746,9 @@ impl WorkspaceView {
                                 } else {
                                     theme.status_healthy_bg
                                 })
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .hover(move |s| s.border_color(border_strong).opacity(0.90))
                                 .flex()
                                 .items_center()
                                 .justify_center()
@@ -1132,6 +1138,7 @@ impl WorkspaceView {
                             .border_1()
                             .border_color(theme.border_subtle)
                             .cursor_pointer()
+                            .hover(move |s| s.border_color(border_strong).opacity(0.90))
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1182,6 +1189,9 @@ impl WorkspaceView {
                                     } else {
                                         theme.status_healthy_bg
                                     })
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .hover(move |s| s.border_color(border_strong).opacity(0.90))
                                     .flex()
                                     .flex_row()
                                     .items_center()
@@ -1341,7 +1351,9 @@ impl WorkspaceView {
                     div()
                         .id("topbar-brand-collapsed")
                         .flex_shrink_0()
+                        .rounded(px(8.0))
                         .cursor_pointer()
+                        .hover(|s| s.opacity(0.85))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spine_collapsed = !this.spine_collapsed;
                             cx.notify();

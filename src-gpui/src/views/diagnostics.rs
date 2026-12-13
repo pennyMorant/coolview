@@ -103,6 +103,8 @@ impl DiagnosticsView {
         let hover_bg = theme.surface_high;
         let row_hover = theme.row_hover;
         let hover_border = theme.border_subtle;
+        let hover_border_strong = theme.border_strong;
+        let text_primary = theme.text_primary;
         let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
         let current_proto = self.protocol_filter;
         let proto_chips = [
@@ -198,7 +200,11 @@ impl DiagnosticsView {
                                 }));
 
                             if !active {
-                                chip = chip.hover(move |s| s.bg(hover_bg));
+                                chip = chip.hover(move |s| {
+                                    s.bg(hover_bg)
+                                        .border_color(hover_border_strong)
+                                        .text_color(text_primary)
+                                });
                             }
 
                             chip.child(label)
@@ -214,6 +220,8 @@ impl DiagnosticsView {
                 .py(px(5.0))
                 .rounded_full()
                 .bg(theme.secondary_container)
+                .border_1()
+                .border_color(theme.border_subtle)
                 .cursor_pointer()
                 .flex()
                 .flex_row()
@@ -223,7 +231,7 @@ impl DiagnosticsView {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.on_secondary_container)
                 .whitespace_nowrap()
-                .hover(move |s| s.bg(refresh_hover))
+                .hover(move |s| s.bg(refresh_hover).border_color(hover_border_strong))
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.telemetry.update(cx, |s, cx| {
                         s.refresh_sockets();
@@ -248,7 +256,7 @@ impl DiagnosticsView {
             .flex_row()
             .items_center()
             .gap(px(8.0))
-            .px(px(12.0))
+            .px(px(13.0))
             .border_b_1()
             .border_color(theme.border_subtle)
             .text_size(px(12.0))
@@ -258,17 +266,17 @@ impl DiagnosticsView {
                 div()
                     .w(px(58.0))
                     .flex_shrink_0()
+                    .whitespace_nowrap()
                     .child(t(lang, "协议", "Proto")),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(t(lang, "本地地址:端口", "Local Address:Port")),
-            );
+            .child(div().flex_1().min_w_0().truncate().child(t(
+                lang,
+                "本地地址:端口",
+                "Local Address:Port",
+            )));
 
         if show_remote_col {
-            col_header = col_header.child(div().flex_1().min_w_0().child(t(
+            col_header = col_header.child(div().flex_1().min_w_0().truncate().child(t(
                 lang,
                 "远端地址:端口",
                 "Remote Address:Port",
@@ -280,12 +288,14 @@ impl DiagnosticsView {
                 div()
                     .w(px(84.0))
                     .flex_shrink_0()
+                    .whitespace_nowrap()
                     .child(t(lang, "状态", "State")),
             )
             .child(
                 div()
                     .w(px(156.0))
                     .flex_shrink_0()
+                    .whitespace_nowrap()
                     .child(t(lang, "归属进程", "Process")),
             );
 
@@ -336,6 +346,7 @@ impl DiagnosticsView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .pb(px(12.0))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
@@ -414,6 +425,8 @@ impl DiagnosticsView {
                     row.child(
                         div().w(px(84.0)).flex_shrink_0().child(
                             div()
+                                .min_w_0()
+                                .max_w_full()
                                 .px(px(7.0))
                                 .py(px(1.5))
                                 .rounded(px(SHAPE_SM))
@@ -535,6 +548,8 @@ impl DiagnosticsView {
     ) -> impl IntoElement + use<> {
         let quick_paths = ["/var/log/syslog", "/tmp/coolview.lock", "/home"];
         let hover_bg = theme.surface_high;
+        let hover_border_strong = theme.border_strong;
+        let text_primary = theme.text_primary;
         let query_hover_bg = gpui_kit::hsla(
             theme.accent.h,
             theme.accent.s,
@@ -676,6 +691,8 @@ impl DiagnosticsView {
                             .py(px(6.5))
                             .rounded_full()
                             .bg(theme.accent)
+                            .border_1()
+                            .border_color(theme.accent)
                             .cursor_pointer()
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
@@ -685,7 +702,7 @@ impl DiagnosticsView {
                                 gpui_kit::hsla(0.0, 0.0, 1.0, 1.0)
                             })
                             .whitespace_nowrap()
-                            .hover(move |s| s.bg(query_hover_bg))
+                            .hover(move |s| s.bg(query_hover_bg).border_color(query_hover_bg))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let path = this.file_path_input.clone();
                                 this.telemetry.update(cx, |s, cx| {
@@ -718,6 +735,7 @@ impl DiagnosticsView {
                         .cursor_pointer()
                         .font_family(mono_font_family())
                         .text_size(px(11.5))
+                        .whitespace_nowrap()
                         .font_weight(if is_active {
                             FontWeight::SEMIBOLD
                         } else {
@@ -735,7 +753,11 @@ impl DiagnosticsView {
                             });
                         }));
                     if !is_active {
-                        chip = chip.hover(move |s| s.bg(hover_bg));
+                        chip = chip.hover(move |s| {
+                            s.bg(hover_bg)
+                                .border_color(hover_border_strong)
+                                .text_color(text_primary)
+                        });
                     }
                     chip.child(p)
                 }),
@@ -805,6 +827,7 @@ impl DiagnosticsView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .pb(px(12.0))
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
@@ -815,7 +838,7 @@ impl DiagnosticsView {
                         .bg(card_bg)
                         .border_1()
                         .border_color(theme.border_subtle)
-                        .hover(move |s| s.bg(hover_bg))
+                        .hover(move |s| s.bg(hover_bg).border_color(hover_border_strong))
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
@@ -836,6 +859,7 @@ impl DiagnosticsView {
                                         .gap(px(6.0))
                                         .child(
                                             div()
+                                                .min_w_0()
                                                 .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
@@ -868,11 +892,13 @@ impl DiagnosticsView {
                                         .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.status_warning)
+                                        .whitespace_nowrap()
                                         .child(SharedString::from(lock.lock_mode)),
                                 ),
                         )
                         .child(
                             div()
+                                .min_w_0()
                                 .font_family(mono_font_family())
                                 .text_size(px(11.5))
                                 .text_color(theme.text_muted)
@@ -943,6 +969,7 @@ impl DiagnosticsView {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(psi_fg)
+                            .whitespace_nowrap()
                             .child(psi_status),
                     ),
             )
@@ -1062,6 +1089,8 @@ impl Render for DiagnosticsView {
             ];
             let active_tab = self.active_tab;
             let hover_bg = theme.row_hover;
+            let text_primary = theme.text_primary;
+            let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
             let top_segmented = div().flex().flex_row().items_center().child(
                 div()
@@ -1081,6 +1110,12 @@ impl Render for DiagnosticsView {
                             .px(px(13.0))
                             .py(px(4.5))
                             .rounded_full()
+                            .border_1()
+                            .border_color(if active {
+                                theme.border_subtle
+                            } else {
+                                transparent
+                            })
                             .cursor_pointer()
                             .text_size(px(12.5))
                             .whitespace_nowrap()
@@ -1092,7 +1127,7 @@ impl Render for DiagnosticsView {
                             .bg(if active {
                                 theme.secondary_container
                             } else {
-                                gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
+                                transparent
                             })
                             .text_color(if active {
                                 theme.on_secondary_container
@@ -1105,7 +1140,7 @@ impl Render for DiagnosticsView {
                             }));
 
                         if !active {
-                            seg = seg.hover(move |s| s.bg(hover_bg));
+                            seg = seg.hover(move |s| s.bg(hover_bg).text_color(text_primary));
                         }
                         seg.child(label)
                     })),

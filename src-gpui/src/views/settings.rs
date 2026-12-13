@@ -14,7 +14,9 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
+use crate::theme::{
+    SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family, ui_font_family,
+};
 use crate::tray::TrayCapabilities;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -340,6 +342,7 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hover_bg = theme.row_hover;
+        let hover_border = theme.border_strong;
         let text_primary = theme.text_primary;
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
@@ -497,13 +500,16 @@ impl SettingsView {
                                     if active {
                                         s
                                     } else {
-                                        s.bg(hover_bg).text_color(text_primary)
+                                        s.bg(hover_bg)
+                                            .border_color(hover_border)
+                                            .text_color(text_primary)
                                     }
                                 })
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(6.0))
+                                .whitespace_nowrap()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.active_section = section;
                                     cx.notify();
@@ -542,6 +548,7 @@ impl SettingsView {
         let dark_mode = settings.dark_mode;
         let language = settings.language;
         let hover_bg = theme.row_hover;
+        let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
@@ -625,6 +632,7 @@ impl SettingsView {
                                         .items_center()
                                         .gap(px(5.5))
                                         .text_size(px(12.5))
+                                        .whitespace_nowrap()
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -644,7 +652,7 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg)
+                                                s.bg(hover_bg).text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -727,6 +735,7 @@ impl SettingsView {
                                         .rounded_full()
                                         .cursor_pointer()
                                         .text_size(px(12.5))
+                                        .whitespace_nowrap()
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -746,7 +755,7 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg)
+                                                s.bg(hover_bg).text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -772,6 +781,7 @@ impl SettingsView {
         let current_interval = settings.sample_interval_ms;
         let chart_refresh_mode = settings.chart_refresh_mode;
         let hover_bg = theme.row_hover;
+        let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
 
@@ -863,6 +873,7 @@ impl SettingsView {
                                         .cursor_pointer()
                                         .font_family(mono_font_family())
                                         .text_size(px(12.5))
+                                        .whitespace_nowrap()
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -882,7 +893,7 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg)
+                                                s.bg(hover_bg).text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -956,6 +967,7 @@ impl SettingsView {
                                         .items_center()
                                         .gap(px(5.5))
                                         .text_size(px(12.5))
+                                        .whitespace_nowrap()
                                         .font_weight(if active {
                                             FontWeight::SEMIBOLD
                                         } else {
@@ -975,7 +987,7 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg)
+                                                s.bg(hover_bg).text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1011,6 +1023,7 @@ impl SettingsView {
             .as_deref()
             .is_some_and(|tok| !tok.trim().is_empty());
         let hover_bg = theme.row_hover;
+        let border_strong = theme.border_strong;
         let card_hover = card_hover_border(theme);
         let primary_hover = primary_button_hover(theme);
         let text_primary = theme.text_primary;
@@ -1150,6 +1163,7 @@ impl SettingsView {
                                     .bg(theme.surface_lowest)
                                     .border_1()
                                     .border_color(theme.outline_variant)
+                                    .hover(move |s| s.border_color(border_strong))
                                     .flex()
                                     .items_center()
                                     .cursor_text()
@@ -1185,9 +1199,14 @@ impl SettingsView {
                                     .items_center()
                                     .justify_center()
                                     .text_size(px(12.5))
+                                    .whitespace_nowrap()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_secondary)
-                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                                    .hover(move |s| {
+                                        s.bg(hover_bg)
+                                            .border_color(border_strong)
+                                            .text_color(text_primary)
+                                    })
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_token_visibility(window, cx);
                                     }))
@@ -1223,8 +1242,11 @@ impl SettingsView {
                                             .bg(theme.primary_container)
                                             .border_1()
                                             .border_color(theme.border_subtle)
-                                            .hover(move |s| s.bg(primary_hover))
+                                            .hover(move |s| {
+                                                s.bg(primary_hover).border_color(card_hover)
+                                            })
                                             .text_size(px(12.5))
+                                            .whitespace_nowrap()
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.on_primary_container)
                                             .flex()
@@ -1256,10 +1278,13 @@ impl SettingsView {
                                             .border_1()
                                             .border_color(theme.outline_variant)
                                             .text_size(px(12.5))
+                                            .whitespace_nowrap()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.text_secondary)
                                             .hover(move |s| {
-                                                s.bg(hover_bg).text_color(text_primary)
+                                                s.bg(hover_bg)
+                                                    .border_color(border_strong)
+                                                    .text_color(text_primary)
                                             })
                                             .flex()
                                             .flex_row()
@@ -1337,6 +1362,7 @@ impl SettingsView {
         let mcp_enabled = settings.mcp_enabled;
         let tray_available = self.tray_caps.status_notifier_available;
         let hover_bg = theme.row_hover;
+        let border_strong = theme.border_strong;
         let card_hover = card_hover_border(theme);
         let text_primary = theme.text_primary;
 
@@ -1631,6 +1657,7 @@ impl SettingsView {
                                                 theme.outline_variant
                                             })
                                             .text_size(px(11.5))
+                                            .whitespace_nowrap()
                                             .font_weight(FontWeight::MEDIUM)
                                             .text_color(if mcp_copied {
                                                 theme.status_healthy
@@ -1641,7 +1668,9 @@ impl SettingsView {
                                                 if mcp_copied {
                                                     s
                                                 } else {
-                                                    s.bg(hover_bg).text_color(text_primary)
+                                                    s.bg(hover_bg)
+                                                        .border_color(border_strong)
+                                                        .text_color(text_primary)
                                                 }
                                             })
                                             .flex()
@@ -1704,6 +1733,7 @@ impl SettingsView {
         let auto_check_updates = settings.auto_check_updates;
         let update_channel = settings.update_channel;
         let hover_bg = theme.row_hover;
+        let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let primary_hover = primary_button_hover(theme);
         let transparent = hsla(0.0, 0.0, 0.0, 0.0);
@@ -1930,6 +1960,7 @@ impl SettingsView {
                                                 .rounded_full()
                                                 .cursor_pointer()
                                                 .text_size(px(12.5))
+                                                .whitespace_nowrap()
                                                 .font_weight(if active {
                                                     FontWeight::SEMIBOLD
                                                 } else {
@@ -1949,7 +1980,7 @@ impl SettingsView {
                                                     if active {
                                                         s
                                                     } else {
-                                                        s.bg(hover_bg)
+                                                        s.bg(hover_bg).text_color(text_primary)
                                                     }
                                                 })
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2053,8 +2084,9 @@ impl SettingsView {
                                     .bg(theme.primary_container)
                                     .border_1()
                                     .border_color(theme.border_subtle)
-                                    .hover(move |s| s.bg(primary_hover))
+                                    .hover(move |s| s.bg(primary_hover).border_color(card_hover))
                                     .text_size(px(12.5))
+                                    .whitespace_nowrap()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.on_primary_container)
                                     .flex()
@@ -2119,6 +2151,12 @@ impl SettingsView {
                             .child(Self::render_meta_row(
                                 t(lang, "配置文件", "Config File"),
                                 config_path,
+                                true,
+                                theme,
+                            ))
+                            .child(Self::render_meta_row(
+                                t(lang, "渲染字体", "Font Stack"),
+                                format!("{} · {}", ui_font_family(), mono_font_family()),
                                 false,
                                 theme,
                             )),
@@ -2195,11 +2233,6 @@ impl Render for SettingsView {
             UiDensity::Standard => 20.0,
             UiDensity::Spacious => 22.0,
         };
-        let content_max_w = match density {
-            UiDensity::Compact => 780.0,
-            UiDensity::Standard => 860.0,
-            UiDensity::Spacious => 940.0,
-        };
 
         let active = self.active_section;
         let section_body =
@@ -2232,14 +2265,16 @@ impl Render for SettingsView {
             .min_w_0()
             .min_h_0()
             .overflow_y_scroll()
-            .p(px(24.0));
+            .px(px(24.0))
+            .pt(px(24.0))
+            .pb(px(28.0));
         if wide {
             right_content = right_content.h_full();
         }
         let right_content = right_content.child(
             div()
                 .w_full()
-                .max_w(px(content_max_w))
+                .max_w(px(860.0))
                 .flex()
                 .flex_col()
                 .gap(px(18.0))

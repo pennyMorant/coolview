@@ -28,8 +28,9 @@ pub fn mini_sparkline(
             let pad_y = 4.5_f32.min((height * 0.22).max(2.0));
             let pad_right = 5.0_f32.min((width * 0.15).max(2.0));
             let usable_w = (width - pad_right).max(1.0);
+            let snapped_top = (top + pad_y).round();
             let baseline_y = (top + height - pad_y).round();
-            let usable_h = (baseline_y - (top + pad_y)).max(1.0);
+            let usable_h = (baseline_y - snapped_top).max(1.0);
 
             // Pixel-snapped 1px hairline baseline track so idle cards still read as live instruments.
             let track_col = hsla(stroke_color.h, stroke_color.s, stroke_color.l, 0.14);
@@ -61,7 +62,7 @@ pub fn mini_sparkline(
                     let t = i as f32 / (n - 1) as f32;
                     let x = left + t * usable_w;
                     let norm = (*v / max_val).clamp(0.0, 1.0);
-                    let y = top + pad_y + (1.0 - norm) * usable_h;
+                    let y = snapped_top + (1.0 - norm) * usable_h;
                     (x, y)
                 })
                 .collect();

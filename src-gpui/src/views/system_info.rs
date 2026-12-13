@@ -167,6 +167,7 @@ impl SystemInfoView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
+            .whitespace_nowrap()
             .child(label.into())
     }
 
@@ -181,6 +182,7 @@ impl SystemInfoView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
+            .whitespace_nowrap()
             .child(label.into())
     }
 
@@ -232,6 +234,7 @@ impl SystemInfoView {
             .flex_shrink_0()
             .child(
                 div()
+                    .flex_1()
                     .flex()
                     .flex_row()
                     .items_center()
@@ -253,6 +256,8 @@ impl SystemInfoView {
                     )
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .text_size(px(14.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
@@ -1105,6 +1110,7 @@ impl SystemInfoView {
 
         let mut list = div()
             .id("sysinfo-devices-scroll")
+            .pb(px(10.0))
             .flex()
             .flex_col()
             .gap(px(7.0));
@@ -1230,7 +1236,9 @@ impl SystemInfoView {
                     .p(px(10.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .hover(|s| s.bg(theme.surface_high))
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
                     .flex()
                     .flex_col()
                     .gap(px(5.0))
@@ -1403,7 +1411,9 @@ impl SystemInfoView {
                     .p(px(10.0))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .hover(|s| s.bg(theme.surface_high))
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
                     .flex()
                     .flex_col()
                     .gap(px(5.0))
@@ -1512,6 +1522,7 @@ impl SystemInfoView {
     ) -> impl IntoElement {
         let mut list = div()
             .id("sysinfo-sensors-scroll")
+            .pb(px(10.0))
             .flex()
             .flex_col()
             .gap(px(5.0));
@@ -1538,7 +1549,9 @@ impl SystemInfoView {
                     .py(px(8.0))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
-                    .hover(|s| s.bg(theme.surface_high))
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -1546,6 +1559,8 @@ impl SystemInfoView {
                     .gap(px(8.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1557,9 +1572,12 @@ impl SystemInfoView {
                             ))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
                                     .text_size(px(12.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
+                                    .truncate()
                                     .child(format!(
                                         "{} ({state_str})",
                                         t(lang, "电池状态", "Battery")
@@ -1869,10 +1887,17 @@ impl Render for SystemInfoView {
             .rounded_full()
             .cursor_pointer()
             .flex_shrink_0()
+            .whitespace_nowrap()
             .flex()
             .flex_row()
             .items_center()
             .gap(px(6.0))
+            .border_1()
+            .border_color(if copied {
+                theme.status_healthy.opacity(0.45)
+            } else {
+                theme.border_subtle
+            })
             .bg(if copied {
                 theme.status_healthy_bg
             } else {
@@ -1883,6 +1908,7 @@ impl Render for SystemInfoView {
                     s
                 } else {
                     s.bg(theme.secondary_container)
+                        .border_color(theme.border_strong)
                 }
             })
             .text_size(px(12.5))
@@ -1923,6 +1949,7 @@ impl Render for SystemInfoView {
             });
 
         let mut title_row = div()
+            .min_w_0()
             .flex()
             .flex_row()
             .flex_wrap()
@@ -1930,6 +1957,7 @@ impl Render for SystemInfoView {
             .gap(px(8.0))
             .child(
                 div()
+                    .min_w_0()
                     .text_size(px(hero_title_size))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.text_primary)
@@ -1962,7 +1990,6 @@ impl Render for SystemInfoView {
             ));
 
         let hero_left = div()
-            .flex_1()
             .min_w_0()
             .flex()
             .flex_row()
@@ -1993,7 +2020,7 @@ impl Render for SystemInfoView {
                 .items_center()
                 .justify_between()
                 .gap(px(section_gap))
-                .child(hero_left)
+                .child(hero_left.flex_1())
                 .child(copy_btn)
         } else {
             div()
@@ -2007,7 +2034,7 @@ impl Render for SystemInfoView {
                 .flex_col()
                 .items_start()
                 .gap(px(section_gap))
-                .child(hero_left)
+                .child(hero_left.w_full())
                 .child(copy_btn)
         };
 
@@ -2101,6 +2128,7 @@ impl Render for SystemInfoView {
                 .size_full()
                 .overflow_y_scroll()
                 .p(px(card_pad))
+                .pb(px(card_pad + 10.0))
                 .flex()
                 .flex_col()
                 .gap(px(section_gap))

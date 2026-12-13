@@ -606,7 +606,7 @@ where
                 .rounded(px(SHAPE_LG))
                 .bg(theme.surface_high)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(theme.border_strong)
                 .shadow_lg()
                 .p(px(14.0))
                 .flex()
@@ -697,13 +697,16 @@ where
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
+                        .pb(px(6.0))
                         .child(body),
                 )
                 // Footer link to Settings
                 .child(
                     div()
                         .flex_shrink_0()
-                        .pt(px(2.0))
+                        .pt(px(8.0))
+                        .border_t_1()
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()

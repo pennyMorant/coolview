@@ -7,6 +7,7 @@ members = [
     "crates/coolview-market",
     "src-gpui",
 ]
+exclude = ["patches/gpui-pre-wgpu"]
 
 [workspace.package]
 version = "0.1.0"
@@ -33,3 +34,6 @@ coolview-core = { path = "crates/coolview-core" }
 coolview-view-logic = { path = "crates/coolview-view-logic" }
 coolview-app = { path = "crates/coolview-app" }
 coolview-market = { path = "crates/coolview-market" }
+
+[patch.crates-io]
+gpui-pre-wgpu = { path = "patches/gpui-pre-wgpu" }

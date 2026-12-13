@@ -896,6 +896,7 @@ impl AppsView {
         if !trimmed.is_empty() {
             let query_owned = trimmed.to_string();
             let btn_hover = theme.surface_highest;
+            let btn_hover_border = theme.border_strong;
 
             if let Some((owner, repo)) = parse_github_repo_input(trimmed) {
                 let title = if lang.is_zh() {
@@ -953,9 +954,11 @@ impl AppsView {
                                 .px(px(14.0))
                                 .py(px(6.5))
                                 .rounded_full()
+                                .border_1()
+                                .border_color(theme.border_subtle)
                                 .cursor_pointer()
                                 .bg(theme.surface_container)
-                                .hover(move |s| s.bg(btn_hover))
+                                .hover(move |s| s.bg(btn_hover).border_color(btn_hover_border))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
@@ -1015,9 +1018,11 @@ impl AppsView {
                                 .px(px(13.0))
                                 .py(px(5.5))
                                 .rounded_full()
+                                .border_1()
+                                .border_color(theme.border_subtle)
                                 .cursor_pointer()
                                 .bg(theme.secondary_container)
-                                .hover(move |s| s.bg(btn_hover))
+                                .hover(move |s| s.bg(btn_hover).border_color(btn_hover_border))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.on_secondary_container)
@@ -1316,14 +1321,17 @@ impl AppsView {
             && task.phase == TaskPhase::Running
         {
             let banner_hover = theme.surface_highest;
+            let banner_hover_border = theme.border_strong;
             panel = panel.child(
                 div()
                     .id("market-studio-running-banner")
                     .px(px(11.0))
                     .py(px(8.0))
                     .rounded(px(SHAPE_MD))
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .bg(theme.cpu_blue_fill)
-                    .hover(move |s| s.bg(banner_hover))
+                    .hover(move |s| s.bg(banner_hover).border_color(banner_hover_border))
                     .cursor_pointer()
                     .flex()
                     .flex_row()
@@ -1468,12 +1476,14 @@ impl AppsView {
         let hp_copied = self.copied_key.as_deref() == Some(hp_key.as_str());
         let hp_url = app.homepage.clone();
         let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
 
         let mut scroll_body = div()
             .id("market-studio-scroll")
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .pb(px(14.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -1533,7 +1543,7 @@ impl AppsView {
                     .bg(theme.stage_bg)
                     .border_1()
                     .border_color(theme.border_subtle)
-                    .hover(move |s| s.bg(hover_bg))
+                    .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                     .cursor_pointer()
                     .flex()
                     .flex_row()
@@ -1727,6 +1737,7 @@ impl AppsView {
                 .gap(px(4.5))
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
+                .whitespace_nowrap()
                 .text_color(if cmd_copied {
                     theme.status_healthy
                 } else {
@@ -1927,7 +1938,8 @@ impl AppsView {
             .flex()
             .flex_col()
             .gap(px(14.0))
-            .pr(px(4.0));
+            .pr(px(4.0))
+            .pb(px(14.0));
 
         // Curated Section
         left_scroll = left_scroll.child(
@@ -2122,6 +2134,7 @@ impl AppsView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .pb(px(14.0))
                 .flex()
                 .flex_col()
                 .gap(px(14.0))
@@ -2234,6 +2247,8 @@ impl AppsView {
         let cmd_copied = self.copied_key.as_deref() == Some(cmd_key.as_str());
         let cmd_for_copy = item.command_preview.clone();
         let hover_bg = theme.surface_highest;
+        let hover_border = theme.border_strong;
+        let hover_fg = theme.text_primary;
 
         let actions: AnyElement = match item.mode {
             EnvMode::OneClick => {
@@ -2245,6 +2260,65 @@ impl AppsView {
                 } else {
                     t(lang, "一键配置", "1-Click Setup")
                 };
+
+                let mut copy_btn = div()
+                    .id(("env-copy-cmd-btn", idx))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if cmd_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.border_subtle
+                    })
+                    .cursor_pointer()
+                    .bg(if cmd_copied {
+                        theme.status_healthy_bg
+                    } else {
+                        theme.surface_high
+                    })
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if cmd_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.text_secondary
+                    })
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
+                    }))
+                    .child(Self::render_icon(
+                        if cmd_copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        12.0,
+                        if cmd_copied {
+                            theme.status_healthy
+                        } else {
+                            theme.text_secondary
+                        },
+                    ))
+                    .child(if cmd_copied {
+                        t(lang, "已复制", "Copied")
+                    } else {
+                        t(lang, "复制命令", "Copy")
+                    });
+
+                if !cmd_copied {
+                    copy_btn = copy_btn.hover(move |s| {
+                        s.bg(hover_bg)
+                            .border_color(hover_border)
+                            .text_color(hover_fg)
+                    });
+                }
 
                 div()
                     .flex()
@@ -2258,9 +2332,11 @@ impl AppsView {
                             .px(px(14.0))
                             .py(px(6.0))
                             .rounded_full()
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .cursor_pointer()
                             .bg(theme.primary_container)
-                            .hover(move |s| s.bg(hover_bg))
+                            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.on_primary_container)
@@ -2279,53 +2355,7 @@ impl AppsView {
                             }))
                             .child(primary_label),
                     )
-                    .child(
-                        div()
-                            .id(("env-copy-cmd-btn", idx))
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded_full()
-                            .cursor_pointer()
-                            .bg(if cmd_copied {
-                                theme.status_healthy_bg
-                            } else {
-                                theme.surface_high
-                            })
-                            .hover(move |s| s.bg(hover_bg))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if cmd_copied {
-                                theme.status_healthy
-                            } else {
-                                theme.text_secondary
-                            })
-                            .whitespace_nowrap()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
-                            }))
-                            .child(Self::render_icon(
-                                if cmd_copied {
-                                    IconName::Check
-                                } else {
-                                    IconName::Copy
-                                },
-                                12.0,
-                                if cmd_copied {
-                                    theme.status_healthy
-                                } else {
-                                    theme.text_secondary
-                                },
-                            ))
-                            .child(if cmd_copied {
-                                t(lang, "已复制", "Copied")
-                            } else {
-                                t(lang, "复制命令", "Copy")
-                            }),
-                    )
+                    .child(copy_btn)
                     .into_any_element()
             }
             EnvMode::GuidedManual => {
@@ -2333,106 +2363,129 @@ impl AppsView {
                 let docs_copied = self.copied_key.as_deref() == Some(docs_key.as_str());
                 let docs_url = item.docs_url.clone();
 
+                let mut guided_cmd_btn = div()
+                    .id(("env-guided-copy-cmd", idx))
+                    .px(px(13.0))
+                    .py(px(6.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if cmd_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.border_subtle
+                    })
+                    .cursor_pointer()
+                    .bg(if cmd_copied {
+                        theme.status_healthy_bg
+                    } else {
+                        theme.secondary_container
+                    })
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if cmd_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.on_secondary_container
+                    })
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
+                    }))
+                    .child(Self::render_icon(
+                        if cmd_copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        12.0,
+                        if cmd_copied {
+                            theme.status_healthy
+                        } else {
+                            theme.on_secondary_container
+                        },
+                    ))
+                    .child(if cmd_copied {
+                        t(lang, "已复制命令", "Command Copied")
+                    } else {
+                        t(lang, "复制推荐命令", "Copy Command")
+                    });
+
+                if !cmd_copied {
+                    guided_cmd_btn =
+                        guided_cmd_btn.hover(move |s| s.bg(hover_bg).border_color(hover_border));
+                }
+
+                let mut guided_docs_btn = div()
+                    .id(("env-guided-copy-docs", idx))
+                    .px(px(12.0))
+                    .py(px(6.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(if docs_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.border_subtle
+                    })
+                    .cursor_pointer()
+                    .bg(if docs_copied {
+                        theme.status_healthy_bg
+                    } else {
+                        theme.surface_high
+                    })
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if docs_copied {
+                        theme.status_healthy
+                    } else {
+                        theme.text_secondary
+                    })
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_with_feedback(docs_key.clone(), docs_url.clone(), cx);
+                    }))
+                    .child(Self::render_icon(
+                        if docs_copied {
+                            IconName::Check
+                        } else {
+                            IconName::Copy
+                        },
+                        12.0,
+                        if docs_copied {
+                            theme.status_healthy
+                        } else {
+                            theme.text_secondary
+                        },
+                    ))
+                    .child(if docs_copied {
+                        t(lang, "已复制链接", "URL Copied")
+                    } else {
+                        t(lang, "复制文档链接", "Copy Docs URL")
+                    });
+
+                if !docs_copied {
+                    guided_docs_btn = guided_docs_btn.hover(move |s| {
+                        s.bg(hover_bg)
+                            .border_color(hover_border)
+                            .text_color(hover_fg)
+                    });
+                }
+
                 div()
                     .flex()
                     .flex_row()
                     .flex_wrap()
                     .items_center()
                     .gap(px(8.0))
-                    .child(
-                        div()
-                            .id(("env-guided-copy-cmd", idx))
-                            .px(px(13.0))
-                            .py(px(6.0))
-                            .rounded_full()
-                            .cursor_pointer()
-                            .bg(if cmd_copied {
-                                theme.status_healthy_bg
-                            } else {
-                                theme.secondary_container
-                            })
-                            .hover(move |s| s.bg(hover_bg))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if cmd_copied {
-                                theme.status_healthy
-                            } else {
-                                theme.on_secondary_container
-                            })
-                            .whitespace_nowrap()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
-                            }))
-                            .child(Self::render_icon(
-                                if cmd_copied {
-                                    IconName::Check
-                                } else {
-                                    IconName::Copy
-                                },
-                                12.0,
-                                if cmd_copied {
-                                    theme.status_healthy
-                                } else {
-                                    theme.on_secondary_container
-                                },
-                            ))
-                            .child(if cmd_copied {
-                                t(lang, "已复制命令", "Command Copied")
-                            } else {
-                                t(lang, "复制推荐命令", "Copy Command")
-                            }),
-                    )
-                    .child(
-                        div()
-                            .id(("env-guided-copy-docs", idx))
-                            .px(px(12.0))
-                            .py(px(6.0))
-                            .rounded_full()
-                            .cursor_pointer()
-                            .bg(if docs_copied {
-                                theme.status_healthy_bg
-                            } else {
-                                theme.surface_high
-                            })
-                            .hover(move |s| s.bg(hover_bg))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(5.0))
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if docs_copied {
-                                theme.status_healthy
-                            } else {
-                                theme.text_secondary
-                            })
-                            .whitespace_nowrap()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.copy_with_feedback(docs_key.clone(), docs_url.clone(), cx);
-                            }))
-                            .child(Self::render_icon(
-                                if docs_copied {
-                                    IconName::Check
-                                } else {
-                                    IconName::Copy
-                                },
-                                12.0,
-                                if docs_copied {
-                                    theme.status_healthy
-                                } else {
-                                    theme.text_secondary
-                                },
-                            ))
-                            .child(if docs_copied {
-                                t(lang, "已复制链接", "URL Copied")
-                            } else {
-                                t(lang, "复制文档链接", "Copy Docs URL")
-                            }),
-                    )
+                    .child(guided_cmd_btn)
+                    .child(guided_docs_btn)
                     .into_any_element()
             }
         };
@@ -2538,6 +2591,7 @@ impl AppsView {
             1
         };
         let rescan_hover = theme.surface_highest;
+        let rescan_hover_border = theme.border_strong;
 
         let summary_text = if total_count > 0 {
             if lang.is_zh() {
@@ -2595,9 +2649,11 @@ impl AppsView {
                     .px(px(14.0))
                     .py(px(6.0))
                     .rounded_full()
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .cursor_pointer()
                     .bg(theme.secondary_container)
-                    .hover(move |s| s.bg(rescan_hover))
+                    .hover(move |s| s.bg(rescan_hover).border_color(rescan_hover_border))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.on_secondary_container)
@@ -2674,7 +2730,8 @@ impl AppsView {
             .flex()
             .flex_col()
             .gap(px(16.0))
-            .pr(px(4.0));
+            .pr(px(4.0))
+            .pb(px(14.0));
 
         let mut global_idx: usize = 0;
         for category in categories {
@@ -2863,6 +2920,8 @@ impl AppsView {
         // Left Pane: Top Filter Bar + Single Scrollable Task History & Managed AppImages
         // ---------------------------------------------------------------------
         let filter_hover = theme.surface_high;
+        let filter_hover_border = theme.border_strong;
+        let filter_hover_fg = theme.text_primary;
         let clear_hover = theme.surface_highest;
         let current_filter = self.task_filter;
 
@@ -2907,6 +2966,12 @@ impl AppsView {
                 .px(px(9.0))
                 .py(px(4.5))
                 .rounded(px(SHAPE_SM))
+                .border_1()
+                .border_color(if is_active {
+                    theme.border_strong
+                } else {
+                    theme.border_subtle
+                })
                 .cursor_pointer()
                 .text_size(px(11.5))
                 .whitespace_nowrap()
@@ -2931,7 +2996,11 @@ impl AppsView {
                 }));
 
             if !is_active {
-                chip = chip.hover(move |s| s.bg(filter_hover));
+                chip = chip.hover(move |s| {
+                    s.bg(filter_hover)
+                        .border_color(filter_hover_border)
+                        .text_color(filter_hover_fg)
+                });
             }
             filter_chips = filter_chips.child(chip.child(SharedString::from(label)));
         }
@@ -2994,7 +3063,8 @@ impl AppsView {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .pr(px(4.0));
+            .pr(px(4.0))
+            .pb(px(14.0));
 
         if filtered_tasks.is_empty() {
             let empty_title = if tasks.is_empty() {
@@ -3195,14 +3265,20 @@ impl AppsView {
 
         // Compact Collapsible Section: Coolview-Managed AppImages
         let managed_toggle_hover = theme.surface_high;
+        let managed_toggle_hover_border = theme.border_strong;
         let managed_header = div()
             .id("managed-apps-collapse-toggle")
             .mt(px(4.0))
             .px(px(11.0))
             .py(px(8.0))
             .rounded(px(SHAPE_MD))
+            .border_1()
+            .border_color(theme.border_subtle)
             .bg(theme.surface_container)
-            .hover(move |s| s.bg(managed_toggle_hover))
+            .hover(move |s| {
+                s.bg(managed_toggle_hover)
+                    .border_color(managed_toggle_hover_border)
+            })
             .cursor_pointer()
             .flex()
             .flex_row()
@@ -3273,11 +3349,72 @@ impl AppsView {
                 );
             } else {
                 let copy_hover = theme.surface_highest;
+                let copy_hover_border = theme.border_strong;
+                let copy_hover_fg = theme.text_primary;
                 for (idx, rec) in managed_apps.iter().enumerate() {
                     let path_str = rec.install_path.to_string_lossy().into_owned();
                     let path_copy = path_str.clone();
                     let copy_key = format!("managed-path:{}", rec.app_id);
                     let is_copied = self.copied_key.as_deref() == Some(copy_key.as_str());
+
+                    let mut copy_path_btn = div()
+                        .id(("managed-copy-path-btn", idx))
+                        .px(px(9.0))
+                        .py(px(3.5))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if is_copied {
+                            theme.status_healthy
+                        } else {
+                            theme.border_subtle
+                        })
+                        .cursor_pointer()
+                        .bg(if is_copied {
+                            theme.status_healthy_bg
+                        } else {
+                            theme.surface_high
+                        })
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(if is_copied {
+                            theme.status_healthy
+                        } else {
+                            theme.text_secondary
+                        })
+                        .whitespace_nowrap()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.copy_with_feedback(copy_key.clone(), path_copy.clone(), cx);
+                        }))
+                        .child(Self::render_icon(
+                            if is_copied {
+                                IconName::Check
+                            } else {
+                                IconName::Copy
+                            },
+                            11.5,
+                            if is_copied {
+                                theme.status_healthy
+                            } else {
+                                theme.text_secondary
+                            },
+                        ))
+                        .child(if is_copied {
+                            t(lang, "已复制", "Copied")
+                        } else {
+                            t(lang, "复制路径", "Copy Path")
+                        });
+
+                    if !is_copied {
+                        copy_path_btn = copy_path_btn.hover(move |s| {
+                            s.bg(copy_hover)
+                                .border_color(copy_hover_border)
+                                .text_color(copy_hover_fg)
+                        });
+                    }
 
                     left_scroll = left_scroll.child(
                         div()
@@ -3330,57 +3467,7 @@ impl AppsView {
                                             .truncate()
                                             .child(SharedString::from(path_str)),
                                     )
-                                    .child(
-                                        div()
-                                            .id(("managed-copy-path-btn", idx))
-                                            .px(px(9.0))
-                                            .py(px(3.5))
-                                            .rounded_full()
-                                            .cursor_pointer()
-                                            .bg(if is_copied {
-                                                theme.status_healthy_bg
-                                            } else {
-                                                theme.surface_high
-                                            })
-                                            .hover(move |s| s.bg(copy_hover))
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(4.0))
-                                            .text_size(px(11.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(if is_copied {
-                                                theme.status_healthy
-                                            } else {
-                                                theme.text_secondary
-                                            })
-                                            .whitespace_nowrap()
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.copy_with_feedback(
-                                                    copy_key.clone(),
-                                                    path_copy.clone(),
-                                                    cx,
-                                                );
-                                            }))
-                                            .child(Self::render_icon(
-                                                if is_copied {
-                                                    IconName::Check
-                                                } else {
-                                                    IconName::Copy
-                                                },
-                                                11.5,
-                                                if is_copied {
-                                                    theme.status_healthy
-                                                } else {
-                                                    theme.text_secondary
-                                                },
-                                            ))
-                                            .child(if is_copied {
-                                                t(lang, "已复制", "Copied")
-                                            } else {
-                                                t(lang, "复制路径", "Copy Path")
-                                            }),
-                                    ),
+                                    .child(copy_path_btn),
                             ),
                     );
                 }
@@ -3612,7 +3699,8 @@ impl AppsView {
                 .border_1()
                 .border_color(theme.border_subtle)
                 .px(px(12.0))
-                .py(px(10.0))
+                .pt(px(10.0))
+                .pb(px(14.0))
                 .font_family(mono_font_family())
                 .text_size(px(terminal_font_sz))
                 .line_height(px(terminal_font_sz + 5.5))
@@ -3734,6 +3822,8 @@ impl AppsView {
         let current = self.source_filter;
         let sort_by_size = self.sort_by_size;
         let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
+        let hover_fg = theme.text_primary;
         let refresh_hover = theme.surface_highest;
 
         let filter_chips = div()
@@ -3753,6 +3843,12 @@ impl AppsView {
                             .px(px(10.0))
                             .py(px(5.0))
                             .rounded(px(SHAPE_SM))
+                            .border_1()
+                            .border_color(if active {
+                                theme.border_strong
+                            } else {
+                                theme.border_subtle
+                            })
                             .cursor_pointer()
                             .text_size(px(12.0))
                             .whitespace_nowrap()
@@ -3776,7 +3872,11 @@ impl AppsView {
                                 cx.notify();
                             }));
                         if !active {
-                            chip = chip.hover(move |s| s.bg(hover_bg));
+                            chip = chip.hover(move |s| {
+                                s.bg(hover_bg)
+                                    .border_color(hover_border)
+                                    .text_color(hover_fg)
+                            });
                         }
                         chip.flex()
                             .flex_row()
@@ -3825,6 +3925,9 @@ impl AppsView {
                     } else {
                         theme.text_secondary
                     })
+                    .when(!sort_by_size, |el| {
+                        el.hover(move |s| s.bg(hover_bg).text_color(hover_fg))
+                    })
                     .on_click(cx.listener(|this, _, _, cx| {
                         if !this.sort_by_size {
                             this.sort_by_size = true;
@@ -3856,6 +3959,9 @@ impl AppsView {
                         theme.on_primary_container
                     } else {
                         theme.text_secondary
+                    })
+                    .when(sort_by_size, |el| {
+                        el.hover(move |s| s.bg(hover_bg).text_color(hover_fg))
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.sort_by_size {
@@ -4024,6 +4130,7 @@ impl AppsView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .pb(px(14.0))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
@@ -4439,6 +4546,7 @@ impl AppsView {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .pb(px(14.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -4720,6 +4828,7 @@ impl AppsView {
         } else {
             let app_clone = app.clone();
             let err_hover = theme.status_critical_bg;
+            let err_hover_border = theme.danger;
             div()
                 .id("apps-uninstall-cta")
                 .flex_shrink_0()
@@ -4727,9 +4836,11 @@ impl AppsView {
                 .px(px(16.0))
                 .py(px(10.0))
                 .rounded_full()
+                .border_1()
+                .border_color(theme.border_subtle)
                 .cursor_pointer()
                 .bg(theme.err_container)
-                .hover(move |s| s.bg(err_hover))
+                .hover(move |s| s.bg(err_hover).border_color(err_hover_border))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -4738,6 +4849,7 @@ impl AppsView {
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.danger)
+                .whitespace_nowrap()
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.confirm_target = Some(app_clone.clone());
                     cx.notify();
@@ -4763,8 +4875,16 @@ impl AppsView {
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let modal_w = (vw - 48.0).clamp(380.0, 540.0);
-        let modal_max_h = (vh - 64.0).max(280.0);
+        let max_modal_w = (vw - 32.0).max(260.0);
+        let modal_w = (vw - 48.0).clamp(320.0_f32.min(max_modal_w), 540.0_f32.min(max_modal_w));
+        let max_modal_h = (vh - 40.0).max(220.0);
+        let modal_max_h = (vh - 64.0).clamp(240.0_f32.min(max_modal_h), 640.0_f32.min(max_modal_h));
+        let is_dark = theme.surface_high.l < 0.5;
+        let backdrop_bg = if is_dark {
+            hsla(0.0, 0.0, 0.0, 0.62)
+        } else {
+            hsla(0.0, 0.0, 0.0, 0.42)
+        };
         let remove_residuals = self.remove_residuals;
         let cmd_preview = preview_uninstall_command(app, remove_residuals);
         let (badge_label, badge_fg, badge_bg) = Self::source_badge_spec(app.source, theme);
@@ -4775,70 +4895,14 @@ impl AppsView {
         let exec_hover = theme.status_critical_bg;
         let exec_hover_border = theme.danger;
 
-        let mut modal_card = div()
-            .id("apps-confirm-modal-card")
-            .relative()
-            .w(px(modal_w))
-            .max_h(px(modal_max_h))
-            .rounded(px(SHAPE_XL))
-            .bg(theme.surface_high)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .shadow_lg()
-            .p(px(22.0))
+        let mut modal_body = div()
+            .id("apps-confirm-modal-body")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
             .flex()
             .flex_col()
-            .gap(px(14.0))
-            .on_click(|_ev, _window, cx| {
-                cx.stop_propagation();
-            })
-            // Header
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.0))
-                    .child(Self::render_app_icon(app, 36.0, theme))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(3.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(15.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.text_primary)
-                                            .truncate()
-                                            .child(SharedString::from(format!(
-                                                "{} {}",
-                                                t(lang, "确认卸载", "Confirm Uninstall"),
-                                                app.name
-                                            ))),
-                                    )
-                                    .child(Self::render_chip(badge_label, badge_fg, badge_bg, false)),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .text_color(theme.text_secondary)
-                                    .child(t(
-                                        lang,
-                                        "系统将通过原生包管理器执行以下卸载命令（可能需要 Polkit 授权）：",
-                                        "The following native uninstall command will be executed (Polkit auth may be required):",
-                                    )),
-                            ),
-                    ),
-            )
+            .gap(px(12.0))
             // Command preview
             .child(
                 div()
@@ -4849,7 +4913,7 @@ impl AppsView {
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(4.0))
+                    .gap(px(6.0))
                     .child(
                         div()
                             .flex()
@@ -4887,6 +4951,7 @@ impl AppsView {
                 .id("apps-modal-residuals-scroll")
                 .max_h(px(140.0))
                 .overflow_y_scroll()
+                .pb(px(6.0))
                 .flex()
                 .flex_col()
                 .gap(px(4.0));
@@ -4924,7 +4989,7 @@ impl AppsView {
                 );
             }
 
-            modal_card = modal_card.child(
+            modal_body = modal_body.child(
                 div()
                     .p(px(12.0))
                     .rounded(px(SHAPE_MD))
@@ -4953,76 +5018,153 @@ impl AppsView {
             );
         }
 
-        // Action Buttons
-        modal_card = modal_card.child(
-            div()
-                .pt(px(4.0))
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_end()
-                .gap(px(10.0))
-                .child(
-                    div()
-                        .id("apps-confirm-cancel")
-                        .px(px(18.0))
-                        .py(px(8.5))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .cursor_pointer()
-                        .bg(theme.surface_container)
-                        .hover(move |s| {
-                            s.bg(cancel_hover)
-                                .border_color(cancel_hover_border)
-                                .text_color(cancel_hover_fg)
-                        })
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_secondary)
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_target = None;
-                            cx.notify();
-                        }))
-                        .child(t(lang, "取消", "Cancel")),
-                )
-                .child(
-                    div()
-                        .id("apps-confirm-execute")
-                        .px(px(18.0))
-                        .py(px(8.5))
-                        .rounded_full()
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .cursor_pointer()
-                        .bg(theme.err_container)
-                        .hover(move |s| s.bg(exec_hover).border_color(exec_hover_border))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .text_size(px(12.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.danger)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let target = app_confirm.clone();
-                            let purge = this.remove_residuals;
-                            this.confirm_target = None;
-                            this.telemetry.update(cx, |state, cx| {
-                                state.uninstall_app_async(target, purge, cx);
-                            });
-                            cx.notify();
-                        }))
-                        .child(Self::render_icon(IconName::Trash, 13.5, theme.danger))
-                        .child(t(lang, "确认卸载", "Confirm Uninstall")),
-                ),
-        );
+        let modal_card = div()
+            .id("apps-confirm-modal-card")
+            .relative()
+            .w(px(modal_w))
+            .max_h(px(modal_max_h))
+            .rounded(px(SHAPE_XL))
+            .bg(theme.surface_high)
+            .border_1()
+            .border_color(theme.border_strong)
+            .shadow_lg()
+            .p(px(20.0))
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .on_click(|_ev, _window, cx| {
+                cx.stop_propagation();
+            })
+            // Header
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .pb(px(12.0))
+                    .border_b_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(Self::render_app_icon(app, 36.0, theme))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .min_w_0()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .text_size(px(15.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme.text_primary)
+                                            .truncate()
+                                            .child(SharedString::from(format!(
+                                                "{} {}",
+                                                t(lang, "确认卸载", "Confirm Uninstall"),
+                                                app.name
+                                            ))),
+                                    )
+                                    .child(Self::render_chip(badge_label, badge_fg, badge_bg, false)),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .text_color(theme.text_secondary)
+                                    .child(t(
+                                        lang,
+                                        "系统将通过原生包管理器执行以下卸载命令（可能需要 Polkit 授权）：",
+                                        "The following native uninstall command will be executed (Polkit auth may be required):",
+                                    )),
+                            ),
+                    ),
+            )
+            // Scrollable Body
+            .child(modal_body)
+            // Footer Action Buttons
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .pt(px(12.0))
+                    .border_t_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .id("apps-confirm-cancel")
+                            .px(px(18.0))
+                            .py(px(8.5))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .cursor_pointer()
+                            .bg(theme.surface_container)
+                            .hover(move |s| {
+                                s.bg(cancel_hover)
+                                    .border_color(cancel_hover_border)
+                                    .text_color(cancel_hover_fg)
+                            })
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.confirm_target = None;
+                                cx.notify();
+                            }))
+                            .child(t(lang, "取消", "Cancel")),
+                    )
+                    .child(
+                        div()
+                            .id("apps-confirm-execute")
+                            .px(px(18.0))
+                            .py(px(8.5))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .cursor_pointer()
+                            .bg(theme.err_container)
+                            .hover(move |s| s.bg(exec_hover).border_color(exec_hover_border))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.danger)
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let target = app_confirm.clone();
+                                let purge = this.remove_residuals;
+                                this.confirm_target = None;
+                                this.telemetry.update(cx, |state, cx| {
+                                    state.uninstall_app_async(target, purge, cx);
+                                });
+                                cx.notify();
+                            }))
+                            .child(Self::render_icon(IconName::Trash, 13.5, theme.danger))
+                            .child(t(lang, "确认卸载", "Confirm Uninstall")),
+                    ),
+            );
 
         div()
             .id("apps-confirm-modal-backdrop")
             .absolute()
             .inset_0()
-            .bg(hsla(0.0, 0.0, 0.0, 0.52))
+            .bg(backdrop_bg)
             .flex()
             .items_center()
             .justify_center()
@@ -5119,6 +5261,7 @@ impl AppsView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .pb(px(14.0))
                 .flex()
                 .flex_col()
                 .gap(px(14.0))

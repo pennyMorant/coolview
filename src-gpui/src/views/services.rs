@@ -259,6 +259,8 @@ impl ServicesView {
         ];
         let current = self.unit_filter;
         let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
+        let text_primary = theme.text_primary;
         let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
 
         div()
@@ -308,7 +310,11 @@ impl ServicesView {
                             }));
 
                         if !active {
-                            chip = chip.hover(move |s| s.bg(hover_bg));
+                            chip = chip.hover(move |s| {
+                                s.bg(hover_bg)
+                                    .border_color(hover_border)
+                                    .text_color(text_primary)
+                            });
                         }
 
                         chip.child(label)
@@ -323,12 +329,15 @@ impl ServicesView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let hover_bg = theme.surface_highest;
+        let hover_border = theme.border_strong;
         div()
             .id("svc-refresh-btn")
             .px(px(12.0))
             .py(px(5.0))
             .rounded_full()
             .bg(theme.secondary_container)
+            .border_1()
+            .border_color(theme.border_subtle)
             .cursor_pointer()
             .flex()
             .flex_row()
@@ -338,7 +347,7 @@ impl ServicesView {
             .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.on_secondary_container)
             .whitespace_nowrap()
-            .hover(move |s| s.bg(hover_bg))
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
             .on_click(cx.listener(|this, _, _, cx| {
                 this.telemetry.update(cx, |s, cx| {
                     s.refresh_services();
@@ -474,35 +483,45 @@ impl ServicesView {
         }
         top_bar = top_bar.child(right_tools);
 
-        let table_header = div()
-            .h(px(30.0))
-            .flex_shrink_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .px(px(12.0))
-            .border_b_1()
-            .border_color(theme.border_subtle)
-            .text_size(px(12.0))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.text_muted)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(t(lang, "服务单元", "Service Unit")),
-            )
-            .child(
-                div()
-                    .w(px(128.0))
-                    .flex_shrink_0()
-                    .flex()
-                    .justify_end()
-                    .child(t(lang, "状态", "Status")),
-            )
-            .child(div().flex_shrink_0().child(t(lang, "快捷操作", "Actions")));
+        let actions_col_w = if lang.is_zh() { 178.0 } else { 214.0 };
+        let table_header =
+            div()
+                .h(px(30.0))
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .px(px(13.0))
+                .border_b_1()
+                .border_color(theme.border_subtle)
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child(div().flex_1().min_w_0().truncate().child(t(
+                    lang,
+                    "服务单元",
+                    "Service Unit",
+                )))
+                .child(
+                    div()
+                        .w(px(128.0))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .whitespace_nowrap()
+                        .child(t(lang, "状态", "Status")),
+                )
+                .child(
+                    div()
+                        .w(px(actions_col_w))
+                        .flex_shrink_0()
+                        .flex()
+                        .justify_end()
+                        .whitespace_nowrap()
+                        .child(t(lang, "快捷操作", "Actions")),
+                );
 
         let list_body = if units.is_empty() {
             Self::render_empty_state(
@@ -523,6 +542,7 @@ impl ServicesView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .pb(px(12.0))
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
@@ -553,6 +573,7 @@ impl ServicesView {
                         .min_w_0()
                         .child(
                             div()
+                                .min_w_0()
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
@@ -635,6 +656,7 @@ impl ServicesView {
                                 .child(title_row)
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .text_size(px(12.0))
                                         .text_color(theme.text_muted)
                                         .truncate()
@@ -649,6 +671,7 @@ impl ServicesView {
                                 .justify_end()
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .max_w_full()
                                         .px(px(7.0))
                                         .py(px(2.0))
@@ -667,10 +690,12 @@ impl ServicesView {
                         )
                         .child(
                             div()
+                                .w(px(actions_col_w))
                                 .flex_shrink_0()
                                 .flex()
                                 .flex_row()
                                 .items_center()
+                                .justify_end()
                                 .gap(px(5.0))
                                 .child(
                                     div()
@@ -864,6 +889,12 @@ impl ServicesView {
                 theme.status_critical.l,
                 if theme.is_dark { 0.34 } else { 0.28 },
             );
+            let failed_hover_bg = gpui_kit::hsla(
+                theme.status_critical.h,
+                theme.status_critical.s,
+                theme.status_critical.l,
+                if theme.is_dark { 0.22 } else { 0.14 },
+            );
             let failed_hover_border = gpui_kit::hsla(
                 theme.status_critical.h,
                 theme.status_critical.s,
@@ -882,7 +913,7 @@ impl ServicesView {
                     .flex()
                     .flex_col()
                     .gap(px(4.0))
-                    .hover(move |s| s.border_color(failed_hover_border))
+                    .hover(move |s| s.bg(failed_hover_bg).border_color(failed_hover_border))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.unit_filter = ServiceUnitFilter::Failed;
                         this.active_tab = ServicesTab::SystemdUnits;
@@ -894,8 +925,10 @@ impl ServicesView {
                             .flex_row()
                             .items_center()
                             .justify_between()
+                            .gap(px(8.0))
                             .child(
                                 div()
+                                    .min_w_0()
                                     .flex()
                                     .flex_row()
                                     .items_center()
@@ -905,28 +938,32 @@ impl ServicesView {
                                     .text_color(theme.status_critical)
                                     .child(
                                         div()
+                                            .flex_shrink_0()
                                             .flex()
                                             .items_center()
                                             .justify_center()
                                             .text_size(px(13.5))
                                             .child(IconName::TriangleAlert),
                                     )
-                                    .child(if lang.is_zh() {
+                                    .child(div().min_w_0().truncate().child(if lang.is_zh() {
                                         format!("{failed_count} 个异常失败单元")
                                     } else {
                                         format!("{failed_count} failed unit(s)")
-                                    }),
+                                    })),
                             )
                             .child(
                                 div()
+                                    .flex_shrink_0()
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.status_critical)
+                                    .whitespace_nowrap()
                                     .child(t(lang, "点击筛选 →", "Filter →")),
                             ),
                     )
                     .child(
                         div()
+                            .min_w_0()
                             .text_size(px(12.0))
                             .text_color(theme.text_secondary)
                             .truncate()
@@ -1005,6 +1042,7 @@ impl ServicesView {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .pb(px(12.0))
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
@@ -1031,6 +1069,7 @@ impl ServicesView {
                                 .gap(px(2.5))
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_primary)
@@ -1039,6 +1078,7 @@ impl ServicesView {
                                 )
                                 .child(
                                     div()
+                                        .min_w_0()
                                         .font_family(mono_font_family())
                                         .text_size(px(11.5))
                                         .text_color(theme.text_muted)
@@ -1219,6 +1259,7 @@ impl Render for ServicesView {
             ];
             let active_tab = self.active_tab;
             let hover_bg = theme.row_hover;
+            let text_primary = theme.text_primary;
 
             let top_bar = div()
                 .flex_shrink_0()
@@ -1270,7 +1311,7 @@ impl Render for ServicesView {
                                 }));
 
                             if !active {
-                                seg = seg.hover(move |s| s.bg(hover_bg));
+                                seg = seg.hover(move |s| s.bg(hover_bg).text_color(text_primary));
                             }
                             seg.child(label)
                         })),

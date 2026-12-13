@@ -29,7 +29,7 @@ pub fn micro_bar(
     width_px: f32,
 ) -> impl IntoElement {
     let clamped = sanitize_ratio(ratio);
-    let safe_width = width_px.max(0.0);
+    let safe_width = width_px.max(0.0).round();
     let mut track = div()
         .w(px(safe_width))
         .h(px(4.0))

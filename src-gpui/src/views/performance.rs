@@ -196,6 +196,7 @@ impl PerformanceView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
+            .whitespace_nowrap()
             .child(label.into())
     }
 
@@ -218,6 +219,7 @@ impl PerformanceView {
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
+            .whitespace_nowrap()
             .child(
                 div()
                     .flex()
@@ -389,11 +391,12 @@ impl PerformanceView {
         div()
             .flex_1()
             .min_w(px(0.0))
+            .overflow_hidden()
             .rounded(px(SHAPE_MD))
             .bg(theme.stage_bg)
             .border_1()
             .border_color(theme.border_subtle)
-            .hover(|s| s.bg(theme.surface_high))
+            .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
             .p(px(density.card_pad()))
             .flex()
             .flex_col()
@@ -482,7 +485,7 @@ impl PerformanceView {
             .gap(px(if is_wide { 4.0 } else { 3.0 }))
             .hover(|s| {
                 if active {
-                    s
+                    s.border_color(hsla(card.stroke.h, card.stroke.s, card.stroke.l, 0.55))
                 } else {
                     s.bg(theme.surface_high).border_color(theme.border_strong)
                 }
@@ -552,6 +555,7 @@ impl PerformanceView {
                             card.stroke
                         })
                         .flex_shrink_0()
+                        .whitespace_nowrap()
                         .child(SharedString::from(card.top_right_badge)),
                 ),
         )
@@ -569,6 +573,7 @@ impl PerformanceView {
                         .font_weight(FontWeight::BOLD)
                         .text_color(card.stroke)
                         .flex_shrink_0()
+                        .whitespace_nowrap()
                         .child(SharedString::from(card.primary_value)),
                 )
                 .child(
@@ -630,10 +635,12 @@ impl PerformanceView {
                     .id(("perf-range-pill", idx))
                     .px(px(10.0))
                     .py(px(4.0))
+                    .flex_shrink_0()
                     .rounded_full()
                     .cursor_pointer()
                     .font_family(mono_font_family())
                     .text_size(px(12.0))
+                    .whitespace_nowrap()
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -649,7 +656,13 @@ impl PerformanceView {
                     } else {
                         theme.text_secondary
                     })
-                    .hover(|s| if active { s } else { s.bg(theme.row_hover) })
+                    .hover(|s| {
+                        if active {
+                            s.opacity(0.92)
+                        } else {
+                            s.bg(theme.surface_high).text_color(theme.text_primary)
+                        }
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.range != r {
                             this.begin_morph();
@@ -739,6 +752,7 @@ impl PerformanceView {
                             .id("clear-scrub-btn")
                             .px(px(9.0))
                             .py(px(2.5))
+                            .flex_shrink_0()
                             .rounded_full()
                             .cursor_pointer()
                             .bg(theme.surface_highest)
@@ -750,7 +764,12 @@ impl PerformanceView {
                             .gap(px(4.0))
                             .text_size(px(11.5))
                             .text_color(theme.text_secondary)
-                            .hover(|s| s.bg(theme.row_hover).border_color(theme.border_strong))
+                            .whitespace_nowrap()
+                            .hover(|s| {
+                                s.bg(theme.row_hover)
+                                    .border_color(theme.border_strong)
+                                    .text_color(theme.text_primary)
+                            })
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.hover_ratio = None;
                                 cx.notify();
@@ -837,12 +856,14 @@ impl PerformanceView {
                                             div()
                                                 .px(px(6.5))
                                                 .py(px(1.5))
+                                                .flex_shrink_0()
                                                 .rounded(px(SHAPE_SM))
                                                 .bg(theme.cpu_blue_fill)
                                                 .font_family(mono_font)
                                                 .text_size(px(11.0))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.cpu_blue)
+                                                .whitespace_nowrap()
                                                 .child(format!(
                                                     "CPU {}",
                                                     format_pct(proc_digest.cpu_pct)
@@ -852,12 +873,14 @@ impl PerformanceView {
                                             div()
                                                 .px(px(6.5))
                                                 .py(px(1.5))
+                                                .flex_shrink_0()
                                                 .rounded(px(SHAPE_SM))
                                                 .bg(theme.mem_violet_fill)
                                                 .font_family(mono_font)
                                                 .text_size(px(11.0))
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(theme.mem_violet)
+                                                .whitespace_nowrap()
                                                 .child(format!(
                                                     "{} {}",
                                                     t(lang, "内存", "Mem"),
@@ -924,12 +947,14 @@ impl PerformanceView {
                     .id(("cpu-matrix-mode-pill", idx))
                     .px(px(9.0))
                     .py(px(3.0))
+                    .flex_shrink_0()
                     .rounded_full()
                     .cursor_pointer()
                     .flex()
                     .items_center()
                     .justify_center()
                     .text_size(px(11.5))
+                    .whitespace_nowrap()
                     .font_weight(if active {
                         FontWeight::SEMIBOLD
                     } else {
@@ -947,7 +972,7 @@ impl PerformanceView {
                     })
                     .hover(|s| {
                         if active {
-                            s
+                            s.opacity(0.92)
                         } else {
                             s.bg(theme.surface_high).text_color(theme.text_primary)
                         }
@@ -1058,9 +1083,10 @@ impl PerformanceView {
                     .child(
                         div()
                             .font_family(mono_font)
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .text_color(theme.text_muted)
                             .flex_shrink_0()
+                            .whitespace_nowrap()
                             .child("T0"),
                     )
                     .child(div().flex_1().min_w_0().child(full_width_bar(
@@ -1081,9 +1107,10 @@ impl PerformanceView {
                     .child(
                         div()
                             .font_family(mono_font)
-                            .text_size(px(10.5))
+                            .text_size(px(11.0))
                             .text_color(theme.text_muted)
                             .flex_shrink_0()
+                            .whitespace_nowrap()
                             .child("T1"),
                     )
                     .child(div().flex_1().min_w_0().child(full_width_bar(
@@ -1098,6 +1125,7 @@ impl PerformanceView {
         div()
             .flex_1()
             .min_w(px(0.0))
+            .overflow_hidden()
             .px(px(7.5))
             .py(px(6.0))
             .rounded(px(SHAPE_SM))
@@ -1116,19 +1144,24 @@ impl PerformanceView {
                     .items_baseline()
                     .justify_between()
                     .gap(px(3.0))
+                    .min_w_0()
                     .child(
                         div()
                             .font_family(mono_font)
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .child(format!("C{phys_index:02}")),
                     )
                     .child(
                         div()
+                            .min_w_0()
                             .font_family(mono_font)
                             .text_size(px(11.0))
                             .text_color(theme.text_muted)
+                            .truncate()
                             .child(compact_freq_ghz(peak_freq_mhz)),
                     ),
             )
@@ -1139,6 +1172,7 @@ impl PerformanceView {
                     .items_center()
                     .justify_between()
                     .gap(px(5.0))
+                    .min_w_0()
                     .child(
                         div()
                             .font_family(mono_font)
@@ -1146,6 +1180,7 @@ impl PerformanceView {
                             .font_weight(FontWeight::BOLD)
                             .text_color(usage_color)
                             .flex_shrink_0()
+                            .whitespace_nowrap()
                             .child(format!("{combined_pct:.0}%")),
                     )
                     .child(bars_col),
@@ -1188,6 +1223,7 @@ impl PerformanceView {
         div()
             .flex_1()
             .min_w(px(0.0))
+            .overflow_hidden()
             .px(px(7.5))
             .py(px(if compact_matrix { 5.0 } else { 6.0 }))
             .rounded(px(SHAPE_SM))
@@ -1206,11 +1242,14 @@ impl PerformanceView {
                     .items_baseline()
                     .justify_between()
                     .gap(px(3.0))
+                    .min_w_0()
                     .child(
                         div()
                             .font_family(mono_font)
                             .text_size(px(11.0))
                             .text_color(theme.text_muted)
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .child(format!("#{core_index:02}")),
                     )
                     .child(
@@ -1219,14 +1258,18 @@ impl PerformanceView {
                             .text_size(px(12.0))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
+                            .flex_shrink_0()
+                            .whitespace_nowrap()
                             .child(format!("{usage_pct:.0}%")),
                     ),
             )
             .children((!compact_matrix).then(|| {
                 div()
+                    .min_w_0()
                     .font_family(mono_font)
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
+                    .truncate()
                     .child(compact_freq_ghz(freq_mhz))
             }))
             .child(full_width_bar(
@@ -4438,7 +4481,7 @@ impl Render for PerformanceView {
                                 .flex()
                                 .flex_col()
                                 .gap(px(12.0))
-                                .child(companion_body),
+                                .child(div().pb(px(14.0)).child(companion_body)),
                         ),
                 )
                 .into_any_element()
@@ -4456,14 +4499,16 @@ impl Render for PerformanceView {
                 .child(lens_deck)
                 .child(left_pane)
                 .child(
-                    div()
-                        .bg(theme.surface_container)
-                        .rounded(px(SHAPE_LG))
-                        .p(px(16.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.0))
-                        .child(companion_body),
+                    div().pb(px(14.0)).child(
+                        div()
+                            .bg(theme.surface_container)
+                            .rounded(px(SHAPE_LG))
+                            .p(px(16.0))
+                            .flex()
+                            .flex_col()
+                            .gap(px(12.0))
+                            .child(companion_body),
+                    ),
                 )
                 .into_any_element()
         }

@@ -7,6 +7,7 @@ type CubicSeg = ((f32, f32), (f32, f32), (f32, f32), (f32, f32));
 /// GPU-rendered vector emblem for Coolview ("Unicursal C-Pulse with Holographic Curtain"):
 /// Exact 256x256 coordinate geometry matching `packaging/coolview.svg`.
 pub fn brand_logo(size_px: f32) -> impl IntoElement {
+    let size_px = size_px.max(12.0).round();
     let radius_px = (size_px * 0.24).round();
 
     div()
@@ -64,8 +65,8 @@ pub fn brand_logo(size_px: f32) -> impl IntoElement {
                     };
 
                     // Adaptive segment budget proportional to rendered pixel size `w`
-                    let arc_steps: usize = ((w * 0.45).round() as usize).clamp(10, 28);
-                    let bezier_steps: usize = ((w * 0.22).round() as usize).clamp(5, 14);
+                    let arc_steps: usize = ((w * 0.45).round() as usize).clamp(16, 28);
+                    let bezier_steps: usize = ((w * 0.22).round() as usize).clamp(8, 14);
 
                     // 1. Sheer holographic ice-blue curtain beneath the pulse wave (segments 1..=3)
                     let mut curtain = PathBuilder::fill();
