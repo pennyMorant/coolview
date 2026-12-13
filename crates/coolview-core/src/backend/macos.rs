@@ -69,6 +69,8 @@ impl MacosBackend {
             cpu_max_freq_mhz: None,
             cpu_governor: None,
             cpu_features: Vec::new(),
+            cpu_physical_core_map: Vec::new(),
+            cpu_ccd_labels: Vec::new(),
             motherboard: None,
             bios_version: None,
             bios_date: None,

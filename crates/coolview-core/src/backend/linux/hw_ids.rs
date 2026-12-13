@@ -1417,7 +1417,8 @@ pub fn parse_udev_dmi_memory_details(
     let mut summary_type: Option<&'static str> = None;
     let mut configured_mts: Option<u32> = None;
     let mut rated_mts: Option<u32> = None;
-    let mut populated_dimms = Vec::new();
+    let mut all_dimm_slots = Vec::new();
+    let mut populated_count = 0usize;
 
     for (idx, raw) in raw_dimms {
         if let Some(t) = raw.edac_type {
@@ -1430,16 +1431,17 @@ pub fn parse_udev_dmi_memory_details(
             rated_mts = Some(rated_mts.map_or(mts, |prev| prev.max(mts)));
         }
         if raw.size_bytes > 0 {
-            populated_dimms.push(MemoryDimmInfo {
-                slot: raw.locator.unwrap_or_else(|| format!("DIMM {idx}")),
-                size_bytes: raw.size_bytes,
-                mem_type: raw.mem_type,
-                speed_mts: raw.configured_speed_mts.or(raw.rated_speed_mts),
-                manufacturer: raw.manufacturer,
-                part_number: raw.part_number,
-                form_factor: raw.form_factor,
-            });
+            populated_count += 1;
         }
+        all_dimm_slots.push(MemoryDimmInfo {
+            slot: raw.locator.unwrap_or_else(|| format!("DIMM {idx}")),
+            size_bytes: raw.size_bytes,
+            mem_type: raw.mem_type,
+            speed_mts: raw.configured_speed_mts.or(raw.rated_speed_mts),
+            manufacturer: raw.manufacturer,
+            part_number: raw.part_number,
+            form_factor: raw.form_factor,
+        });
     }
 
     let mut parts: Vec<String> = Vec::new();
@@ -1453,14 +1455,14 @@ pub fn parse_udev_dmi_memory_details(
         None
     } else {
         let base = parts.join(" · ");
-        if !populated_dimms.is_empty() {
-            Some(format!("{base} ({} DIMMs)", populated_dimms.len()))
+        if populated_count > 0 {
+            Some(format!("{base} ({populated_count} DIMMs)"))
         } else {
             Some(base)
         }
     };
 
-    (summary, slots_total, populated_dimms)
+    (summary, slots_total, all_dimm_slots)
 }
 
 #[cfg(test)]
@@ -1505,10 +1507,14 @@ E:MEMORY_DEVICE_3_TYPE=DDR5
 E:MEMORY_DEVICE_3_SPEED_MTS=4800
 E:MEMORY_DEVICE_3_CONFIGURED_SPEED_MTS=6000
 ";
-        assert_eq!(
-            parse_udev_dmi_memory(udev).as_deref(),
-            Some("DDR5 · 6000 MT/s (2 DIMMs)")
-        );
+        let (summary, slots_total, dimms) = parse_udev_dmi_memory_details(udev);
+        assert_eq!(summary.as_deref(), Some("DDR5 · 6000 MT/s (2 DIMMs)"));
+        assert_eq!(slots_total, Some(4));
+        assert_eq!(dimms.len(), 4);
+        assert_eq!(dimms[0].size_bytes, 0);
+        assert_eq!(dimms[1].size_bytes, 34_359_738_368);
+        assert_eq!(dimms[2].size_bytes, 0);
+        assert_eq!(dimms[3].size_bytes, 34_359_738_368);
         assert_eq!(parse_udev_dmi_memory("E:ID_MODEL=foo\n"), None);
     }
 
@@ -1611,9 +1617,10 @@ E:MEMORY_DEVICE_3_FORM_FACTOR=DIMM
         let (summary, slots_total, dimms) = parse_udev_dmi_memory_details(udev);
         assert_eq!(summary.as_deref(), Some("DDR5 · 6000 MT/s (2 DIMMs)"));
         assert_eq!(slots_total, Some(4));
-        assert_eq!(dimms.len(), 2);
+        assert_eq!(dimms.len(), 4);
+        assert_eq!(dimms[0].size_bytes, 0);
         assert_eq!(
-            dimms[0],
+            dimms[1],
             MemoryDimmInfo {
                 slot: "DIMM_A2".to_string(),
                 size_bytes: 34_359_738_368,
@@ -1624,11 +1631,12 @@ E:MEMORY_DEVICE_3_FORM_FACTOR=DIMM
                 form_factor: Some("DIMM".to_string()),
             }
         );
+        assert_eq!(dimms[2].size_bytes, 0);
         // Device 3 has no LOCATOR (falls back to "DIMM 3"), Unknown manufacturer filtered out,
         // and no CONFIGURED_SPEED_MTS (falls back to SPEED_MTS = 4800).
-        assert_eq!(dimms[1].slot, "DIMM 3");
-        assert_eq!(dimms[1].speed_mts, Some(4800));
-        assert_eq!(dimms[1].manufacturer, None);
+        assert_eq!(dimms[3].slot, "DIMM 3");
+        assert_eq!(dimms[3].speed_mts, Some(4800));
+        assert_eq!(dimms[3].manufacturer, None);
     }
 
     #[test]

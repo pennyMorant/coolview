@@ -34,11 +34,11 @@ use crate::{
     },
     error::{CoreError, CoreResult},
     model::{
-        BatteryInfo, CpuCoreMetric, CpuSnapshot, DiskMountInfo, DiskSnapshot, FileLockMatch,
-        GpuSnapshot, HostStaticInfo, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry,
-        ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal,
-        PsiMetrics, SensorKind, SensorReading, ServiceScope, SocketProtocol, StartupEntry,
-        SystemSnapshot, SystemdUnit, ZramInfo,
+        BatteryInfo, CpuCoreMetric, CpuPhysicalCoreMap, CpuSnapshot, DiskMountInfo, DiskSnapshot,
+        FileLockMatch, GpuSnapshot, HostStaticInfo, MemorySnapshot, NetworkSnapshot,
+        NetworkSocketEntry, ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin,
+        ProcessSignal, PsiMetrics, SensorKind, SensorReading, ServiceScope, SocketProtocol,
+        StartupEntry, SystemSnapshot, SystemdUnit, ZramInfo,
     },
 };
 
@@ -123,7 +123,12 @@ impl LinuxBackend {
                 .unwrap_or_else(|| "unknown".into())
         });
 
-        let (cpu_model, physical_cores, logical_cores) = read_cpu_topology();
+        let topo = read_cpu_topology();
+        let cpu_model = topo.model;
+        let physical_cores = topo.physical_cores;
+        let logical_cores = topo.logical_cores;
+        let cpu_physical_core_map = topo.physical_core_map;
+        let cpu_ccd_labels = topo.ccd_labels;
         let meminfo = fs::read_to_string("/proc/meminfo").map_err(|source| CoreError::Io {
             context: "/proc/meminfo".into(),
             source,
@@ -156,6 +161,8 @@ impl LinuxBackend {
             cpu_max_freq_mhz: read_cpu_max_freq_mhz(),
             cpu_governor: read_cpu_governor(),
             cpu_features: read_cpu_features(),
+            cpu_physical_core_map,
+            cpu_ccd_labels,
             motherboard: read_dmi_motherboard(),
             bios_version: read_dmi_bios_version(),
             bios_date: read_dmi_bios_date(),
@@ -1045,12 +1052,43 @@ fn read_os_pretty_name() -> Option<String> {
     None
 }
 
-fn read_cpu_topology() -> (String, usize, usize) {
+struct ResolvedCpuTopology {
+    model: String,
+    physical_cores: usize,
+    logical_cores: usize,
+    physical_core_map: Vec<CpuPhysicalCoreMap>,
+    ccd_labels: Vec<String>,
+}
+
+/// 4-layer authoritative Linux CPU topology resolver:
+/// 1. `sysfs` L1 cache shared domain (`cache/index0/shared_cpu_list`) + `core_cpus_list`/`thread_siblings_list`
+///    + L3 cache CCD clustering (`cache/index3/shared_cpu_list` + asymmetric 3D V-Cache detection)
+/// 2. `lscpu -p=CPU,CORE,SOCKET` cross-check when sysfs is missing or inconsistent with SMT
+/// 3. `/sys/devices/system/cpu/smt/active` + CPUID brand `"N-Core"` sanity cross-check
+/// 4. `/proc/cpuinfo` fallback
+fn read_cpu_topology() -> ResolvedCpuTopology {
     let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let (mut model, cpuinfo_physical, cpuinfo_logical) = parse_proc_cpuinfo_topology(&cpuinfo);
+    let cpu_root = Path::new("/sys/devices/system/cpu");
+    let smt_active = read_sysfs_smt_active(cpu_root);
 
-    let (mut physical, mut logical) = read_sysfs_cpu_topology(Path::new("/sys/devices/system/cpu"))
-        .unwrap_or((cpuinfo_physical, cpuinfo_logical));
+    let sysfs = read_sysfs_cpu_topology_detailed(cpu_root);
+    let mut physical = sysfs
+        .as_ref()
+        .map(|s| s.physical_cores)
+        .unwrap_or(cpuinfo_physical);
+    let mut logical = sysfs
+        .as_ref()
+        .map(|s| s.logical_cores)
+        .unwrap_or(cpuinfo_logical);
+    let mut core_map = sysfs
+        .as_ref()
+        .map(|s| s.physical_core_map.clone())
+        .unwrap_or_default();
+    let mut ccd_labels = sysfs
+        .as_ref()
+        .map(|s| s.ccd_labels.clone())
+        .unwrap_or_default();
 
     if logical == 0 {
         logical = cpuinfo_logical;
@@ -1060,20 +1098,203 @@ fn read_cpu_topology() -> (String, usize, usize) {
             .map(|n| n.get())
             .unwrap_or(1);
     }
-    if physical == 0 {
+
+    // Layer 2: Cross-check with `lscpu -p=CPU,CORE,SOCKET` if sysfs missed or conflicts with SMT.
+    let suspicious = physical == 0
+        || (smt_active == Some(true) && (physical == logical || physical * 2 < logical))
+        || (smt_active == Some(false) && physical != logical);
+    if suspicious && let Some((lscpu_phys, lscpu_log, lscpu_map)) = query_lscpu_topology() {
+        if lscpu_log > 0 {
+            logical = logical.max(lscpu_log);
+        }
+        if lscpu_phys > 0 {
+            physical = lscpu_phys;
+            if core_map.len() != physical && !lscpu_map.is_empty() {
+                core_map = lscpu_map;
+            }
+        }
+    }
+
+    // Layer 3: Cross-check with `/sys/devices/system/cpu/smt/active` & CPUID brand `"N-Core"`.
+    if smt_active == Some(false) && logical > 0 {
+        physical = logical;
+    } else if smt_active == Some(true) && logical >= 2 && logical.is_multiple_of(2) {
+        let half = logical / 2;
+        if let Some(brand_cores) = parse_brand_core_count(&model)
+            && brand_cores == half
+            && physical != brand_cores
+        {
+            physical = brand_cores;
+        } else if physical == 0 || physical == logical || physical < half / 2 {
+            physical = half;
+        }
+    } else if physical == 0 {
         physical = if cpuinfo_physical > 0 {
             cpuinfo_physical
         } else {
             logical
         };
     }
+
     if physical > logical {
         physical = logical;
     }
+
+    // Synthesize a clean deterministic core map if sysfs/lscpu couldn't provide one matching `physical`.
+    if core_map.len() != physical && physical > 0 && logical >= physical {
+        core_map = synthesize_physical_core_map(physical, logical);
+    }
+    if ccd_labels.is_empty() && !core_map.is_empty() {
+        let max_ccd = core_map.iter().map(|c| c.ccd_index).max().unwrap_or(0);
+        ccd_labels = (0..=max_ccd).map(|i| format!("CCD {i}")).collect();
+    }
+
     if model.is_empty() {
         model = "Unknown Linux CPU".into();
     }
-    (model, physical, logical)
+
+    ResolvedCpuTopology {
+        model,
+        physical_cores: physical,
+        logical_cores: logical,
+        physical_core_map: core_map,
+        ccd_labels,
+    }
+}
+
+fn read_sysfs_smt_active(cpu_root: &Path) -> Option<bool> {
+    let raw = fs::read_to_string(cpu_root.join("smt/active")).ok()?;
+    match raw.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        _ => None,
+    }
+}
+
+/// Extracts explicit core count from CPUID brand strings such as
+/// `"AMD Ryzen 9 9950X3D 16-Core Processor"` -> `Some(16)`.
+fn parse_brand_core_count(model: &str) -> Option<usize> {
+    for tok in model.split_whitespace() {
+        let lower = tok.to_ascii_lowercase();
+        if let Some(num_str) = lower.strip_suffix("-core")
+            && let Ok(n) = num_str.parse::<usize>()
+            && (1..=512).contains(&n)
+        {
+            return Some(n);
+        }
+    }
+    None
+}
+
+fn parse_lscpu_parseable_topology(output: &str) -> Option<(usize, usize, Vec<CpuPhysicalCoreMap>)> {
+    let mut groups: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+        std::collections::BTreeMap::new();
+    let mut logical_ids: HashSet<usize> = HashSet::new();
+
+    for line in output.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with('#') {
+            continue;
+        }
+        let mut parts = trimmed.split(',');
+        let Ok(cpu) = parts.next()?.trim().parse::<usize>() else {
+            continue;
+        };
+        let Ok(core) = parts.next()?.trim().parse::<usize>() else {
+            continue;
+        };
+        let socket = parts
+            .next()
+            .and_then(|s| s.trim().parse::<usize>().ok())
+            .unwrap_or(0);
+        logical_ids.insert(cpu);
+        groups.entry((socket, core)).or_default().push(cpu);
+    }
+
+    if groups.is_empty() || logical_ids.is_empty() {
+        return None;
+    }
+
+    let mut pairs: Vec<Vec<usize>> = groups
+        .into_values()
+        .map(|mut ts| {
+            ts.sort_unstable();
+            ts.dedup();
+            ts
+        })
+        .collect();
+    pairs.sort_by_key(|ts| ts.first().copied().unwrap_or(usize::MAX));
+
+    let total_phys = pairs.len();
+    let ccd_split = if total_phys >= 16 {
+        total_phys / 2
+    } else {
+        total_phys
+    };
+    let core_map: Vec<CpuPhysicalCoreMap> = pairs
+        .into_iter()
+        .enumerate()
+        .map(|(idx, threads)| CpuPhysicalCoreMap {
+            core_index: idx,
+            ccd_index: if idx >= ccd_split { 1 } else { 0 },
+            threads,
+        })
+        .collect();
+
+    Some((total_phys, logical_ids.len(), core_map))
+}
+
+fn query_lscpu_topology() -> Option<(usize, usize, Vec<CpuPhysicalCoreMap>)> {
+    let out = Command::new("lscpu")
+        .arg("-p=CPU,CORE,SOCKET")
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_lscpu_parseable_topology(&stdout)
+}
+
+fn synthesize_physical_core_map(physical: usize, logical: usize) -> Vec<CpuPhysicalCoreMap> {
+    let ccd_split = if physical >= 16 {
+        physical / 2
+    } else {
+        physical
+    };
+    if logical == physical * 2 {
+        (0..physical)
+            .map(|i| CpuPhysicalCoreMap {
+                core_index: i,
+                ccd_index: if i >= ccd_split { 1 } else { 0 },
+                threads: vec![i, i + physical],
+            })
+            .collect()
+    } else {
+        (0..physical)
+            .map(|i| CpuPhysicalCoreMap {
+                core_index: i,
+                ccd_index: if i >= ccd_split { 1 } else { 0 },
+                threads: vec![i],
+            })
+            .collect()
+    }
+}
+
+fn parse_cache_size_kib(raw: &str) -> u64 {
+    let s = raw.trim().to_ascii_uppercase();
+    if let Some(num) = s.strip_suffix('K') {
+        num.trim().parse::<u64>().unwrap_or(0)
+    } else if let Some(num) = s.strip_suffix('M') {
+        num.trim().parse::<u64>().unwrap_or(0).saturating_mul(1024)
+    } else if let Some(num) = s.strip_suffix('G') {
+        num.trim()
+            .parse::<u64>()
+            .unwrap_or(0)
+            .saturating_mul(1024 * 1024)
+    } else {
+        s.parse::<u64>().unwrap_or(0) / 1024
+    }
 }
 
 /// Parses Linux kernel CPU list strings such as `"0-31"`, `"0,16"`, or `"0-7,16-23"`.
@@ -1101,17 +1322,30 @@ fn parse_cpu_list(spec: &str) -> Vec<usize> {
     ids
 }
 
-/// Reads authoritative physical core & logical thread counts from Linux sysfs
-/// (`/sys/devices/system/cpu/cpu*/topology/`).
-///
-/// Uses `core_cpus_list` (Linux 5.3+) / `thread_siblings_list` first so multi-CCD AMD Zen 4/5
-/// CPUs (e.g. Ryzen 9 9950X / 9950X3D) never under-count physical cores when `core_id` repeats
-/// `0..7` across CCDs.
+struct SysfsCpuTopology {
+    physical_cores: usize,
+    logical_cores: usize,
+    physical_core_map: Vec<CpuPhysicalCoreMap>,
+    ccd_labels: Vec<String>,
+}
+
+#[allow(dead_code)]
 fn read_sysfs_cpu_topology(cpu_root: &Path) -> Option<(usize, usize)> {
+    read_sysfs_cpu_topology_detailed(cpu_root).map(|t| (t.physical_cores, t.logical_cores))
+}
+
+/// Reads authoritative physical core & logical thread counts + real SMT pairs + L3 CCD clusters
+/// from Linux sysfs (`/sys/devices/system/cpu/cpu*/`).
+///
+/// Uses L1 cache shared domain (`cache/index0/shared_cpu_list`) first, then `core_cpus_list`
+/// and `thread_siblings_list`, so multi-CCD AMD Zen 4/5 CPUs (e.g. Ryzen 9 9950X / 9950X3D)
+/// never under-count physical cores when `core_id` repeats `0..7` across CCDs.
+fn read_sysfs_cpu_topology_detailed(cpu_root: &Path) -> Option<SysfsCpuTopology> {
     let entries = fs::read_dir(cpu_root).ok()?;
     let mut unique_core_lists: HashSet<Vec<usize>> = HashSet::new();
     let mut unique_core_tuples: HashSet<(String, String, String, String)> = HashSet::new();
     let mut logical_ids: HashSet<usize> = HashSet::new();
+    let mut cpu_l3_domain: HashMap<usize, (Vec<usize>, u64)> = HashMap::new();
 
     for entry in entries.flatten() {
         let fname = entry.file_name();
@@ -1127,12 +1361,26 @@ fn read_sysfs_cpu_topology(cpu_root: &Path) -> Option<(usize, usize)> {
         let Ok(cpu_id) = suffix.parse::<usize>() else {
             continue;
         };
-        let topo_dir = entry.path().join("topology");
-        if !topo_dir.is_dir() {
-            continue;
+        let cpu_path = entry.path();
+        let topo_dir = cpu_path.join("topology");
+
+        // Record L3 cache sharing domain (per-CCD on AMD Zen 2/3/4/5) + L3 size for 3D V-Cache labeling.
+        let l3_dir = cpu_path.join("cache/index3");
+        if let Ok(l3_shared_raw) = fs::read_to_string(l3_dir.join("shared_cpu_list")) {
+            let l3_cpus = parse_cpu_list(&l3_shared_raw);
+            if !l3_cpus.is_empty() {
+                let l3_kib = fs::read_to_string(l3_dir.join("size"))
+                    .ok()
+                    .map(|s| parse_cache_size_kib(&s))
+                    .unwrap_or(0);
+                cpu_l3_domain.insert(cpu_id, (l3_cpus, l3_kib));
+            }
         }
 
-        let core_list_raw = fs::read_to_string(topo_dir.join("core_cpus_list"))
+        // Layer 1A: L1 cache shared domain (`cache/index0/shared_cpu_list`) is 1-to-1 with physical cores.
+        // Layer 1B: `core_cpus_list` (Linux 5.3+) / `thread_siblings_list`.
+        let core_list_raw = fs::read_to_string(cpu_path.join("cache/index0/shared_cpu_list"))
+            .or_else(|_| fs::read_to_string(topo_dir.join("core_cpus_list")))
             .or_else(|_| fs::read_to_string(topo_dir.join("thread_siblings_list")))
             .ok();
         if let Some(raw) = core_list_raw {
@@ -1146,6 +1394,9 @@ fn read_sysfs_cpu_topology(cpu_root: &Path) -> Option<(usize, usize)> {
             }
         }
 
+        if !topo_dir.is_dir() {
+            continue;
+        }
         let pkg = fs::read_to_string(topo_dir.join("physical_package_id"))
             .unwrap_or_default()
             .trim()
@@ -1179,7 +1430,85 @@ fn read_sysfs_cpu_topology(cpu_root: &Path) -> Option<(usize, usize)> {
         unique_core_tuples.len()
     };
 
-    (physical > 0 && logical > 0).then_some((physical, logical))
+    if physical == 0 || logical == 0 {
+        return None;
+    }
+
+    // Build ordered L3 CCD domains + optional 3D V-Cache labeling (asymmetric L3 sizes like 96MB vs 32MB).
+    let mut l3_domains: Vec<(Vec<usize>, u64)> = Vec::new();
+    for (cpus, kib) in cpu_l3_domain.values() {
+        if !l3_domains.iter().any(|(existing, _)| existing == cpus) {
+            l3_domains.push((cpus.clone(), *kib));
+        }
+    }
+    l3_domains.sort_by_key(|(cpus, _)| cpus.first().copied().unwrap_or(usize::MAX));
+
+    let min_l3 = l3_domains
+        .iter()
+        .map(|(_, k)| *k)
+        .filter(|&k| k > 0)
+        .min()
+        .unwrap_or(0);
+    let max_l3 = l3_domains.iter().map(|(_, k)| *k).max().unwrap_or(0);
+    let has_vcache_asymmetry = l3_domains.len() >= 2 && min_l3 > 0 && max_l3 >= min_l3 * 2;
+
+    let ccd_labels: Vec<String> = if l3_domains.is_empty() {
+        if physical >= 16 {
+            vec!["CCD 0".to_string(), "CCD 1".to_string()]
+        } else {
+            vec!["CCD 0".to_string()]
+        }
+    } else {
+        l3_domains
+            .iter()
+            .enumerate()
+            .map(|(i, (_, kib))| {
+                if has_vcache_asymmetry && *kib == max_l3 {
+                    format!("CCD {i} · 3D V-Cache")
+                } else {
+                    format!("CCD {i}")
+                }
+            })
+            .collect()
+    };
+
+    let mut sorted_cores: Vec<Vec<usize>> = unique_core_lists.into_iter().collect();
+    sorted_cores.sort_by_key(|ts| ts.first().copied().unwrap_or(usize::MAX));
+
+    let ccd_fallback_split = if sorted_cores.len() >= 16 {
+        sorted_cores.len() / 2
+    } else {
+        sorted_cores.len()
+    };
+    let physical_core_map: Vec<CpuPhysicalCoreMap> = sorted_cores
+        .into_iter()
+        .enumerate()
+        .map(|(core_index, threads)| {
+            let lead_cpu = threads.first().copied().unwrap_or(core_index);
+            let ccd_index = if !l3_domains.is_empty() {
+                l3_domains
+                    .iter()
+                    .position(|(domain, _)| domain.contains(&lead_cpu))
+                    .unwrap_or(0)
+            } else if core_index >= ccd_fallback_split {
+                1
+            } else {
+                0
+            };
+            CpuPhysicalCoreMap {
+                core_index,
+                ccd_index,
+                threads,
+            }
+        })
+        .collect();
+
+    Some(SysfsCpuTopology {
+        physical_cores: physical,
+        logical_cores: logical,
+        physical_core_map,
+        ccd_labels,
+    })
 }
 
 /// Parses `/proc/cpuinfo` for CPU model name and fallback physical/logical core counts.
@@ -1745,5 +2074,56 @@ mod tests {
         let result = read_sysfs_cpu_topology(&root);
         let _ = fs::remove_dir_all(&root);
         assert_eq!(result, Some((16, 32)));
+    }
+
+    #[test]
+    fn sysfs_l1_l3_cache_domains_detect_9950x3d_vcache_ccds_and_lscpu_parser_works() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("coolview-sysfs-l1l3-{nonce}"));
+        fs::create_dir_all(&root).expect("create temp sysfs root");
+        fs::write(root.join("online"), "0-31\n").expect("write online");
+
+        for cpu in 0..32_usize {
+            let l1 = root.join(format!("cpu{cpu}")).join("cache/index0");
+            let l3 = root.join(format!("cpu{cpu}")).join("cache/index3");
+            fs::create_dir_all(&l1).expect("create l1");
+            fs::create_dir_all(&l3).expect("create l3");
+            let base = cpu % 16;
+            fs::write(
+                l1.join("shared_cpu_list"),
+                format!("{base},{}\n", base + 16),
+            )
+            .unwrap();
+            if base < 8 {
+                fs::write(l3.join("shared_cpu_list"), "0-7,16-23\n").unwrap();
+                fs::write(l3.join("size"), "98304K\n").unwrap();
+            } else {
+                fs::write(l3.join("shared_cpu_list"), "8-15,24-31\n").unwrap();
+                fs::write(l3.join("size"), "32768K\n").unwrap();
+            }
+        }
+
+        let topo = read_sysfs_cpu_topology_detailed(&root).expect("detailed topo");
+        let _ = fs::remove_dir_all(&root);
+        assert_eq!(topo.physical_cores, 16);
+        assert_eq!(topo.logical_cores, 32);
+        assert_eq!(topo.physical_core_map.len(), 16);
+        assert_eq!(topo.ccd_labels, vec!["CCD 0 · 3D V-Cache", "CCD 1"]);
+        assert_eq!(topo.physical_core_map[0].ccd_index, 0);
+        assert_eq!(topo.physical_core_map[0].threads, vec![0, 16]);
+        assert_eq!(topo.physical_core_map[8].ccd_index, 1);
+        assert_eq!(topo.physical_core_map[8].threads, vec![8, 24]);
+
+        assert_eq!(
+            parse_brand_core_count("AMD Ryzen 9 9950X3D 16-Core Processor"),
+            Some(16)
+        );
+        let lscpu_out = "# CPU,CORE,SOCKET\n0,0,0\n1,1,0\n2,0,0\n3,1,0\n";
+        let (p, l, map) = parse_lscpu_parseable_topology(lscpu_out).expect("lscpu");
+        assert_eq!((p, l, map.len()), (2, 4, 2));
+        assert_eq!(map[0].threads, vec![0, 2]);
     }
 }

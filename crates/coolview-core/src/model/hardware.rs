@@ -1,6 +1,16 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CpuPhysicalCoreMap {
+    /// Zero-based physical core index (`0..physical_cores`).
+    pub core_index: usize,
+    /// Zero-based CCD / L3 cache cluster index (`0` for CCD 0, `1` for CCD 1, etc.).
+    pub ccd_index: usize,
+    /// Logical OS CPU thread IDs belonging to this physical core (e.g. `[0, 16]` for SMT).
+    pub threads: Vec<usize>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MemoryDimmInfo {
     pub slot: String,
     pub size_bytes: u64,
@@ -33,6 +43,10 @@ pub struct HostStaticInfo {
     pub cpu_governor: Option<String>,
     #[serde(default)]
     pub cpu_features: Vec<String>,
+    #[serde(default)]
+    pub cpu_physical_core_map: Vec<CpuPhysicalCoreMap>,
+    #[serde(default)]
+    pub cpu_ccd_labels: Vec<String>,
     #[serde(default)]
     pub motherboard: Option<String>,
     #[serde(default)]

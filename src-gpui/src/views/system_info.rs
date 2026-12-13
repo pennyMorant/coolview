@@ -409,6 +409,38 @@ impl SystemInfoView {
                 theme,
             ));
 
+        if static_info.cpu_ccd_labels.len() >= 2 {
+            let mut ccd_chips = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(5.0));
+            for label in &static_info.cpu_ccd_labels {
+                let is_vcache = label.contains("3D V-Cache") || label.contains("V-Cache");
+                let (fg, bg) = if is_vcache {
+                    (theme.cpu_blue, theme.cpu_blue_fill)
+                } else {
+                    (theme.text_secondary, theme.stage_bg)
+                };
+                ccd_chips = ccd_chips.child(Self::render_mono_chip(label.clone(), fg, bg));
+            }
+            card = card.child(
+                div()
+                    .pt(px(2.0))
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(t(lang, "CCD 簇拓扑", "CCD Topology")),
+                    )
+                    .child(ccd_chips),
+            );
+        }
+
         if !static_info.cpu_features.is_empty() {
             let mut isa_chips = div()
                 .flex()
@@ -491,11 +523,15 @@ impl SystemInfoView {
             })
             .unwrap_or_else(|| t(lang, "未启用", "Inactive").to_string());
 
-        let populated_slots = static_info
+        let populated_count = static_info
             .memory_dimms
             .iter()
             .filter(|d| d.size_bytes > 0)
             .count();
+        let total_slots = static_info
+            .memory_slots_total
+            .unwrap_or(static_info.memory_dimms.len())
+            .max(populated_count);
 
         let mut card = div()
             .flex_1()
@@ -584,11 +620,11 @@ impl SystemInfoView {
                 theme,
             ));
 
-        if let Some(total_slots) = static_info.memory_slots_total.filter(|&n| n > 0) {
+        if total_slots > 0 {
             card = card.child(Self::render_kv_row(
                 t(lang, "插槽占用", "Slot Occupancy"),
                 format!(
-                    "{populated_slots} / {total_slots} {}",
+                    "{populated_count} / {total_slots} {}",
                     t(lang, "插槽", "slots")
                 ),
                 theme.text_primary,
@@ -599,103 +635,161 @@ impl SystemInfoView {
         if !static_info.memory_dimms.is_empty() {
             let mut dimm_list = div().flex().flex_col().gap(px(5.0));
             for dimm in &static_info.memory_dimms {
-                let cap_str = if dimm.size_bytes > 0 {
-                    format_bytes(dimm.size_bytes)
+                if dimm.size_bytes > 0 {
+                    let cap_str = format_bytes(dimm.size_bytes);
+                    let mut spec_parts = Vec::new();
+                    if let Some(ref mt) = dimm.mem_type
+                        && !mt.trim().is_empty()
+                    {
+                        spec_parts.push(mt.trim().to_string());
+                    }
+                    if let Some(speed) = dimm.speed_mts.filter(|&s| s > 0) {
+                        spec_parts.push(format!("{speed} MT/s"));
+                    }
+                    let spec_right = spec_parts.join(" · ");
+
+                    let mut meta_parts = Vec::new();
+                    if let Some(ref mfg) = dimm.manufacturer
+                        && !mfg.trim().is_empty()
+                    {
+                        meta_parts.push(mfg.trim().to_string());
+                    }
+                    if let Some(ref pn) = dimm.part_number
+                        && !pn.trim().is_empty()
+                    {
+                        meta_parts.push(pn.trim().to_string());
+                    }
+                    if let Some(ref ff) = dimm.form_factor
+                        && !ff.trim().is_empty()
+                    {
+                        meta_parts.push(ff.trim().to_string());
+                    }
+                    let meta_line = meta_parts.join(" · ");
+
+                    let mut content = div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.5))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(11.5))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .truncate()
+                                                .child(SharedString::from(dimm.slot.clone())),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(11.5))
+                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_color(theme.mem_violet)
+                                                .flex_shrink_0()
+                                                .child(SharedString::from(cap_str)),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font_family())
+                                        .text_size(px(11.5))
+                                        .text_color(theme.text_secondary)
+                                        .flex_shrink_0()
+                                        .child(SharedString::from(spec_right)),
+                                ),
+                        );
+
+                    if !meta_line.is_empty() {
+                        content = content.child(
+                            div()
+                                .font_family(mono_font_family())
+                                .text_size(px(11.5))
+                                .text_color(theme.text_muted)
+                                .truncate()
+                                .child(SharedString::from(meta_line)),
+                        );
+                    }
+
+                    let row = div()
+                        .px(px(9.0))
+                        .py(px(6.0))
+                        .rounded(px(SHAPE_SM))
+                        .bg(theme.stage_bg)
+                        .flex()
+                        .flex_row()
+                        .items_stretch()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .w(px(3.0))
+                                .min_h(px(16.0))
+                                .rounded_full()
+                                .bg(theme.mem_violet)
+                                .flex_shrink_0(),
+                        )
+                        .child(content);
+
+                    dimm_list = dimm_list.child(row);
                 } else {
-                    t(lang, "空槽", "Empty").to_string()
-                };
-                let mut spec_parts = Vec::new();
-                if let Some(ref mt) = dimm.mem_type
-                    && !mt.trim().is_empty()
-                {
-                    spec_parts.push(mt.trim().to_string());
-                }
-                if let Some(speed) = dimm.speed_mts.filter(|&s| s > 0) {
-                    spec_parts.push(format!("{speed} MT/s"));
-                }
-                let spec_right = spec_parts.join(" · ");
+                    let row = div()
+                        .px(px(9.0))
+                        .py(px(5.0))
+                        .rounded(px(SHAPE_SM))
+                        .bg(theme.surface_low)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(8.0))
+                                .min_w_0()
+                                .child(
+                                    div()
+                                        .w(px(3.0))
+                                        .h(px(16.0))
+                                        .rounded_full()
+                                        .bg(theme.surface_highest)
+                                        .flex_shrink_0(),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font_family())
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_muted)
+                                        .truncate()
+                                        .child(SharedString::from(dimm.slot.clone())),
+                                ),
+                        )
+                        .child(Self::render_chip(
+                            t(lang, "空槽", "Empty"),
+                            theme.text_muted,
+                            theme.surface_highest,
+                        ));
 
-                let mut meta_parts = Vec::new();
-                if let Some(ref mfg) = dimm.manufacturer
-                    && !mfg.trim().is_empty()
-                {
-                    meta_parts.push(mfg.trim().to_string());
+                    dimm_list = dimm_list.child(row);
                 }
-                if let Some(ref pn) = dimm.part_number
-                    && !pn.trim().is_empty()
-                {
-                    meta_parts.push(pn.trim().to_string());
-                }
-                if let Some(ref ff) = dimm.form_factor
-                    && !ff.trim().is_empty()
-                {
-                    meta_parts.push(ff.trim().to_string());
-                }
-                let meta_line = meta_parts.join(" · ");
-
-                let mut row = div()
-                    .px(px(9.0))
-                    .py(px(6.0))
-                    .rounded(px(SHAPE_SM))
-                    .bg(theme.stage_bg)
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.5))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .min_w_0()
-                                    .child(
-                                        div()
-                                            .font_family(mono_font_family())
-                                            .text_size(px(11.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.text_primary)
-                                            .truncate()
-                                            .child(SharedString::from(dimm.slot.clone())),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(mono_font_family())
-                                            .text_size(px(11.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(theme.mem_violet)
-                                            .flex_shrink_0()
-                                            .child(SharedString::from(cap_str)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .font_family(mono_font_family())
-                                    .text_size(px(11.5))
-                                    .text_color(theme.text_secondary)
-                                    .flex_shrink_0()
-                                    .child(SharedString::from(spec_right)),
-                            ),
-                    );
-
-                if !meta_line.is_empty() {
-                    row = row.child(
-                        div()
-                            .font_family(mono_font_family())
-                            .text_size(px(11.5))
-                            .text_color(theme.text_muted)
-                            .truncate()
-                            .child(SharedString::from(meta_line)),
-                    );
-                }
-
-                dimm_list = dimm_list.child(row);
             }
 
             card = card.child(
@@ -708,7 +802,7 @@ impl SystemInfoView {
                         div()
                             .text_size(px(11.5))
                             .text_color(theme.text_muted)
-                            .child(t(lang, "DIMM 模组明细", "DIMM Modules")),
+                            .child(t(lang, "DIMM 插槽布局", "DIMM Slot Layout")),
                     )
                     .child(dimm_list),
             );
