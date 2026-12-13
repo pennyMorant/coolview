@@ -176,8 +176,8 @@ impl WorkspaceView {
         match page {
             ActivePage::Apps => t(
                 lang,
-                "搜索已安装应用或包名…",
-                "Search installed apps or packages…",
+                "搜索应用、GitHub 仓库 (owner/repo) 或已装软件…",
+                "Search apps, GitHub repo (owner/repo), or installed…",
             ),
             ActivePage::Services => t(lang, "搜索服务名或自启项…", "Filter services or autostart…"),
             ActivePage::Diagnostics => t(
@@ -532,7 +532,7 @@ impl WorkspaceView {
             (
                 ActivePage::Apps,
                 IconName::Package,
-                t(lang, "应用卸载", "Apps"),
+                t(lang, "应用中心", "App Center"),
                 (apps_count > 0).then_some(apps_count),
             ),
             (
@@ -1262,7 +1262,7 @@ impl WorkspaceView {
             ActivePage::Processes => t(lang, "进程矩阵", "Processes"),
             ActivePage::Performance => t(lang, "硬件透视", "Hardware Lens"),
             ActivePage::SystemInfo => t(lang, "整机拓扑与温控", "System & Thermals"),
-            ActivePage::Apps => t(lang, "应用卸载", "Apps"),
+            ActivePage::Apps => t(lang, "应用中心", "App Center"),
             ActivePage::Services => t(lang, "服务与自启", "Services & Autostart"),
             ActivePage::Diagnostics => t(lang, "端口与文件锁", "Ports & File Locks"),
         };

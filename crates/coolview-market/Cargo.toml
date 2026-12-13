@@ -1,0 +1,12 @@
+[package]
+name = "coolview-market"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cross-distro Linux App Market, GitHub/Flathub resolver, managed AppImage host, and developer environment provisioner"
+
+[dependencies]
+dirs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

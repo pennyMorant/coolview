@@ -1,15 +1,33 @@
+use std::time::Duration;
+
 use coolview_app::{AppLanguage, AppSource, InstalledApp, preview_uninstall_command};
 use coolview_core::model::ProcessOrigin;
+use coolview_market::{
+    CpuArch, EnvCategory, EnvItemStatus, EnvMode, HostCapabilities, InstallMethod,
+    ManagedAppRecord, MarketApp, MarketCategory, MarketOrigin, MarketTask, PkgManager, TaskPhase,
+    filter_curated_catalog, parse_github_repo_input, preview_install_command,
+    rank_methods_for_host,
+};
 use coolview_view_logic::{avatar_initials, format_bytes};
 use gpui_kit::{
-    AnyElement, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, hsla, img, px,
+    AnyElement, ClipboardItem, Context, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div, hsla,
+    img, prelude::FluentBuilder, px,
 };
 
 use crate::app_icons::resolve_process_icon;
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
 use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XL, ThemePalette, mono_font_family};
+
+/// Top-level sub-tabs for the App Center & Environment Manager.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppCenterTab {
+    Discover,
+    EnvSetup,
+    Installed,
+    Tasks,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AppSourceFilter {
@@ -35,34 +53,125 @@ impl AppSourceFilter {
     }
 }
 
-/// Software & Uninstall Center ("软件管理") — native Linux desktop app inventory,
-/// residual user-data scanner, and safe confirmation-gated uninstaller.
+/// App Center & Environment Manager — 4-tab unified hub combining:
+/// 1. Discover (Curated 56-App Market + Flathub Search + GitHub Direct Install)
+/// 2. Env Setup (25-item System, Languages & Frameworks Provisioner)
+/// 3. Installed (Native Linux Desktop App Inventory & Safe Uninstaller)
+/// 4. Tasks (Live Streaming Logs & Coolview-Managed AppImages)
 pub struct AppsView {
     telemetry: TelemetryEntity,
+    active_tab: AppCenterTab,
     search_query: String,
+
+    // Discover state
+    market_category: Option<MarketCategory>,
+    selected_market_app: Option<MarketApp>,
+    selected_method_idx: usize,
+
+    // Installed / Uninstaller state
     source_filter: AppSourceFilter,
     sort_by_size: bool,
     selected_id: Option<String>,
     remove_residuals: bool,
     confirm_target: Option<InstalledApp>,
+
+    // Transient clipboard feedback key
+    copied_key: Option<String>,
 }
 
 impl AppsView {
     pub fn new(telemetry: TelemetryEntity) -> Self {
         Self {
             telemetry,
+            active_tab: AppCenterTab::Discover,
             search_query: String::new(),
+            market_category: None,
+            selected_market_app: None,
+            selected_method_idx: 0,
             source_filter: AppSourceFilter::All,
             sort_by_size: true,
             selected_id: None,
             remove_residuals: false,
             confirm_target: None,
+            copied_key: None,
         }
     }
 
     pub fn set_search(&mut self, query: String, cx: &mut Context<Self>) {
-        self.search_query = query;
+        self.search_query = query.clone();
+        let trimmed = query.trim().to_string();
+
+        if self.active_tab == AppCenterTab::Discover {
+            if trimmed.len() >= 2 && parse_github_repo_input(&trimmed).is_none() {
+                let expected = self.search_query.clone();
+                let search_q = trimmed;
+                cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(350))
+                        .await;
+                    let _ = this.update(cx, |view, cx| {
+                        if view.active_tab == AppCenterTab::Discover
+                            && view.search_query == expected
+                        {
+                            let q = search_q.clone();
+                            view.telemetry.update(cx, |state, cx| {
+                                state.search_flathub_async(q, cx);
+                            });
+                        }
+                    });
+                })
+                .detach();
+            } else if trimmed.len() < 2 {
+                self.telemetry.update(cx, |state, cx| {
+                    if !state.market_flathub_results.is_empty() || state.market_flathub_loading {
+                        state.search_flathub_async(String::new(), cx);
+                    }
+                    if trimmed.is_empty()
+                        && (!state.market_github_results.is_empty()
+                            || state.market_github_error.is_some())
+                    {
+                        state.search_github_apps_async(String::new(), cx);
+                    }
+                });
+            }
+        }
+
         cx.notify();
+    }
+
+    fn copy_with_feedback(&mut self, key: String, text: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        self.copied_key = Some(key.clone());
+        cx.notify();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(1600))
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                if view.copied_key.as_deref() == Some(key.as_str()) {
+                    view.copied_key = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn fallback_host_caps() -> HostCapabilities {
+        HostCapabilities {
+            arch: CpuArch::current(),
+            pkg_manager: PkgManager::Unknown,
+            distro_id: String::new(),
+            session_type: String::new(),
+            desktop_env: String::new(),
+            has_flatpak: false,
+            has_flathub_remote: false,
+            has_pkexec: false,
+            has_curl: false,
+            has_npm: false,
+            has_uv: false,
+            has_pipx: false,
+        }
     }
 
     fn source_badge_spec(source: AppSource, theme: &ThemePalette) -> (&'static str, Hsla, Hsla) {
@@ -79,6 +188,63 @@ impl AppsView {
             ),
             AppSource::LocalDesktop => ("Desktop", theme.text_secondary, theme.surface_high),
         }
+    }
+
+    fn origin_badge_spec(origin: MarketOrigin, theme: &ThemePalette) -> (&'static str, Hsla, Hsla) {
+        match origin {
+            MarketOrigin::GitHub => (origin.badge(), theme.mem_violet, theme.mem_violet_fill),
+            MarketOrigin::Flathub => (origin.badge(), theme.gpu_emerald, theme.gpu_emerald_fill),
+            MarketOrigin::Official => (origin.badge(), theme.cpu_blue, theme.cpu_blue_fill),
+            MarketOrigin::System => (origin.badge(), theme.net_cyan, theme.net_cyan_fill),
+        }
+    }
+
+    fn format_stars(stars: u64) -> String {
+        if stars >= 1000 {
+            format!("★ {:.1}k", stars as f64 / 1000.0)
+        } else {
+            format!("★ {stars}")
+        }
+    }
+
+    fn is_market_app_installed(
+        app: &MarketApp,
+        installed: &[InstalledApp],
+        managed: &[ManagedAppRecord],
+    ) -> bool {
+        if managed
+            .iter()
+            .any(|m| m.app_id == app.id || m.name.eq_ignore_ascii_case(&app.name))
+        {
+            return true;
+        }
+        installed.iter().any(|inst| {
+            if let Some(fp) = app.detect_flatpak.as_deref()
+                && (inst.id.eq_ignore_ascii_case(fp) || inst.package_name.eq_ignore_ascii_case(fp))
+            {
+                return true;
+            }
+            if let Some(bin) = app.detect_bin.as_deref() {
+                if inst.package_name.eq_ignore_ascii_case(bin) || inst.id.eq_ignore_ascii_case(bin)
+                {
+                    return true;
+                }
+                if let Some(exec) = inst.exec_path.as_deref() {
+                    let exec_name = exec
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or(exec)
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("");
+                    if exec_name.eq_ignore_ascii_case(bin) {
+                        return true;
+                    }
+                }
+            }
+            inst.name.eq_ignore_ascii_case(&app.name)
+                || inst.package_name.eq_ignore_ascii_case(&app.id)
+        })
     }
 
     fn render_chip(
@@ -139,6 +305,2213 @@ impl AppsView {
             .child(SharedString::from(initials))
             .into_any_element()
     }
+
+    fn render_market_icon(app: &MarketApp, size_px: f32, theme: &ThemePalette) -> AnyElement {
+        let origin = ProcessOrigin::DesktopApp {
+            app_id: app.icon_hint.clone(),
+        };
+        let hint = if app.icon_hint.is_empty() {
+            app.id.as_str()
+        } else {
+            app.icon_hint.as_str()
+        };
+        if let Some(path) = resolve_process_icon(&app.name, hint, &origin) {
+            return div()
+                .w(px(size_px))
+                .h(px(size_px))
+                .flex_shrink_0()
+                .rounded(px((size_px * 0.24).clamp(6.0, 11.0)))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(path).w(px(size_px)).h(px(size_px)))
+                .into_any_element();
+        }
+
+        let radius = (size_px * 0.28).clamp(6.0, 11.0);
+        let font_sz = (size_px * 0.42).clamp(10.0, 16.0);
+        let initials = avatar_initials(&app.name);
+        div()
+            .w(px(size_px))
+            .h(px(size_px))
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .bg(theme.avatar_color(&app.name))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(font_sz))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(0.0, 0.0, 1.0, 0.96))
+            .child(SharedString::from(initials))
+            .into_any_element()
+    }
+
+    // -------------------------------------------------------------------------
+    // Top MD3 Segmented Sub-Tab Bar
+    // -------------------------------------------------------------------------
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_sub_tab_bar(
+        &self,
+        caps: Option<&HostCapabilities>,
+        env_ready: usize,
+        env_total: usize,
+        installed_count: usize,
+        running_tasks: usize,
+        total_tasks: usize,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let active_tab = self.active_tab;
+        let hover_bg = theme.surface_high;
+
+        let env_label = if env_total > 0 {
+            format!(
+                "{} {env_ready}/{env_total}",
+                t(lang, "基础与环境", "Env Setup")
+            )
+        } else {
+            t(lang, "基础与环境", "Env Setup").to_string()
+        };
+
+        let installed_label = format!(
+            "{} ({installed_count})",
+            t(lang, "已安装与卸载", "Installed")
+        );
+
+        let tasks_label = if running_tasks > 0 {
+            format!("● {} ({running_tasks})", t(lang, "任务与更新", "Tasks"))
+        } else if total_tasks > 0 {
+            format!("{} ({total_tasks})", t(lang, "任务与更新", "Tasks"))
+        } else {
+            t(lang, "任务与更新", "Tasks").to_string()
+        };
+
+        let tabs = [
+            (
+                AppCenterTab::Discover,
+                t(lang, "探索商店", "Discover").to_string(),
+                false,
+            ),
+            (AppCenterTab::EnvSetup, env_label, false),
+            (AppCenterTab::Installed, installed_label, false),
+            (AppCenterTab::Tasks, tasks_label, running_tasks > 0),
+        ];
+
+        let segmented = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .p(px(3.5))
+            .rounded_full()
+            .bg(theme.pill_track_bg)
+            .gap(px(3.0))
+            .children(
+                tabs.into_iter()
+                    .enumerate()
+                    .map(|(idx, (tab, label, highlight))| {
+                        let is_active = active_tab == tab;
+                        let (bg, fg) = if is_active {
+                            (theme.primary_container, theme.on_primary_container)
+                        } else if highlight {
+                            (theme.cpu_blue_fill, theme.accent)
+                        } else {
+                            (hsla(0.0, 0.0, 0.0, 0.0), theme.text_secondary)
+                        };
+
+                        let mut btn = div()
+                            .id(("app-center-subtab", idx))
+                            .px(px(14.0))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .text_size(px(12.0))
+                            .whitespace_nowrap()
+                            .font_weight(if is_active || highlight {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .bg(bg)
+                            .text_color(fg)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.active_tab != tab {
+                                    this.active_tab = tab;
+                                    cx.notify();
+                                }
+                            }));
+
+                        if !is_active {
+                            btn = btn.hover(move |s| s.bg(hover_bg));
+                        }
+
+                        btn.child(SharedString::from(label))
+                    }),
+            );
+
+        let caps_badge_text = if let Some(c) = caps {
+            let mut parts: Vec<&str> = vec![c.arch.as_str(), c.pkg_manager.label()];
+            if c.has_flatpak {
+                parts.push("Flatpak");
+            }
+            parts.join(" · ")
+        } else {
+            t(lang, "正在检测宿主能力…", "Detecting host…").to_string()
+        };
+
+        div()
+            .flex_shrink_0()
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .child(segmented)
+            .child(Self::render_chip(
+                caps_badge_text,
+                theme.text_secondary,
+                theme.surface_high,
+                true,
+            ))
+    }
+
+    // -------------------------------------------------------------------------
+    // Sub-Tab 1: Discover (Curated 56-App Market + Flathub + GitHub)
+    // -------------------------------------------------------------------------
+
+    fn render_market_category_bar(
+        &self,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let current = self.market_category;
+        let hover_bg = theme.surface_high;
+
+        let mut items: Vec<(Option<MarketCategory>, &'static str)> =
+            Vec::with_capacity(1 + MarketCategory::ALL.len());
+        items.push((None, t(lang, "全部", "All")));
+        for cat in MarketCategory::ALL {
+            items.push((Some(cat), cat.label(lang.is_zh())));
+        }
+
+        div()
+            .flex_shrink_0()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .children(items.into_iter().enumerate().map(|(idx, (cat, label))| {
+                let active = current == cat;
+                let mut chip = div()
+                    .id(("market-cat-chip", idx))
+                    .px(px(11.0))
+                    .py(px(5.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .whitespace_nowrap()
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .bg(if active {
+                        theme.secondary_container
+                    } else {
+                        theme.surface_container
+                    })
+                    .text_color(if active {
+                        theme.on_secondary_container
+                    } else {
+                        theme.text_secondary
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.market_category = cat;
+                        cx.notify();
+                    }));
+
+                if !active {
+                    chip = chip.hover(move |s| s.bg(hover_bg));
+                }
+
+                chip.child(if active {
+                    format!("✓ {label}")
+                } else {
+                    label.to_string()
+                })
+            }))
+    }
+
+    fn render_github_action_banner(
+        &self,
+        github_loading: bool,
+        github_error: Option<&str>,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let trimmed = self.search_query.trim();
+        if trimmed.is_empty() && github_error.is_none() {
+            return None;
+        }
+
+        let mut container = div().flex_shrink_0().flex().flex_col().gap(px(8.0));
+
+        if !trimmed.is_empty() {
+            let query_owned = trimmed.to_string();
+            let btn_hover = theme.surface_highest;
+
+            if let Some((owner, repo)) = parse_github_repo_input(trimmed) {
+                let title = if lang.is_zh() {
+                    format!("检测到 GitHub 仓库：{owner}/{repo}")
+                } else {
+                    format!("GitHub Repository Detected: {owner}/{repo}")
+                };
+                let subtitle = t(
+                    lang,
+                    "点击直接解析最新 Release 的 AppImage / .deb / .rpm 安装包",
+                    "Resolve the latest Release asset (AppImage / .deb / .rpm) for this host",
+                );
+                let btn_label = if github_loading {
+                    t(lang, "正在解析 Release…", "Resolving Release…")
+                } else {
+                    t(lang, "解析并加载", "Resolve & Load")
+                };
+
+                container = container.child(
+                    div()
+                        .px(px(14.0))
+                        .py(px(10.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.primary_container)
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(2.0))
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(theme.on_primary_container)
+                                        .child(SharedString::from(title)),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.on_primary_container)
+                                        .child(subtitle),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id("market-github-direct-resolve")
+                                .px(px(14.0))
+                                .py(px(6.5))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(theme.surface_container)
+                                .hover(move |s| s.bg(btn_hover))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .whitespace_nowrap()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let q = query_owned.clone();
+                                    this.telemetry.update(cx, |state, cx| {
+                                        state.search_github_apps_async(q, cx);
+                                    });
+                                }))
+                                .child(btn_label),
+                        ),
+                );
+            } else {
+                let btn_label = if github_loading {
+                    t(lang, "正在搜索 GitHub…", "Searching GitHub…")
+                } else {
+                    t(
+                        lang,
+                        "在 GitHub 搜索开源应用",
+                        "Search GitHub Open-Source Apps",
+                    )
+                };
+                let hint = if lang.is_zh() {
+                    format!(
+                        "找不到想要的应用？可按需搜索 GitHub 开源项目「{trimmed}」或直接输入 owner/repo"
+                    )
+                } else {
+                    format!(
+                        "Need more open-source apps? Search GitHub for \"{trimmed}\" or enter owner/repo"
+                    )
+                };
+
+                container = container.child(
+                    div()
+                        .px(px(12.0))
+                        .py(px(8.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_container)
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .text_size(px(11.5))
+                                .text_color(theme.text_secondary)
+                                .child(SharedString::from(hint)),
+                        )
+                        .child(
+                            div()
+                                .id("market-github-search-btn")
+                                .px(px(13.0))
+                                .py(px(5.5))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(theme.secondary_container)
+                                .hover(move |s| s.bg(btn_hover))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.on_secondary_container)
+                                .whitespace_nowrap()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let q = query_owned.clone();
+                                    this.telemetry.update(cx, |state, cx| {
+                                        state.search_github_apps_async(q, cx);
+                                    });
+                                }))
+                                .child(btn_label),
+                        ),
+                );
+            }
+        }
+
+        if let Some(err) = github_error {
+            container = container.child(
+                div()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.err_container)
+                    .text_size(px(11.5))
+                    .text_color(theme.status_critical)
+                    .child(SharedString::from(format!("✕ {err}"))),
+            );
+        }
+
+        Some(container.into_any_element())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_market_card(
+        &self,
+        id_prefix: &'static str,
+        idx: usize,
+        app: &MarketApp,
+        is_selected: bool,
+        is_installed: bool,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let (origin_label, origin_fg, origin_bg) = Self::origin_badge_spec(app.origin, theme);
+        let summary = if lang.is_zh() {
+            app.summary_zh.clone()
+        } else {
+            app.summary_en.clone()
+        };
+        let app_clone = app.clone();
+        let hover_bg = theme.surface_high;
+
+        let mut card = div()
+            .id((id_prefix, idx))
+            .flex_1()
+            .min_w_0()
+            .p(px(12.0))
+            .rounded(px(SHAPE_MD))
+            .cursor_pointer()
+            .bg(if is_selected {
+                theme.secondary_container
+            } else {
+                theme.surface_container
+            })
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(8.0))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let changed = this
+                    .selected_market_app
+                    .as_ref()
+                    .map(|a| a.id != app_clone.id)
+                    .unwrap_or(true);
+                this.selected_market_app = Some(app_clone.clone());
+                if changed {
+                    this.selected_method_idx = 0;
+                }
+                cx.notify();
+            }));
+
+        if !is_selected {
+            card = card.hover(move |s| s.bg(hover_bg));
+        }
+
+        let mut badges = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0))
+            .child(Self::render_chip(origin_label, origin_fg, origin_bg, false));
+
+        if is_installed {
+            badges = badges.child(Self::render_chip(
+                t(lang, "已安装", "Installed"),
+                theme.status_healthy,
+                theme.status_healthy_bg,
+                false,
+            ));
+        }
+
+        let mut footer = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(if is_selected {
+                        theme.on_secondary_container
+                    } else {
+                        theme.text_muted
+                    })
+                    .truncate()
+                    .child(app.category.label(lang.is_zh())),
+            );
+
+        if let Some(stars) = app.stars {
+            footer = footer.child(
+                div()
+                    .flex_shrink_0()
+                    .font_family(mono_font_family())
+                    .text_size(px(10.5))
+                    .text_color(if is_selected {
+                        theme.on_secondary_container
+                    } else {
+                        theme.text_muted
+                    })
+                    .child(SharedString::from(Self::format_stars(stars))),
+            );
+        }
+
+        card.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(Self::render_market_icon(app, 34.0, theme))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .text_size(px(13.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if is_selected {
+                                            theme.on_secondary_container
+                                        } else {
+                                            theme.text_primary
+                                        })
+                                        .truncate()
+                                        .child(SharedString::from(app.name.clone())),
+                                )
+                                .child(badges),
+                        ),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(if is_selected {
+                            theme.on_secondary_container
+                        } else {
+                            theme.text_secondary
+                        })
+                        .child(SharedString::from(summary)),
+                ),
+        )
+        .child(footer)
+        .into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_market_card_grid(
+        &self,
+        id_prefix: &'static str,
+        apps: &[MarketApp],
+        cols: usize,
+        selected_id: Option<&str>,
+        installed_apps: &[InstalledApp],
+        managed_apps: &[ManagedAppRecord],
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cols = cols.max(1);
+        let mut grid = div().flex().flex_col().gap(px(10.0));
+
+        for (row_idx, chunk) in apps.chunks(cols).enumerate() {
+            let mut row = div().flex().flex_row().items_stretch().gap(px(10.0));
+            for (col_idx, app) in chunk.iter().enumerate() {
+                let global_idx = row_idx * cols + col_idx;
+                let is_selected = selected_id == Some(app.id.as_str());
+                let is_installed = Self::is_market_app_installed(app, installed_apps, managed_apps);
+                row = row.child(self.render_market_card(
+                    id_prefix,
+                    global_idx,
+                    app,
+                    is_selected,
+                    is_installed,
+                    lang,
+                    theme,
+                    cx,
+                ));
+            }
+            for _ in chunk.len()..cols {
+                row = row.child(div().flex_1().min_w_0());
+            }
+            grid = grid.child(row);
+        }
+
+        grid.into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_market_studio(
+        &self,
+        selected: Option<&MarketApp>,
+        caps: &HostCapabilities,
+        installed_apps: &[InstalledApp],
+        managed_apps: &[ManagedAppRecord],
+        latest_task: Option<&MarketTask>,
+        wide_layout: bool,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mut panel = div()
+            .p(px(16.0))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .flex()
+            .flex_col()
+            .gap(px(12.0));
+
+        if wide_layout {
+            panel = panel.w(px(356.0)).flex_shrink_0().h_full();
+        } else {
+            panel = panel.w_full().flex_shrink_0();
+        }
+
+        // Inline latest task status banner if a task is running
+        if let Some(task) = latest_task
+            && task.phase == TaskPhase::Running
+        {
+            let banner_hover = theme.surface_highest;
+            panel = panel.child(
+                div()
+                    .id("market-studio-running-banner")
+                    .px(px(11.0))
+                    .py(px(8.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.cpu_blue_fill)
+                    .hover(move |s| s.bg(banner_hover))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_tab = AppCenterTab::Tasks;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.accent)
+                            .truncate()
+                            .child(SharedString::from(format!(
+                                "● {}: {}",
+                                t(lang, "正在执行", "Running"),
+                                task.title
+                            ))),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.accent)
+                            .child(t(lang, "查看日志 →", "Logs →")),
+                    ),
+            );
+        }
+
+        let Some(app) = selected else {
+            return panel.child(
+                div()
+                    .flex_1()
+                    .min_h(px(180.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.stage_bg)
+                    .p(px(16.0))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .child(t(lang, "应用安装工作台", "App Install Studio")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(t(
+                                lang,
+                                "在左侧选择任意应用，查看跨发行版安装策略、命令预览并一键安装",
+                                "Select any app on the left to inspect install methods, preview commands, and install in 1 click",
+                            )),
+                    ),
+            );
+        };
+
+        let (origin_label, origin_fg, origin_bg) = Self::origin_badge_spec(app.origin, theme);
+        let is_installed = Self::is_market_app_installed(app, installed_apps, managed_apps);
+        let ranked = rank_methods_for_host(&app.methods, caps);
+        let active_idx = if ranked.is_empty() {
+            0
+        } else {
+            self.selected_method_idx.min(ranked.len() - 1)
+        };
+        let active_method = ranked.get(active_idx).cloned();
+        let summary = if lang.is_zh() {
+            app.summary_zh.clone()
+        } else {
+            app.summary_en.clone()
+        };
+
+        let mut hero_badges = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0))
+            .child(Self::render_chip(origin_label, origin_fg, origin_bg, false))
+            .child(Self::render_chip(
+                app.category.label(lang.is_zh()),
+                theme.text_secondary,
+                theme.surface_high,
+                false,
+            ));
+
+        if is_installed {
+            hero_badges = hero_badges.child(Self::render_chip(
+                t(lang, "✓ 已安装", "✓ Installed"),
+                theme.status_healthy,
+                theme.status_healthy_bg,
+                false,
+            ));
+        }
+
+        if let Some(stars) = app.stars {
+            hero_badges = hero_badges.child(Self::render_chip(
+                Self::format_stars(stars),
+                theme.text_secondary,
+                theme.surface_high,
+                true,
+            ));
+        }
+
+        let hp_key = format!("hp:{}", app.id);
+        let hp_copied = self.copied_key.as_deref() == Some(hp_key.as_str());
+        let hp_url = app.homepage.clone();
+        let hover_bg = theme.surface_high;
+
+        let mut scroll_body = div()
+            .id("market-studio-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            // Hero Header
+            .child(
+                div()
+                    .p(px(12.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.stage_bg)
+                    .flex()
+                    .flex_col()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(Self::render_market_icon(app, 42.0, theme))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(5.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(15.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme.text_primary)
+                                            .truncate()
+                                            .child(SharedString::from(app.name.clone())),
+                                    )
+                                    .child(hero_badges),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_secondary)
+                            .child(SharedString::from(summary)),
+                    ),
+            );
+
+        // Homepage row (click to copy)
+        if !app.homepage.trim().is_empty() {
+            let hp_display = app.homepage.clone();
+            scroll_body = scroll_body.child(
+                div()
+                    .id("market-studio-homepage")
+                    .px(px(12.0))
+                    .py(px(9.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.stage_bg)
+                    .hover(move |s| s.bg(hover_bg))
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.copy_with_feedback(hp_key.clone(), hp_url.clone(), cx);
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .child(t(
+                                        lang,
+                                        "官方主页（点击复制）",
+                                        "Homepage (Click to copy)",
+                                    )),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono_font_family())
+                                    .text_size(px(10.5))
+                                    .text_color(theme.accent)
+                                    .truncate()
+                                    .child(SharedString::from(hp_display)),
+                            ),
+                    )
+                    .child(Self::render_chip(
+                        if hp_copied {
+                            t(lang, "✓ 已复制", "✓ Copied")
+                        } else {
+                            t(lang, "复制", "Copy")
+                        },
+                        if hp_copied {
+                            theme.status_healthy
+                        } else {
+                            theme.text_secondary
+                        },
+                        if hp_copied {
+                            theme.status_healthy_bg
+                        } else {
+                            theme.surface_high
+                        },
+                        false,
+                    )),
+            );
+        }
+
+        // Ranked Install Methods
+        let mut methods_card = div()
+            .p(px(12.0))
+            .rounded(px(SHAPE_MD))
+            .bg(theme.stage_bg)
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child(t(lang, "选择安装方式", "Install Method")),
+            );
+
+        if ranked.is_empty() {
+            methods_card = methods_card.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child(t(
+                        lang,
+                        "当前架构暂无可用安装方式",
+                        "No install methods available for this architecture",
+                    )),
+            );
+        } else {
+            methods_card =
+                methods_card.child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
+                    ranked.iter().enumerate().map(|(idx, method)| {
+                        let is_sel = idx == active_idx;
+                        let label = method.label(lang.is_zh());
+                        let mut pill = div()
+                            .id(("market-method-pill", idx))
+                            .px(px(10.0))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(if is_sel {
+                                theme.primary_container
+                            } else {
+                                theme.surface_container
+                            })
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if this.selected_method_idx != idx {
+                                    this.selected_method_idx = idx;
+                                    cx.notify();
+                                }
+                            }))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(if is_sel {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(if is_sel {
+                                        theme.on_primary_container
+                                    } else {
+                                        theme.text_secondary
+                                    })
+                                    .child(SharedString::from(label)),
+                            );
+
+                        if idx == 0 {
+                            pill = pill.child(Self::render_chip(
+                                t(lang, "推荐", "Recommended"),
+                                theme.status_healthy,
+                                theme.status_healthy_bg,
+                                false,
+                            ));
+                        }
+                        if !is_sel {
+                            pill = pill.hover(move |s| s.bg(hover_bg));
+                        }
+                        pill
+                    }),
+                ));
+        }
+
+        scroll_body = scroll_body.child(methods_card);
+
+        // Command preview box
+        if let Some(ref method) = active_method {
+            let cmd = preview_install_command(app, method, caps);
+            let cmd_copy = cmd.clone();
+            let cmd_key = format!("cmd:{}:{active_idx}", app.id);
+            let cmd_copied = self.copied_key.as_deref() == Some(cmd_key.as_str());
+
+            scroll_body = scroll_body.child(
+                div()
+                    .p(px(12.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.stage_bg)
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "安装命令预览", "Install Command Preview")),
+                            )
+                            .child(
+                                div()
+                                    .id("market-copy-cmd-btn")
+                                    .px(px(8.0))
+                                    .py(px(2.5))
+                                    .rounded(px(SHAPE_SM))
+                                    .cursor_pointer()
+                                    .bg(if cmd_copied {
+                                        theme.status_healthy_bg
+                                    } else {
+                                        theme.surface_high
+                                    })
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(if cmd_copied {
+                                        theme.status_healthy
+                                    } else {
+                                        theme.text_secondary
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.copy_with_feedback(
+                                            cmd_key.clone(),
+                                            cmd_copy.clone(),
+                                            cx,
+                                        );
+                                    }))
+                                    .child(if cmd_copied {
+                                        t(lang, "✓ 已复制", "✓ Copied")
+                                    } else {
+                                        t(lang, "复制命令", "Copy")
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .p(px(9.0))
+                            .rounded(px(SHAPE_SM))
+                            .bg(theme.surface_lowest)
+                            .font_family(mono_font_family())
+                            .text_size(px(10.5))
+                            .text_color(theme.accent)
+                            .child(SharedString::from(cmd)),
+                    ),
+            );
+        }
+
+        // Primary 1-Click Install CTA
+        let cta: AnyElement = if let Some(method) = active_method {
+            let app_install = app.clone();
+            let method_install: InstallMethod = method;
+            let cta_hover = theme.surface_highest;
+            div()
+                .id("market-install-cta")
+                .flex_shrink_0()
+                .w_full()
+                .px(px(16.0))
+                .py(px(10.5))
+                .rounded_full()
+                .cursor_pointer()
+                .bg(theme.primary_container)
+                .hover(move |s| s.bg(cta_hover))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.5))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.on_primary_container)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let app_c = app_install.clone();
+                    let method_c = method_install.clone();
+                    this.telemetry.update(cx, |state, cx| {
+                        state.start_market_install(app_c, method_c, cx);
+                    });
+                    this.active_tab = AppCenterTab::Tasks;
+                    cx.notify();
+                }))
+                .child(if is_installed {
+                    t(lang, "重新安装 / 更新", "Reinstall / Update")
+                } else {
+                    t(lang, "一键安装", "Install")
+                })
+                .into_any_element()
+        } else {
+            div()
+                .flex_shrink_0()
+                .w_full()
+                .px(px(16.0))
+                .py(px(10.5))
+                .rounded_full()
+                .bg(theme.surface_high)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_muted)
+                .child(t(lang, "暂无可用安装方式", "Unavailable on this host"))
+                .into_any_element()
+        };
+
+        panel.child(scroll_body).child(cta)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_discover_tab(
+        &self,
+        catalog: &[MarketApp],
+        flathub_results: &[MarketApp],
+        flathub_loading: bool,
+        github_results: &[MarketApp],
+        github_loading: bool,
+        github_error: Option<&str>,
+        installed_apps: &[InstalledApp],
+        managed_apps: &[ManagedAppRecord],
+        caps: &HostCapabilities,
+        latest_task: Option<&MarketTask>,
+        vw: f32,
+        wide_layout: bool,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let filtered_curated =
+            filter_curated_catalog(catalog, self.market_category, &self.search_query);
+        let cols = if vw >= 1400.0 {
+            3
+        } else if vw >= 960.0 {
+            2
+        } else {
+            1
+        };
+        let selected_id = self.selected_market_app.as_ref().map(|a| a.id.as_str());
+
+        let cat_bar = self.render_market_category_bar(lang, theme, cx);
+        let gh_banner =
+            self.render_github_action_banner(github_loading, github_error, lang, theme, cx);
+
+        let mut left_scroll = div()
+            .id("market-discover-scroll")
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .pr(px(4.0));
+
+        // Curated Section
+        left_scroll = left_scroll.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .child(format!(
+                                    "{} ({})",
+                                    t(lang, "精选应用商店", "Curated App Store"),
+                                    filtered_curated.len()
+                                )),
+                        ),
+                )
+                .child(if filtered_curated.is_empty() {
+                    div()
+                        .p(px(20.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_container)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_muted)
+                        .child(t(
+                            lang,
+                            "精选目录中未找到匹配项，可查看下方 Flathub 或 GitHub 搜索结果",
+                            "No matches in curated catalog — check Flathub or GitHub results below",
+                        ))
+                        .into_any_element()
+                } else {
+                    self.render_market_card_grid(
+                        "market-curated-card",
+                        &filtered_curated,
+                        cols,
+                        selected_id,
+                        installed_apps,
+                        managed_apps,
+                        lang,
+                        theme,
+                        cx,
+                    )
+                }),
+        );
+
+        // Flathub Online Results Section
+        if flathub_loading || !flathub_results.is_empty() {
+            let mut fh_sec = div().flex().flex_col().gap(px(10.0)).child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .child(format!(
+                                "{} ({})",
+                                t(lang, "Flathub 在线结果", "Flathub Online Results"),
+                                flathub_results.len()
+                            )),
+                    )
+                    .when(flathub_loading, |el| {
+                        el.child(Self::render_chip(
+                            t(lang, "搜索中…", "Searching…"),
+                            theme.gpu_emerald,
+                            theme.gpu_emerald_fill,
+                            false,
+                        ))
+                    }),
+            );
+            if !flathub_results.is_empty() {
+                fh_sec = fh_sec.child(self.render_market_card_grid(
+                    "market-flathub-card",
+                    flathub_results,
+                    cols,
+                    selected_id,
+                    installed_apps,
+                    managed_apps,
+                    lang,
+                    theme,
+                    cx,
+                ));
+            }
+            left_scroll = left_scroll.child(fh_sec);
+        }
+
+        // GitHub Open-Source Results Section
+        if github_loading || !github_results.is_empty() {
+            let mut gh_sec = div().flex().flex_col().gap(px(10.0)).child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .child(format!(
+                                "{} ({})",
+                                t(lang, "GitHub 开源结果", "GitHub Open-Source Results"),
+                                github_results.len()
+                            )),
+                    )
+                    .when(github_loading, |el| {
+                        el.child(Self::render_chip(
+                            t(lang, "解析中…", "Resolving…"),
+                            theme.mem_violet,
+                            theme.mem_violet_fill,
+                            false,
+                        ))
+                    }),
+            );
+            if !github_results.is_empty() {
+                gh_sec = gh_sec.child(self.render_market_card_grid(
+                    "market-github-card",
+                    github_results,
+                    cols,
+                    selected_id,
+                    installed_apps,
+                    managed_apps,
+                    lang,
+                    theme,
+                    cx,
+                ));
+            }
+            left_scroll = left_scroll.child(gh_sec);
+        }
+
+        let studio = self.render_market_studio(
+            self.selected_market_app.as_ref(),
+            caps,
+            installed_apps,
+            managed_apps,
+            latest_task,
+            wide_layout,
+            lang,
+            theme,
+            cx,
+        );
+
+        let mut top = div()
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(cat_bar);
+        if let Some(banner) = gh_banner {
+            top = top.child(banner);
+        }
+
+        let body: AnyElement = if wide_layout {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_row()
+                .gap(px(14.0))
+                .child(left_scroll)
+                .child(studio)
+                .into_any_element()
+        } else {
+            div()
+                .id("market-compact-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(14.0))
+                .child(div().h(px(420.0)).flex().flex_col().child(left_scroll))
+                .child(studio)
+                .into_any_element()
+        };
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(top)
+            .child(body)
+            .into_any_element()
+    }
+
+    // -------------------------------------------------------------------------
+    // Sub-Tab 2: EnvSetup (25-Item System, Languages & Frameworks Provisioner)
+    // -------------------------------------------------------------------------
+
+    fn render_env_card(
+        &self,
+        idx: usize,
+        item: &EnvItemStatus,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let name = if lang.is_zh() {
+            item.name_zh.clone()
+        } else {
+            item.name_en.clone()
+        };
+        let desc = if lang.is_zh() {
+            item.desc_zh.clone()
+        } else {
+            item.desc_en.clone()
+        };
+        let post_note = if lang.is_zh() {
+            item.post_note_zh.clone()
+        } else {
+            item.post_note_en.clone()
+        };
+
+        let (status_label, status_fg, status_bg) = if item.installed {
+            let label = match item.detected_version.as_deref() {
+                Some(ver) if !ver.trim().is_empty() => {
+                    format!("✓ {} · {ver}", t(lang, "已就绪", "Ready"))
+                }
+                _ => t(lang, "✓ 已就绪", "✓ Ready").to_string(),
+            };
+            (label, theme.status_healthy, theme.status_healthy_bg)
+        } else {
+            (
+                t(lang, "○ 未配置", "○ Not Configured").to_string(),
+                theme.text_muted,
+                theme.surface_high,
+            )
+        };
+        let status_chip = Self::render_chip(status_label, status_fg, status_bg, false);
+
+        let cmd_key = format!("env-cmd:{}", item.id);
+        let cmd_copied = self.copied_key.as_deref() == Some(cmd_key.as_str());
+        let cmd_for_copy = item.command_preview.clone();
+        let hover_bg = theme.surface_highest;
+
+        let actions: AnyElement = match item.mode {
+            EnvMode::OneClick => {
+                let env_id = item.id.clone();
+                let title_for_task = name.clone();
+                let cmd_for_task = item.command_preview.clone();
+                let primary_label = if item.installed {
+                    t(lang, "重新配置", "Re-run")
+                } else {
+                    t(lang, "一键配置", "1-Click Setup")
+                };
+
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id(("env-oneclick-btn", idx))
+                            .px(px(14.0))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(theme.primary_container)
+                            .hover(move |s| s.bg(hover_bg))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.on_primary_container)
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let id_c = env_id.clone();
+                                let title_c = title_for_task.clone();
+                                let cmd_c = cmd_for_task.clone();
+                                this.telemetry.update(cx, |state, cx| {
+                                    state.start_env_setup(id_c, title_c, cmd_c, cx);
+                                });
+                                this.active_tab = AppCenterTab::Tasks;
+                                cx.notify();
+                            }))
+                            .child(primary_label),
+                    )
+                    .child(
+                        div()
+                            .id(("env-copy-cmd-btn", idx))
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(if cmd_copied {
+                                theme.status_healthy_bg
+                            } else {
+                                theme.surface_high
+                            })
+                            .hover(move |s| s.bg(hover_bg))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if cmd_copied {
+                                theme.status_healthy
+                            } else {
+                                theme.text_secondary
+                            })
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
+                            }))
+                            .child(if cmd_copied {
+                                t(lang, "✓ 已复制", "✓ Copied")
+                            } else {
+                                t(lang, "复制命令", "Copy")
+                            }),
+                    )
+                    .into_any_element()
+            }
+            EnvMode::GuidedManual => {
+                let docs_key = format!("env-docs:{}", item.id);
+                let docs_copied = self.copied_key.as_deref() == Some(docs_key.as_str());
+                let docs_url = item.docs_url.clone();
+
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .id(("env-guided-copy-cmd", idx))
+                            .px(px(13.0))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(if cmd_copied {
+                                theme.status_healthy_bg
+                            } else {
+                                theme.secondary_container
+                            })
+                            .hover(move |s| s.bg(hover_bg))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if cmd_copied {
+                                theme.status_healthy
+                            } else {
+                                theme.on_secondary_container
+                            })
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.copy_with_feedback(cmd_key.clone(), cmd_for_copy.clone(), cx);
+                            }))
+                            .child(if cmd_copied {
+                                t(lang, "✓ 已复制命令", "✓ Command Copied")
+                            } else {
+                                t(lang, "复制推荐命令", "Copy Command")
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id(("env-guided-copy-docs", idx))
+                            .px(px(12.0))
+                            .py(px(6.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(if docs_copied {
+                                theme.status_healthy_bg
+                            } else {
+                                theme.surface_high
+                            })
+                            .hover(move |s| s.bg(hover_bg))
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if docs_copied {
+                                theme.status_healthy
+                            } else {
+                                theme.text_secondary
+                            })
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.copy_with_feedback(docs_key.clone(), docs_url.clone(), cx);
+                            }))
+                            .child(if docs_copied {
+                                t(lang, "✓ 已复制链接", "✓ URL Copied")
+                            } else {
+                                t(lang, "复制文档链接", "Copy Docs URL")
+                            }),
+                    )
+                    .into_any_element()
+            }
+        };
+
+        let mut card = div()
+            .flex_1()
+            .min_w_0()
+            .p(px(14.0))
+            .rounded(px(SHAPE_MD))
+            .bg(theme.surface_container)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text_primary)
+                                    .child(SharedString::from(name)),
+                            )
+                            .child(status_chip),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_secondary)
+                            .child(SharedString::from(desc)),
+                    ),
+            );
+
+        let mut bottom = div().flex().flex_col().gap(px(8.0));
+        if let Some(note) = post_note
+            && !note.trim().is_empty()
+        {
+            bottom = bottom.child(
+                div()
+                    .px(px(9.0))
+                    .py(px(5.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.warn_container)
+                    .text_size(px(10.5))
+                    .text_color(theme.disk_amber)
+                    .child(SharedString::from(format!("ℹ {note}"))),
+            );
+        }
+
+        bottom = bottom
+            .child(
+                div()
+                    .p(px(8.5))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.stage_bg)
+                    .font_family(mono_font_family())
+                    .text_size(px(10.5))
+                    .text_color(theme.text_secondary)
+                    .child(SharedString::from(item.command_preview.clone())),
+            )
+            .child(actions);
+
+        card = card.child(bottom);
+        card.into_any_element()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_env_setup_tab(
+        &self,
+        env_items: &[EnvItemStatus],
+        env_loading: bool,
+        vw: f32,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ready_count = env_items.iter().filter(|i| i.installed).count();
+        let total_count = env_items.len();
+        let cols = if vw >= 960.0 { 2 } else { 1 };
+        let rescan_hover = theme.surface_highest;
+
+        let summary_text = if total_count > 0 {
+            if lang.is_zh() {
+                format!("系统与开发环境就绪状态：{ready_count} / {total_count}")
+            } else {
+                format!("System & Developer Environment Readiness: {ready_count} / {total_count}")
+            }
+        } else {
+            t(
+                lang,
+                "系统基础与开发环境检测",
+                "System & Developer Environment Probe",
+            )
+            .to_string()
+        };
+
+        let top_bar = div()
+            .flex_shrink_0()
+            .px(px(14.0))
+            .py(px(10.0))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0))
+                    .child(
+                        div()
+                            .text_size(px(13.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .child(SharedString::from(summary_text)),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
+                            .child(t(
+                                lang,
+                                "涵盖系统依赖、主流编程语言运行时及进阶开发框架，支持跨发行版一键配置",
+                                "Covers system essentials, language runtimes, and frameworks with cross-distro 1-click setup",
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .id("env-rescan-btn")
+                    .px(px(14.0))
+                    .py(px(6.0))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(theme.secondary_container)
+                    .hover(move |s| s.bg(rescan_hover))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.on_secondary_container)
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.telemetry.update(cx, |state, cx| {
+                            state.refresh_env_items_async(cx);
+                        });
+                    }))
+                    .child(if env_loading {
+                        t(lang, "检测中…", "Scanning…")
+                    } else {
+                        t(lang, "重新检测", "Re-scan")
+                    }),
+            );
+
+        if env_items.is_empty() {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(top_bar)
+                .child(
+                    div()
+                        .flex_1()
+                        .rounded(px(SHAPE_LG))
+                        .bg(theme.surface_container)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(if env_loading {
+                                    t(
+                                        lang,
+                                        "正在检测 25 项系统与开发环境…",
+                                        "Probing 25 system & developer environments…",
+                                    )
+                                } else {
+                                    t(
+                                        lang,
+                                        "点击右上角「重新检测」扫描本机环境",
+                                        "Click Re-scan to probe host environments",
+                                    )
+                                }),
+                        ),
+                )
+                .into_any_element();
+        }
+
+        let query = self.search_query.trim().to_ascii_lowercase();
+        let categories = [
+            EnvCategory::SystemEssentials,
+            EnvCategory::LanguageRuntimes,
+            EnvCategory::FrameworksGuided,
+        ];
+
+        let mut scroll_body = div()
+            .id("env-setup-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .pr(px(4.0));
+
+        let mut global_idx: usize = 0;
+        for category in categories {
+            let group_items: Vec<&EnvItemStatus> = env_items
+                .iter()
+                .filter(|item| item.category == category)
+                .filter(|item| {
+                    if query.is_empty() {
+                        return true;
+                    }
+                    item.name_zh.to_ascii_lowercase().contains(&query)
+                        || item.name_en.to_ascii_lowercase().contains(&query)
+                        || item.desc_zh.to_ascii_lowercase().contains(&query)
+                        || item.desc_en.to_ascii_lowercase().contains(&query)
+                        || item.id.to_ascii_lowercase().contains(&query)
+                })
+                .collect();
+
+            if group_items.is_empty() {
+                continue;
+            }
+
+            let group_ready = group_items.iter().filter(|i| i.installed).count();
+            let mut section = div().flex().flex_col().gap(px(10.0)).child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .child(category.label(lang.is_zh())),
+                    )
+                    .child(Self::render_chip(
+                        format!("{group_ready}/{}", group_items.len()),
+                        theme.text_secondary,
+                        theme.surface_high,
+                        true,
+                    )),
+            );
+
+            for chunk in group_items.chunks(cols) {
+                let mut row = div().flex().flex_row().items_stretch().gap(px(10.0));
+                for item in chunk {
+                    let card = self.render_env_card(global_idx, item, lang, theme, cx);
+                    global_idx += 1;
+                    row = row.child(card);
+                }
+                for _ in chunk.len()..cols {
+                    row = row.child(div().flex_1().min_w_0());
+                }
+                section = section.child(row);
+            }
+
+            scroll_body = scroll_body.child(section);
+        }
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(top_bar)
+            .child(scroll_body)
+            .into_any_element()
+    }
+
+    // -------------------------------------------------------------------------
+    // Sub-Tab 4: Tasks (Live Streaming Logs & Managed AppImages)
+    // -------------------------------------------------------------------------
+
+    fn render_tasks_tab(
+        &self,
+        tasks: &[MarketTask],
+        managed_apps: &[ManagedAppRecord],
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut scroll = div()
+            .id("market-tasks-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .flex()
+            .flex_col()
+            .gap(px(16.0))
+            .pr(px(4.0));
+
+        // Section 1: Background Tasks & Streaming Logs
+        let mut tasks_section = div().flex().flex_col().gap(px(10.0)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.text_primary)
+                        .child(t(lang, "实时安装与配置任务", "Live Install & Setup Tasks")),
+                )
+                .child(Self::render_chip(
+                    format!("{}", tasks.len()),
+                    theme.text_secondary,
+                    theme.surface_high,
+                    true,
+                )),
+        );
+
+        if tasks.is_empty() {
+            tasks_section = tasks_section.child(
+                div()
+                    .p(px(20.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.surface_container)
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(4.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .child(t(lang, "暂无运行中或历史任务", "No active or recent tasks")),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(t(
+                                lang,
+                                "在「探索商店」或「基础与环境」发起一键操作后，将在此实时显示终端输出日志",
+                                "Start a 1-click install or environment setup to stream live terminal logs here",
+                            )),
+                    ),
+            );
+        } else {
+            let cancel_hover = theme.status_critical_bg;
+            for task in tasks {
+                let (phase_label, phase_fg, phase_bg) = match task.phase {
+                    TaskPhase::Running => (
+                        t(lang, "运行中", "Running"),
+                        theme.accent,
+                        theme.cpu_blue_fill,
+                    ),
+                    TaskPhase::Succeeded => (
+                        t(lang, "✓ 已完成", "✓ Completed"),
+                        theme.status_healthy,
+                        theme.status_healthy_bg,
+                    ),
+                    TaskPhase::Failed => (
+                        t(lang, "✕ 失败", "✕ Failed"),
+                        theme.status_critical,
+                        theme.err_container,
+                    ),
+                    TaskPhase::Cancelled => (
+                        t(lang, "⏹ 已取消", "⏹ Cancelled"),
+                        theme.text_muted,
+                        theme.surface_high,
+                    ),
+                };
+
+                let task_id = task.task_id;
+                let mut header = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text_primary)
+                                    .child(SharedString::from(task.title.clone())),
+                            )
+                            .child(Self::render_chip(phase_label, phase_fg, phase_bg, false)),
+                    );
+
+                if task.phase == TaskPhase::Running {
+                    header = header.child(
+                        div()
+                            .id(("task-cancel-btn", task_id as usize))
+                            .px(px(12.0))
+                            .py(px(5.0))
+                            .rounded_full()
+                            .cursor_pointer()
+                            .bg(theme.err_container)
+                            .hover(move |s| s.bg(cancel_hover))
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.danger)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.telemetry.update(cx, |state, cx| {
+                                    state.cancel_market_task(task_id, cx);
+                                });
+                            }))
+                            .child(t(lang, "取消任务", "Cancel")),
+                    );
+                }
+
+                let log_box = div()
+                    .id(("task-log-scroll", task_id as usize))
+                    .max_h(px(220.0))
+                    .overflow_y_scroll()
+                    .p(px(10.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_lowest)
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .children(task.log_lines.iter().map(|line| {
+                        let line_color = if line.starts_with('✓') {
+                            theme.status_healthy
+                        } else if line.starts_with('✕') {
+                            theme.status_critical
+                        } else if line.starts_with('⏹') {
+                            theme.status_warning
+                        } else if line.starts_with('→') {
+                            theme.accent
+                        } else {
+                            theme.text_secondary
+                        };
+                        div()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.5))
+                            .text_color(line_color)
+                            .child(SharedString::from(line.clone()))
+                    }));
+
+                tasks_section = tasks_section.child(
+                    div()
+                        .p(px(14.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_container)
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(header)
+                        .child(
+                            div()
+                                .font_family(mono_font_family())
+                                .text_size(px(10.5))
+                                .text_color(theme.text_muted)
+                                .truncate()
+                                .child(SharedString::from(task.command_preview.clone())),
+                        )
+                        .child(log_box),
+                );
+            }
+        }
+
+        scroll = scroll.child(tasks_section);
+
+        // Section 2: Coolview-Managed AppImages
+        let mut managed_section = div().flex().flex_col().gap(px(10.0)).child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(theme.text_primary)
+                        .child(t(
+                            lang,
+                            "Coolview 托管的 AppImage 应用",
+                            "Coolview-Managed AppImages",
+                        )),
+                )
+                .child(Self::render_chip(
+                    format!("{}", managed_apps.len()),
+                    theme.text_secondary,
+                    theme.surface_high,
+                    true,
+                )),
+        );
+
+        if managed_apps.is_empty() {
+            managed_section = managed_section.child(
+                div()
+                    .p(px(16.0))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.surface_container)
+                    .text_size(px(11.5))
+                    .text_color(theme.text_muted)
+                    .child(t(
+                        lang,
+                        "尚未通过 Coolview 托管安装任何 AppImage 应用",
+                        "No Coolview-managed AppImages installed yet",
+                    )),
+            );
+        } else {
+            let hover_bg = theme.surface_highest;
+            for (idx, rec) in managed_apps.iter().enumerate() {
+                let path_str = rec.install_path.to_string_lossy().into_owned();
+                let path_copy = path_str.clone();
+                let copy_key = format!("managed-path:{}", rec.app_id);
+                let is_copied = self.copied_key.as_deref() == Some(copy_key.as_str());
+
+                let mut meta_chips = div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(Self::render_chip(
+                        rec.version.clone(),
+                        theme.on_primary_container,
+                        theme.primary_container,
+                        true,
+                    ));
+
+                if let Some(repo) = rec.github_repo.as_ref()
+                    && !repo.trim().is_empty()
+                {
+                    meta_chips = meta_chips.child(Self::render_chip(
+                        repo.clone(),
+                        theme.mem_violet,
+                        theme.mem_violet_fill,
+                        true,
+                    ));
+                }
+
+                managed_section = managed_section.child(
+                    div()
+                        .p(px(12.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_container)
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_col()
+                                .gap(px(5.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .flex_wrap()
+                                        .items_center()
+                                        .gap(px(8.0))
+                                        .child(
+                                            div()
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(theme.text_primary)
+                                                .child(SharedString::from(rec.name.clone())),
+                                        )
+                                        .child(meta_chips),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font_family())
+                                        .text_size(px(10.5))
+                                        .text_color(theme.text_muted)
+                                        .truncate()
+                                        .child(SharedString::from(path_str)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(("managed-copy-path-btn", idx))
+                                .px(px(12.0))
+                                .py(px(6.0))
+                                .rounded_full()
+                                .cursor_pointer()
+                                .bg(if is_copied {
+                                    theme.status_healthy_bg
+                                } else {
+                                    theme.surface_high
+                                })
+                                .hover(move |s| s.bg(hover_bg))
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(if is_copied {
+                                    theme.status_healthy
+                                } else {
+                                    theme.text_secondary
+                                })
+                                .whitespace_nowrap()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.copy_with_feedback(
+                                        copy_key.clone(),
+                                        path_copy.clone(),
+                                        cx,
+                                    );
+                                }))
+                                .child(if is_copied {
+                                    t(lang, "✓ 已复制", "✓ Copied")
+                                } else {
+                                    t(lang, "复制路径", "Copy Path")
+                                }),
+                        ),
+                );
+            }
+        }
+
+        scroll = scroll.child(managed_section);
+        scroll.into_any_element()
+    }
+
+    // -------------------------------------------------------------------------
+    // Sub-Tab 3: Installed (Existing Uninstaller — 100% preserved)
+    // -------------------------------------------------------------------------
 
     fn render_filter_bar(
         &self,
@@ -1321,26 +3694,18 @@ impl AppsView {
             }))
             .child(modal_card)
     }
-}
 
-impl Render for AppsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let viewport = window.viewport_size();
-        let vw: f32 = viewport.width.into();
-        let vh: f32 = viewport.height.into();
-        let wide_layout = vw >= 1080.0;
-
-        let (theme, lang, apps_cache, apps_loading, last_result) = {
-            let state = self.telemetry.read(cx);
-            (
-                ThemePalette::from_dark(state.dark_mode),
-                state.resolved_language,
-                state.apps_cache.clone(),
-                state.apps_loading,
-                state.last_uninstall_result.clone(),
-            )
-        };
-
+    #[allow(clippy::too_many_arguments)]
+    fn render_installed_tab(
+        &self,
+        apps_cache: &[InstalledApp],
+        apps_loading: bool,
+        last_result: Option<&coolview_app::UninstallResult>,
+        wide_layout: bool,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let query = self.search_query.trim().to_ascii_lowercase();
         let mut visible_apps: Vec<InstalledApp> = apps_cache
             .iter()
@@ -1378,22 +3743,22 @@ impl Render for AppsView {
             .as_deref()
             .and_then(|id| apps_cache.iter().find(|a| a.id == id));
 
-        let filter_bar = self.render_filter_bar(visible_apps.len(), apps_loading, lang, &theme, cx);
+        let filter_bar = self.render_filter_bar(visible_apps.len(), apps_loading, lang, theme, cx);
         let list_pane = self.render_app_list(
             &visible_apps,
             apps_loading,
             apps_cache.is_empty(),
             lang,
-            &theme,
+            theme,
             cx,
         );
         let studio_pane = self.render_studio_pane(
             selected_app,
-            last_result.as_ref(),
+            last_result,
             apps_loading,
             wide_layout,
             lang,
-            &theme,
+            theme,
             cx,
         );
 
@@ -1421,15 +3786,129 @@ impl Render for AppsView {
                 .into_any_element()
         };
 
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(filter_bar)
+            .child(content_area)
+            .into_any_element()
+    }
+}
+
+impl Render for AppsView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let vw: f32 = viewport.width.into();
+        let vh: f32 = viewport.height.into();
+        let wide_layout = vw >= 1080.0;
+
+        let (
+            theme,
+            lang,
+            apps_cache,
+            apps_loading,
+            last_result,
+            market_caps,
+            market_catalog,
+            market_flathub_results,
+            market_flathub_loading,
+            market_github_results,
+            market_github_loading,
+            market_github_error,
+            market_managed_apps,
+            env_items,
+            env_loading,
+            market_tasks,
+        ) = {
+            let state = self.telemetry.read(cx);
+            (
+                ThemePalette::from_dark(state.dark_mode),
+                state.resolved_language,
+                state.apps_cache.clone(),
+                state.apps_loading,
+                state.last_uninstall_result.clone(),
+                state.market_caps.clone(),
+                state.market_catalog.clone(),
+                state.market_flathub_results.clone(),
+                state.market_flathub_loading,
+                state.market_github_results.clone(),
+                state.market_github_loading,
+                state.market_github_error.clone(),
+                state.market_managed_apps.clone(),
+                state.env_items.clone(),
+                state.env_loading,
+                state.market_tasks.clone(),
+            )
+        };
+
+        let env_ready = env_items.iter().filter(|i| i.installed).count();
+        let env_total = env_items.len();
+        let running_tasks = market_tasks
+            .iter()
+            .filter(|t| t.phase == TaskPhase::Running)
+            .count();
+
+        let sub_tab_bar = self.render_sub_tab_bar(
+            market_caps.as_ref(),
+            env_ready,
+            env_total,
+            apps_cache.len(),
+            running_tasks,
+            market_tasks.len(),
+            lang,
+            &theme,
+            cx,
+        );
+
+        let effective_caps = market_caps.unwrap_or_else(Self::fallback_host_caps);
+
+        let tab_body: AnyElement = match self.active_tab {
+            AppCenterTab::Discover => self.render_discover_tab(
+                &market_catalog,
+                &market_flathub_results,
+                market_flathub_loading,
+                &market_github_results,
+                market_github_loading,
+                market_github_error.as_deref(),
+                &apps_cache,
+                &market_managed_apps,
+                &effective_caps,
+                market_tasks.first(),
+                vw,
+                wide_layout,
+                lang,
+                &theme,
+                cx,
+            ),
+            AppCenterTab::EnvSetup => {
+                self.render_env_setup_tab(&env_items, env_loading, vw, lang, &theme, cx)
+            }
+            AppCenterTab::Installed => self.render_installed_tab(
+                &apps_cache,
+                apps_loading,
+                last_result.as_ref(),
+                wide_layout,
+                lang,
+                &theme,
+                cx,
+            ),
+            AppCenterTab::Tasks => {
+                self.render_tasks_tab(&market_tasks, &market_managed_apps, lang, &theme, cx)
+            }
+        };
+
         let mut root = div()
             .relative()
             .size_full()
             .p(px(16.0))
             .flex()
             .flex_col()
-            .gap(px(14.0))
-            .child(filter_bar)
-            .child(content_area);
+            .gap(px(12.0))
+            .child(sub_tab_bar)
+            .child(tab_body);
 
         if let Some(target) = self.confirm_target.clone() {
             root = root.child(self.render_confirm_modal(&target, vw, vh, lang, &theme, cx));

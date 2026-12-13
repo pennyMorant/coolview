@@ -1,0 +1,899 @@
+//! GitHub Releases & Search and Flathub v2 Search providers with disk caching
+//! and strict Linux CPU architecture asset matching.
+
+use std::fs;
+use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
+
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+use crate::distro::host_command;
+use crate::model::{
+    CpuArch, InstallMethod, MarketApp, MarketCategory, MarketOrigin, PkgManager,
+    ResolvedGitHubAsset,
+};
+
+const CACHE_TTL: Duration = Duration::from_secs(30 * 60);
+const USER_AGENT: &str = "Coolview-Market/0.1";
+const FLATHUB_MAX_RESULTS: usize = 24;
+
+// ---------------------------------------------------------------------------
+// 30-minute disk cache (~/.cache/coolview/market-cache/)
+// ---------------------------------------------------------------------------
+
+fn market_cache_dir() -> PathBuf {
+    dirs::cache_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join(".cache")))
+        .unwrap_or_else(|| PathBuf::from("/tmp"))
+        .join("coolview")
+        .join("market-cache")
+}
+
+fn cache_file_path(key: &str) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(key.as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    market_cache_dir().join(format!("{hex}.json"))
+}
+
+fn read_cache(key: &str) -> Option<String> {
+    let path = cache_file_path(key);
+    let meta = fs::metadata(&path).ok()?;
+    let modified = meta.modified().ok()?;
+    let age = SystemTime::now().duration_since(modified).ok()?;
+    if age > CACHE_TTL {
+        return None;
+    }
+    fs::read_to_string(&path).ok()
+}
+
+fn write_cache(key: &str, body: &str) {
+    let dir = market_cache_dir();
+    if fs::create_dir_all(&dir).is_ok() {
+        let _ = fs::write(cache_file_path(key), body);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// GitHub repo URL / slug parsing
+// ---------------------------------------------------------------------------
+
+fn is_valid_github_slug(part: &str) -> bool {
+    !part.is_empty()
+        && part != "."
+        && part != ".."
+        && part
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Parses `"owner/repo"`, `"https://github.com/owner/repo"`,
+/// `"https://github.com/owner/repo/releases/..."`, or `"git@github.com:owner/repo.git"`,
+/// stripping `.git` and trailing slashes cleanly.
+pub fn parse_github_repo_input(input: &str) -> Option<(String, String)> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    // Strip query string and fragment if present.
+    let without_query = trimmed
+        .split(['?', '#'])
+        .next()
+        .unwrap_or(trimmed)
+        .trim_end_matches('/');
+
+    let path_part = if let Some(rest) = without_query.strip_prefix("git@github.com:") {
+        rest
+    } else if let Some(rest) = without_query
+        .strip_prefix("https://")
+        .or_else(|| without_query.strip_prefix("http://"))
+    {
+        let rest = rest.strip_prefix("www.").unwrap_or(rest);
+        rest.strip_prefix("github.com/")?
+    } else if let Some(rest) = without_query
+        .strip_prefix("www.github.com/")
+        .or_else(|| without_query.strip_prefix("github.com/"))
+    {
+        rest
+    } else {
+        without_query
+    };
+
+    let mut segments = path_part.split('/').filter(|s| !s.is_empty());
+    let owner = segments.next()?;
+    let raw_repo = segments.next()?;
+    let repo = raw_repo.strip_suffix(".git").unwrap_or(raw_repo);
+
+    if !is_valid_github_slug(owner) || !is_valid_github_slug(repo) {
+        return None;
+    }
+
+    Some((owner.to_string(), repo.to_string()))
+}
+
+// ---------------------------------------------------------------------------
+// Strict CPU ArchMatcher & GitHub Release asset scoring
+// ---------------------------------------------------------------------------
+
+fn contains_token(lower: &str, token: &str) -> bool {
+    lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|part| part == token)
+}
+
+/// Scores a GitHub Release asset filename for a target Linux CPU architecture and
+/// package manager. Returns `Some((score, normalized_format))` or `None` if rejected.
+pub fn score_github_asset(
+    name: &str,
+    arch: CpuArch,
+    pkg_manager: PkgManager,
+    preferred_format: Option<&str>,
+) -> Option<(i32, String)> {
+    let lower = name.trim().to_ascii_lowercase();
+    if lower.is_empty() {
+        return None;
+    }
+
+    // 1. Reject non-Linux / checksum / signature / metadata / source extensions.
+    const REJECT_SUFFIXES: &[&str] = &[
+        ".exe",
+        ".msi",
+        ".dmg",
+        ".pkg",
+        ".apk",
+        ".ipa",
+        ".msix",
+        ".appx",
+        ".sha256",
+        ".sha256sum",
+        ".sha512",
+        ".sha1",
+        ".md5",
+        ".sig",
+        ".asc",
+        ".zsync",
+        ".blockmap",
+        ".yml",
+        ".yaml",
+        ".txt",
+        ".json",
+        ".sbom",
+        ".nupkg",
+        ".pdb",
+        ".ddeb",
+    ];
+    if REJECT_SUFFIXES.iter().any(|ext| lower.ends_with(ext)) {
+        return None;
+    }
+
+    // 2. Reject non-Linux OS & source keywords.
+    const REJECT_SUBSTRINGS: &[&str] = &[
+        "darwin", "macos", "mac-os", "osx", "windows", "win32", "win64", "mingw", "msvc",
+        "freebsd", "openbsd", "netbsd", "android", "sha256", "checksum", "shasum", "source",
+    ];
+    if REJECT_SUBSTRINGS.iter().any(|kw| lower.contains(kw)) {
+        return None;
+    }
+
+    const REJECT_TOKENS: &[&str] = &["mac", "win", "ios", "src", "debug", "symbols"];
+    if REJECT_TOKENS.iter().any(|tok| contains_token(&lower, tok)) {
+        return None;
+    }
+
+    // 3. Strict CPU architecture check.
+    let arch_bonus: i32 = match arch {
+        CpuArch::X86_64 => {
+            const NON_X64_ARCHS: &[&str] = &[
+                "arm64",
+                "aarch64",
+                "armv7",
+                "armv6",
+                "armhf",
+                "armel",
+                "i386",
+                "i686",
+                "ppc64",
+                "s390x",
+                "riscv",
+                "mips",
+                "loongarch",
+                "ia32",
+            ];
+            if NON_X64_ARCHS.iter().any(|a| lower.contains(a)) || contains_token(&lower, "arm") {
+                return None;
+            }
+            if lower.contains("x86_64") || lower.contains("amd64") || contains_token(&lower, "x64")
+            {
+                25
+            } else {
+                0
+            }
+        }
+        CpuArch::Aarch64 => {
+            const NON_ARM64_ARCHS: &[&str] = &[
+                "x86_64", "amd64", "i386", "i686", "armv7", "armv6", "armhf", "ppc64", "s390x",
+                "riscv", "ia32",
+            ];
+            if NON_ARM64_ARCHS.iter().any(|a| lower.contains(a)) || contains_token(&lower, "x64") {
+                return None;
+            }
+            if lower.contains("arm64") || lower.contains("aarch64") {
+                25
+            } else {
+                return None;
+            }
+        }
+        CpuArch::Other => {
+            const KNOWN_ARCHS: &[&str] = &[
+                "x86_64", "amd64", "arm64", "aarch64", "i386", "i686", "armv7",
+            ];
+            if KNOWN_ARCHS.iter().any(|a| lower.contains(a)) || contains_token(&lower, "x64") {
+                return None;
+            }
+            0
+        }
+    };
+
+    // 4. Determine format and base score.
+    let (format, base_score): (&str, i32) = if lower.ends_with(".appimage") {
+        ("AppImage", 95)
+    } else if lower.ends_with(".deb") {
+        let s = if pkg_manager == PkgManager::Apt {
+            92
+        } else {
+            30
+        };
+        ("deb", s)
+    } else if lower.ends_with(".rpm") {
+        let s = if matches!(pkg_manager, PkgManager::Dnf | PkgManager::Zypper) {
+            92
+        } else {
+            30
+        };
+        ("rpm", s)
+    } else if lower.ends_with(".tar.gz") || lower.ends_with(".tgz") {
+        ("tar.gz", 45)
+    } else if lower.ends_with(".tar.xz") || lower.ends_with(".txz") {
+        ("tar.xz", 45)
+    } else if lower.ends_with(".tar.zst") {
+        ("tar.zst", 42)
+    } else if lower.ends_with(".zip") {
+        ("zip", 10)
+    } else {
+        return None;
+    };
+
+    let mut score = base_score + arch_bonus;
+
+    // 5. Boost if explicitly matches preferred_format.
+    if let Some(pref) = preferred_format {
+        let norm_pref = pref.trim().trim_start_matches('.').to_ascii_lowercase();
+        if !norm_pref.is_empty() && norm_pref == format.to_ascii_lowercase() {
+            score += 20;
+        }
+    }
+
+    // Small preference for explicitly Linux-tagged builds.
+    if lower.contains("linux") {
+        score += 5;
+    }
+
+    Some((score, format.to_string()))
+}
+
+// ---------------------------------------------------------------------------
+// HTTP helper via host_command("curl")
+// ---------------------------------------------------------------------------
+
+fn curl_request(
+    url: &str,
+    method: &str,
+    headers: &[(&str, String)],
+    json_body: Option<&str>,
+) -> Result<String, String> {
+    let mut cmd = host_command("curl");
+    cmd.args([
+        "-sSL",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "25",
+        "-w",
+        "\n%{http_code}",
+    ]);
+
+    if method != "GET" {
+        cmd.args(["-X", method]);
+    }
+
+    cmd.args(["-H", &format!("User-Agent: {USER_AGENT}")]);
+    for (k, v) in headers {
+        cmd.args(["-H", &format!("{k}: {v}")]);
+    }
+
+    if let Some(body) = json_body {
+        cmd.args(["-H", "Content-Type: application/json", "-d", body]);
+    }
+
+    cmd.arg(url);
+
+    let output = cmd
+        .output()
+        .map_err(|e| format!("Failed to invoke curl: {e}"))?;
+
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("curl request failed for {url}: {}", stderr.trim()));
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let (body, status_str) = raw.rsplit_once('\n').unwrap_or((raw.as_ref(), "0"));
+    let status_code: u16 = status_str.trim().parse().unwrap_or(0);
+
+    if !(200..300).contains(&status_code) {
+        if status_code == 403 && url.contains("api.github.com") {
+            return Err(
+                "GitHub API rate limit exceeded (HTTP 403). Configure a GitHub token to increase quota."
+                    .to_string(),
+            );
+        }
+        return Err(format!("HTTP {status_code} from {url}"));
+    }
+
+    Ok(body.to_string())
+}
+
+fn github_headers(github_token: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut headers = vec![
+        ("Accept", "application/vnd.github+json".to_string()),
+        ("X-GitHub-Api-Version", "2022-11-28".to_string()),
+    ];
+    if let Some(tok) = github_token.map(str::trim).filter(|t| !t.is_empty()) {
+        headers.push(("Authorization", format!("Bearer {tok}")));
+    }
+    headers
+}
+
+fn url_encode_query(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() * 2);
+    for b in input.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(&mut out, "%{b:02X}");
+            }
+        }
+    }
+    out
+}
+
+// ---------------------------------------------------------------------------
+// GitHub Latest Release resolver
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct GitHubReleaseResponse {
+    tag_name: String,
+    html_url: String,
+    #[serde(default)]
+    assets: Vec<GitHubReleaseAsset>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubReleaseAsset {
+    name: String,
+    browser_download_url: String,
+    #[serde(default)]
+    size: u64,
+}
+
+/// Resolves the best Linux release asset from `owner/repo`'s latest GitHub Release.
+pub fn resolve_github_latest_release(
+    owner: &str,
+    repo: &str,
+    arch: CpuArch,
+    pkg_manager: PkgManager,
+    preferred_format: Option<&str>,
+    github_token: Option<&str>,
+) -> Result<ResolvedGitHubAsset, String> {
+    let cache_key = format!(
+        "gh_release:{}/{}",
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase()
+    );
+
+    let body = if let Some(cached) = read_cache(&cache_key) {
+        cached
+    } else {
+        let url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+        let headers = github_headers(github_token);
+        let fetched = curl_request(&url, "GET", &headers, None)?;
+        write_cache(&cache_key, &fetched);
+        fetched
+    };
+
+    let release: GitHubReleaseResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Failed to parse GitHub release JSON for {owner}/{repo}: {e}"))?;
+
+    let best = release
+        .assets
+        .iter()
+        .filter_map(|asset| {
+            score_github_asset(&asset.name, arch, pkg_manager, preferred_format)
+                .map(|(score, format)| (score, format, asset))
+        })
+        .max_by(|(s1, _, a1), (s2, _, a2)| s1.cmp(s2).then_with(|| a1.name.cmp(&a2.name)));
+
+    let (_, format, asset) = best.ok_or_else(|| {
+        format!(
+            "No compatible Linux {} asset found in {owner}/{repo} ({})",
+            arch.as_str(),
+            release.tag_name
+        )
+    })?;
+
+    // Find matching SHA256SUMS or <asset>.sha256 checksum asset if present.
+    let target_lower = asset.name.to_ascii_lowercase();
+    let sha256_url = release
+        .assets
+        .iter()
+        .find(|a| {
+            let l = a.name.to_ascii_lowercase();
+            l == format!("{target_lower}.sha256")
+                || l == format!("{target_lower}.sha256sum")
+                || l.contains("sha256sums")
+                || l == "sha256.txt"
+                || l == "checksums.txt"
+        })
+        .map(|a| a.browser_download_url.clone());
+
+    Ok(ResolvedGitHubAsset {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        tag_name: release.tag_name,
+        release_url: release.html_url,
+        asset_name: asset.name.clone(),
+        download_url: asset.browser_download_url.clone(),
+        size_bytes: asset.size,
+        format,
+        sha256_url,
+    })
+}
+
+// ---------------------------------------------------------------------------
+// Flathub v2 Search
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct FlathubSearchResponse {
+    #[serde(default)]
+    hits: Vec<FlathubHit>,
+}
+
+#[derive(Debug, Deserialize)]
+struct FlathubHit {
+    app_id: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    summary: String,
+    #[serde(default)]
+    icon: Option<String>,
+    #[serde(default)]
+    categories: Vec<String>,
+}
+
+fn infer_flathub_category(categories: &[String]) -> MarketCategory {
+    for c in categories {
+        match c.to_ascii_lowercase().as_str() {
+            "development" => return MarketCategory::DevTools,
+            "network" | "webbrowser" => return MarketCategory::BrowsersNet,
+            "chat" | "instantmessaging" | "email" => return MarketCategory::Social,
+            "office" | "education" => return MarketCategory::Productivity,
+            "audiovideo" | "graphics" | "audio" | "video" => return MarketCategory::MediaCreative,
+            "game" => return MarketCategory::Gaming,
+            "system" | "utility" | "settings" => return MarketCategory::SystemUtils,
+            _ => {}
+        }
+    }
+    MarketCategory::SystemUtils
+}
+
+/// Searches Flathub via `POST https://flathub.org/api/v2/search` (capped to 24 results).
+pub fn search_flathub(query: &str) -> Result<Vec<MarketApp>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let payload = serde_json::json!({ "query": trimmed }).to_string();
+    let body = curl_request(
+        "https://flathub.org/api/v2/search",
+        "POST",
+        &[],
+        Some(&payload),
+    )?;
+
+    let parsed: FlathubSearchResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Failed to parse Flathub search response: {e}"))?;
+
+    let apps = parsed
+        .hits
+        .into_iter()
+        .take(FLATHUB_MAX_RESULTS)
+        .filter(|h| !h.app_id.trim().is_empty())
+        .map(|hit| {
+            let name = if hit.name.trim().is_empty() {
+                hit.app_id.clone()
+            } else {
+                hit.name
+            };
+            let summary = if hit.summary.trim().is_empty() {
+                "Flathub Linux application".to_string()
+            } else {
+                hit.summary
+            };
+            let category = infer_flathub_category(&hit.categories);
+            let icon_url = hit.icon.filter(|u| !u.trim().is_empty());
+
+            MarketApp {
+                id: format!("flathub-{}", hit.app_id.to_ascii_lowercase()),
+                name,
+                summary_zh: summary.clone(),
+                summary_en: summary,
+                category,
+                origin: MarketOrigin::Flathub,
+                homepage: format!("https://flathub.org/apps/{}", hit.app_id),
+                icon_hint: "flatpak".to_string(),
+                icon_url,
+                tags: vec!["flathub".to_string(), "flatpak".to_string()],
+                methods: vec![InstallMethod::Flathub {
+                    app_id: hit.app_id.clone(),
+                }],
+                detect_bin: None,
+                detect_flatpak: Some(hit.app_id),
+                stars: None,
+                featured_rank: None,
+            }
+        })
+        .collect();
+
+    Ok(apps)
+}
+
+// ---------------------------------------------------------------------------
+// GitHub Repository Search
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct GitHubSearchResponse {
+    #[serde(default)]
+    items: Vec<GitHubRepoItem>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubRepoItem {
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    html_url: String,
+    #[serde(default)]
+    homepage: Option<String>,
+    #[serde(default)]
+    stargazers_count: u64,
+    owner: GitHubRepoOwner,
+    #[serde(default)]
+    topics: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct GitHubRepoOwner {
+    login: String,
+    #[serde(default)]
+    avatar_url: Option<String>,
+}
+
+fn infer_github_category(topics: &[String]) -> MarketCategory {
+    for t in topics {
+        let lower = t.to_ascii_lowercase();
+        if matches!(
+            lower.as_str(),
+            "ai" | "llm" | "agent" | "agents" | "chatgpt"
+        ) {
+            return MarketCategory::AiAgents;
+        }
+        if matches!(lower.as_str(), "browser" | "vpn" | "proxy" | "network") {
+            return MarketCategory::BrowsersNet;
+        }
+        if matches!(lower.as_str(), "chat" | "messenger" | "matrix" | "telegram") {
+            return MarketCategory::Social;
+        }
+        if matches!(
+            lower.as_str(),
+            "notes" | "markdown" | "productivity" | "office"
+        ) {
+            return MarketCategory::Productivity;
+        }
+        if matches!(
+            lower.as_str(),
+            "music" | "video" | "audio" | "media" | "graphics"
+        ) {
+            return MarketCategory::MediaCreative;
+        }
+        if matches!(lower.as_str(), "game" | "gaming" | "emulator" | "launcher") {
+            return MarketCategory::Gaming;
+        }
+    }
+    MarketCategory::DevTools
+}
+
+/// Searches GitHub repositories tagged with `topic:linux` sorted by stars.
+pub fn search_github_apps(
+    query: &str,
+    github_token: Option<&str>,
+) -> Result<Vec<MarketApp>, String> {
+    let trimmed = query.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let cache_key = format!("gh_search:{}", trimmed.to_ascii_lowercase());
+    let body = if let Some(cached) = read_cache(&cache_key) {
+        cached
+    } else {
+        let encoded = url_encode_query(trimmed);
+        let url = format!(
+            "https://api.github.com/search/repositories?q={encoded}+topic:linux&sort=stars&order=desc&per_page=15"
+        );
+        let headers = github_headers(github_token);
+        let fetched = curl_request(&url, "GET", &headers, None)?;
+        write_cache(&cache_key, &fetched);
+        fetched
+    };
+
+    let parsed: GitHubSearchResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Failed to parse GitHub search response: {e}"))?;
+
+    let apps = parsed
+        .items
+        .into_iter()
+        .map(|item| {
+            let owner = item.owner.login;
+            let repo = item.name;
+            let summary = item
+                .description
+                .filter(|d| !d.trim().is_empty())
+                .unwrap_or_else(|| format!("GitHub project {owner}/{repo}"));
+            let homepage = item
+                .homepage
+                .filter(|h| h.starts_with("http://") || h.starts_with("https://"))
+                .unwrap_or(item.html_url);
+            let category = infer_github_category(&item.topics);
+            let mut tags: Vec<String> = item.topics.into_iter().take(5).collect();
+            if tags.is_empty() {
+                tags.push("github".to_string());
+            }
+
+            MarketApp {
+                id: format!(
+                    "github-{}-{}",
+                    owner.to_ascii_lowercase(),
+                    repo.to_ascii_lowercase()
+                ),
+                name: repo.clone(),
+                summary_zh: summary.clone(),
+                summary_en: summary,
+                category,
+                origin: MarketOrigin::GitHub,
+                homepage,
+                icon_hint: "github".to_string(),
+                icon_url: item.owner.avatar_url.filter(|u| !u.trim().is_empty()),
+                tags,
+                methods: vec![InstallMethod::GitHubRelease {
+                    owner,
+                    repo: repo.clone(),
+                    preferred_format: Some("AppImage".to_string()),
+                }],
+                detect_bin: Some(repo.to_ascii_lowercase()),
+                detect_flatpak: None,
+                stars: Some(item.stargazers_count),
+                featured_rank: None,
+            }
+        })
+        .collect();
+
+    Ok(apps)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_github_slugs_and_urls() {
+        assert_eq!(
+            parse_github_repo_input("obsidianmd/obsidian-releases"),
+            Some(("obsidianmd".into(), "obsidian-releases".into()))
+        );
+        assert_eq!(
+            parse_github_repo_input("https://github.com/neovim/neovim/"),
+            Some(("neovim".into(), "neovim".into()))
+        );
+        assert_eq!(
+            parse_github_repo_input("https://github.com/neovim/neovim.git"),
+            Some(("neovim".into(), "neovim".into()))
+        );
+        assert_eq!(
+            parse_github_repo_input("https://github.com/zed-industries/zed/releases/tag/v0.180.0"),
+            Some(("zed-industries".into(), "zed".into()))
+        );
+        assert_eq!(
+            parse_github_repo_input("git@github.com:BurntSushi/ripgrep.git"),
+            Some(("BurntSushi".into(), "ripgrep".into()))
+        );
+        assert_eq!(parse_github_repo_input(""), None);
+        assert_eq!(parse_github_repo_input("only-one-segment"), None);
+        assert_eq!(
+            parse_github_repo_input("https://gitlab.com/owner/repo"),
+            None
+        );
+    }
+
+    #[test]
+    fn rejects_non_linux_and_checksum_assets() {
+        let bad = [
+            "App-1.0-x64.exe",
+            "App-1.0.msi",
+            "App-1.0-arm64.dmg",
+            "App-1.0.pkg",
+            "App-1.0-darwin-x86_64.tar.gz",
+            "App-1.0-macos-universal.tar.gz",
+            "App-1.0-windows-x64.zip",
+            "App-1.0-win64.zip",
+            "App-1.0-x86_64.AppImage.sha256",
+            "App-1.0-x86_64.AppImage.sig",
+            "App-1.0-x86_64.AppImage.asc",
+            "App-1.0-x86_64.AppImage.zsync",
+            "App-1.0-source.tar.gz",
+            "App-1.0-src.tar.xz",
+        ];
+        for name in bad {
+            assert_eq!(
+                score_github_asset(name, CpuArch::X86_64, PkgManager::Apt, None),
+                None,
+                "expected {name} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn enforces_strict_cpu_arch_matching() {
+        // x86_64 rejects arm64/aarch64/riscv/i386
+        assert_eq!(
+            score_github_asset(
+                "CoolApp-1.2.0-arm64.AppImage",
+                CpuArch::X86_64,
+                PkgManager::Apt,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            score_github_asset(
+                "CoolApp-1.2.0-aarch64.deb",
+                CpuArch::X86_64,
+                PkgManager::Apt,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            score_github_asset(
+                "CoolApp-1.2.0-i686.AppImage",
+                CpuArch::X86_64,
+                PkgManager::Apt,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            score_github_asset(
+                "CoolApp-1.2.0-riscv64.tar.gz",
+                CpuArch::X86_64,
+                PkgManager::Apt,
+                None
+            ),
+            None
+        );
+
+        // aarch64 REQUIRES arm64/aarch64 and rejects x86_64/untagged
+        assert_eq!(
+            score_github_asset(
+                "CoolApp-1.2.0-x86_64.AppImage",
+                CpuArch::Aarch64,
+                PkgManager::Apt,
+                None
+            ),
+            None
+        );
+        assert_eq!(
+            score_github_asset(
+                "CoolApp-1.2.0.AppImage",
+                CpuArch::Aarch64,
+                PkgManager::Apt,
+                None
+            ),
+            None
+        );
+        let arm_ok = score_github_asset(
+            "CoolApp-1.2.0-aarch64.AppImage",
+            CpuArch::Aarch64,
+            PkgManager::Apt,
+            None,
+        );
+        assert!(arm_ok.is_some());
+        assert_eq!(arm_ok.unwrap().1, "AppImage");
+    }
+
+    #[test]
+    fn scores_appimage_vs_deb_and_preferred_format() {
+        let appimage = score_github_asset(
+            "Obsidian-1.7.7-x86_64.AppImage",
+            CpuArch::X86_64,
+            PkgManager::Apt,
+            None,
+        )
+        .unwrap();
+        let deb = score_github_asset(
+            "obsidian_1.7.7_amd64.deb",
+            CpuArch::X86_64,
+            PkgManager::Apt,
+            None,
+        )
+        .unwrap();
+        assert_eq!(appimage.1, "AppImage");
+        assert_eq!(deb.1, "deb");
+        assert!(appimage.0 > deb.0);
+
+        // When deb is explicitly preferred on Apt, deb wins.
+        let deb_pref = score_github_asset(
+            "obsidian_1.7.7_amd64.deb",
+            CpuArch::X86_64,
+            PkgManager::Apt,
+            Some("deb"),
+        )
+        .unwrap();
+        let appimage_non_pref = score_github_asset(
+            "Obsidian-1.7.7-x86_64.AppImage",
+            CpuArch::X86_64,
+            PkgManager::Apt,
+            Some("deb"),
+        )
+        .unwrap();
+        assert!(deb_pref.0 > appimage_non_pref.0);
+
+        // On Dnf, rpm beats deb.
+        let rpm_dnf = score_github_asset(
+            "tool-1.0.x86_64.rpm",
+            CpuArch::X86_64,
+            PkgManager::Dnf,
+            None,
+        )
+        .unwrap();
+        let deb_dnf =
+            score_github_asset("tool_1.0_amd64.deb", CpuArch::X86_64, PkgManager::Dnf, None)
+                .unwrap();
+        assert!(rpm_dnf.0 > deb_dnf.0);
+    }
+}

@@ -11,6 +11,7 @@ readme = "../README.md"
 coolview-core.workspace = true
 coolview-view-logic.workspace = true
 coolview-app.workspace = true
+coolview-market.workspace = true
 gpui-kit.workspace = true
 anyhow.workspace = true
 clap.workspace = true

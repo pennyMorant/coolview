@@ -177,6 +177,8 @@ pub struct AppSettings {
     pub mcp_enabled: bool,
     pub auto_check_updates: bool,
     pub update_channel: UpdateChannel,
+    #[serde(default)]
+    pub github_token: Option<String>,
 }
 
 impl Default for AppSettings {
@@ -192,6 +194,7 @@ impl Default for AppSettings {
             mcp_enabled: true,
             auto_check_updates: true,
             update_channel: UpdateChannel::default_for_build(),
+            github_token: None,
         }
     }
 }
@@ -288,6 +291,7 @@ mod tests {
                 mcp_enabled: false,
                 auto_check_updates: false,
                 update_channel: channel,
+                github_token: None,
             };
 
             original.save_to(&file).expect("save should succeed");
@@ -328,6 +332,7 @@ mcp_enabled = true
         assert!(parsed.auto_check_updates);
         assert_eq!(parsed.update_channel, UpdateChannel::default_for_build());
         assert_eq!(parsed.chart_refresh_mode, ChartRefreshMode::Eco1Hz);
+        assert_eq!(parsed.github_token, None);
     }
 
     #[test]

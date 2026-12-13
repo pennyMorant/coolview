@@ -4,6 +4,7 @@ members = [
     "crates/coolview-core",
     "crates/coolview-view-logic",
     "crates/coolview-app",
+    "crates/coolview-market",
     "src-gpui",
 ]
 
@@ -31,3 +32,4 @@ gpui-kit = "0.13.0"
 coolview-core = { path = "crates/coolview-core" }
 coolview-view-logic = { path = "crates/coolview-view-logic" }
 coolview-app = { path = "crates/coolview-app" }
+coolview-market = { path = "crates/coolview-market" }

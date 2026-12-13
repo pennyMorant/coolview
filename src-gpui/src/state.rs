@@ -11,6 +11,13 @@ use coolview_core::model::{
     FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
     ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
 };
+use coolview_market::{
+    CancelHandle, EnvItemStatus, HostCapabilities, InstallMethod, ManagedAppRecord, MarketApp,
+    MarketCategory, MarketOrigin, MarketTask, TaskPhase, curated_catalog, detect_host_capabilities,
+    load_managed_apps, parse_github_repo_input, preview_install_command, probe_all_environments,
+    resolve_github_latest_release, run_env_setup_streaming, run_market_install_streaming,
+    search_flathub, search_github_apps,
+};
 use coolview_view_logic::MetricKind;
 use gpui_kit::{Context, Entity};
 
@@ -44,6 +51,22 @@ pub struct TelemetryState {
     pub apps_cache: Vec<InstalledApp>,
     pub apps_loading: bool,
     pub last_uninstall_result: Option<UninstallResult>,
+
+    // Lazy App Center & Environment Manager state (zero work until ActivePage::Apps is opened)
+    pub market_caps: Option<HostCapabilities>,
+    pub market_catalog: Vec<MarketApp>,
+    pub market_flathub_results: Vec<MarketApp>,
+    pub market_flathub_loading: bool,
+    pub market_github_results: Vec<MarketApp>,
+    pub market_github_loading: bool,
+    pub market_github_error: Option<String>,
+    pub market_managed_apps: Vec<ManagedAppRecord>,
+    pub env_items: Vec<EnvItemStatus>,
+    pub env_loading: bool,
+    pub market_tasks: Vec<MarketTask>,
+    market_cancels: HashMap<u64, CancelHandle>,
+    next_market_task_id: u64,
+
     pub update_status: UpdateStatus,
     pub status_message: Option<String>,
 }
@@ -83,6 +106,19 @@ impl TelemetryState {
             apps_cache: Vec::new(),
             apps_loading: false,
             last_uninstall_result: None,
+            market_caps: None,
+            market_catalog: Vec::new(),
+            market_flathub_results: Vec::new(),
+            market_flathub_loading: false,
+            market_github_results: Vec::new(),
+            market_github_loading: false,
+            market_github_error: None,
+            market_managed_apps: Vec::new(),
+            env_items: Vec::new(),
+            env_loading: false,
+            market_tasks: Vec::new(),
+            market_cancels: HashMap::new(),
+            next_market_task_id: 1,
             update_status: initial_update_status,
             status_message: None,
         };
@@ -224,8 +260,11 @@ impl TelemetryState {
         match page {
             ActivePage::Services => self.refresh_services(),
             ActivePage::Diagnostics => self.refresh_sockets(),
-            ActivePage::Apps if self.apps_cache.is_empty() && !self.apps_loading => {
-                self.refresh_apps_async(cx);
+            ActivePage::Apps => {
+                self.ensure_market_initialized(cx);
+                if self.apps_cache.is_empty() && !self.apps_loading {
+                    self.refresh_apps_async(cx);
+                }
             }
             _ => {}
         }
@@ -290,6 +329,376 @@ impl TelemetryState {
 
     pub fn clear_uninstall_result(&mut self, cx: &mut Context<Self>) {
         if self.last_uninstall_result.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// Lazily initializes the curated 56-app catalog, managed AppImage records,
+    /// host distro capabilities, and 25 environment probes when App Center is first opened.
+    pub fn ensure_market_initialized(&mut self, cx: &mut Context<Self>) {
+        if self.market_catalog.is_empty() {
+            self.market_catalog = curated_catalog();
+        }
+        if self.market_managed_apps.is_empty() {
+            self.market_managed_apps = load_managed_apps();
+        }
+        if self.market_caps.is_none() && !self.env_loading {
+            self.refresh_env_items_async(cx);
+        }
+    }
+
+    pub fn refresh_env_items_async(&mut self, cx: &mut Context<Self>) {
+        if self.env_loading {
+            return;
+        }
+        self.env_loading = true;
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let (caps, items, managed) = cx
+                .background_executor()
+                .spawn(async move {
+                    let caps = detect_host_capabilities();
+                    let items = probe_all_environments(&caps);
+                    let managed = load_managed_apps();
+                    (caps, items, managed)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.market_caps = Some(caps);
+                state.env_items = items;
+                state.market_managed_apps = managed;
+                state.env_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn search_flathub_async(&mut self, query: String, cx: &mut Context<Self>) {
+        let trimmed = query.trim().to_string();
+        if trimmed.len() < 2 {
+            self.market_flathub_results.clear();
+            self.market_flathub_loading = false;
+            cx.notify();
+            return;
+        }
+        self.market_flathub_loading = true;
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let results = cx
+                .background_executor()
+                .spawn(async move { search_flathub(&trimmed).unwrap_or_default() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.market_flathub_results = results;
+                state.market_flathub_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn search_github_apps_async(&mut self, query: String, cx: &mut Context<Self>) {
+        let trimmed = query.trim().to_string();
+        if trimmed.is_empty() {
+            self.market_github_results.clear();
+            self.market_github_error = None;
+            self.market_github_loading = false;
+            cx.notify();
+            return;
+        }
+        let token = self.hub.settings().github_token.clone();
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        self.market_github_loading = true;
+        self.market_github_error = None;
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let res: Result<Vec<MarketApp>, String> = cx
+                .background_executor()
+                .spawn(async move {
+                    if let Some((owner, repo)) = parse_github_repo_input(&trimmed) {
+                        let resolved = resolve_github_latest_release(
+                            &owner,
+                            &repo,
+                            caps.arch,
+                            caps.pkg_manager,
+                            None,
+                            token.as_deref(),
+                        )?;
+                        let app = MarketApp {
+                            id: format!(
+                                "github:{}/{}",
+                                owner.to_ascii_lowercase(),
+                                repo.to_ascii_lowercase()
+                            ),
+                            name: repo.clone(),
+                            summary_zh: format!(
+                                "GitHub 开源发布 {} · {} ({:.1} MB)",
+                                resolved.tag_name,
+                                resolved.asset_name,
+                                resolved.size_bytes as f64 / (1024.0 * 1024.0)
+                            ),
+                            summary_en: format!(
+                                "GitHub Release {} · {} ({:.1} MB)",
+                                resolved.tag_name,
+                                resolved.asset_name,
+                                resolved.size_bytes as f64 / (1024.0 * 1024.0)
+                            ),
+                            category: MarketCategory::DevTools,
+                            origin: MarketOrigin::GitHub,
+                            homepage: resolved.release_url,
+                            icon_hint: repo.to_ascii_lowercase(),
+                            icon_url: None,
+                            tags: vec![owner.clone(), repo.clone(), resolved.format.clone()],
+                            methods: vec![InstallMethod::GitHubRelease {
+                                owner,
+                                repo,
+                                preferred_format: Some(resolved.format),
+                            }],
+                            detect_bin: None,
+                            detect_flatpak: None,
+                            stars: None,
+                            featured_rank: None,
+                        };
+                        Ok(vec![app])
+                    } else {
+                        search_github_apps(&trimmed, token.as_deref())
+                    }
+                })
+                .await;
+
+            let _ = this.update(cx, |state, cx| {
+                match res {
+                    Ok(apps) => {
+                        state.market_github_results = apps;
+                        state.market_github_error = None;
+                    }
+                    Err(err) => {
+                        state.market_github_results.clear();
+                        state.market_github_error = Some(err);
+                    }
+                }
+                state.market_github_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn start_market_install(
+        &mut self,
+        app: MarketApp,
+        method: InstallMethod,
+        cx: &mut Context<Self>,
+    ) {
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let token = self.hub.settings().github_token.clone();
+        let task_id = self.next_market_task_id;
+        self.next_market_task_id += 1;
+
+        let command_preview = preview_install_command(&app, &method, &caps);
+        let cancel = CancelHandle::new();
+        self.market_cancels.insert(task_id, cancel.clone());
+        self.market_tasks.insert(
+            0,
+            MarketTask {
+                task_id,
+                title: app.name.clone(),
+                command_preview,
+                phase: TaskPhase::Running,
+                log_lines: vec![format!("→ Preparing installation for {}...", app.name)],
+            },
+        );
+        if self.market_tasks.len() > 20 {
+            self.market_tasks.truncate(20);
+        }
+
+        let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let hub = self.hub.clone();
+
+        // Forward live streaming log lines into GPUI state.
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            while let Some(line) = log_rx.recv().await {
+                let updated = this.update(cx, |state, cx| {
+                    if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
+                    {
+                        task.log_lines.push(line);
+                        if task.log_lines.len() > 120 {
+                            let excess = task.log_lines.len() - 120;
+                            task.log_lines.drain(0..excess);
+                        }
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let cancel_for_bg = cancel.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = run_market_install_streaming(
+                        &app,
+                        &method,
+                        &caps,
+                        token.as_deref(),
+                        &cancel_for_bg,
+                        |line| {
+                            let _ = log_tx.send(line);
+                        },
+                    );
+                    let managed = load_managed_apps();
+                    let installed = if res.is_ok() {
+                        Some(hub.list_installed_apps())
+                    } else {
+                        None
+                    };
+                    (res, managed, installed)
+                })
+                .await;
+
+            let (res, managed, installed) = result;
+            let _ = this.update(cx, |state, cx| {
+                state.market_cancels.remove(&task_id);
+                state.market_managed_apps = managed;
+                if let Some(list) = installed {
+                    state.apps_cache = list;
+                }
+                if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                    match res {
+                        Ok(summary) => {
+                            task.phase = TaskPhase::Succeeded;
+                            task.log_lines.push(format!("✓ {summary}"));
+                        }
+                        Err(err) => {
+                            task.phase = if cancel.is_cancelled() {
+                                TaskPhase::Cancelled
+                            } else {
+                                TaskPhase::Failed
+                            };
+                            task.log_lines.push(format!("✕ {err}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn start_env_setup(
+        &mut self,
+        env_id: String,
+        title: String,
+        command_preview: String,
+        cx: &mut Context<Self>,
+    ) {
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let task_id = self.next_market_task_id;
+        self.next_market_task_id += 1;
+
+        let cancel = CancelHandle::new();
+        self.market_cancels.insert(task_id, cancel.clone());
+        self.market_tasks.insert(
+            0,
+            MarketTask {
+                task_id,
+                title: title.clone(),
+                command_preview,
+                phase: TaskPhase::Running,
+                log_lines: vec![format!("→ Starting setup: {title}...")],
+            },
+        );
+        if self.market_tasks.len() > 20 {
+            self.market_tasks.truncate(20);
+        }
+
+        let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            while let Some(line) = log_rx.recv().await {
+                let updated = this.update(cx, |state, cx| {
+                    if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
+                    {
+                        task.log_lines.push(line);
+                        if task.log_lines.len() > 120 {
+                            let excess = task.log_lines.len() - 120;
+                            task.log_lines.drain(0..excess);
+                        }
+                        cx.notify();
+                    }
+                });
+                if updated.is_err() {
+                    break;
+                }
+            }
+        })
+        .detach();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let cancel_for_bg = cancel.clone();
+            let (res, new_caps, new_env_items) = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = run_env_setup_streaming(&env_id, &caps, &cancel_for_bg, |line| {
+                        let _ = log_tx.send(line);
+                    });
+                    let refreshed_caps = detect_host_capabilities();
+                    let refreshed_items = probe_all_environments(&refreshed_caps);
+                    (res, refreshed_caps, refreshed_items)
+                })
+                .await;
+
+            let _ = this.update(cx, |state, cx| {
+                state.market_cancels.remove(&task_id);
+                state.market_caps = Some(new_caps);
+                state.env_items = new_env_items;
+                if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                    match res {
+                        Ok(summary) => {
+                            task.phase = TaskPhase::Succeeded;
+                            task.log_lines.push(format!("✓ {summary}"));
+                        }
+                        Err(err) => {
+                            task.phase = if cancel.is_cancelled() {
+                                TaskPhase::Cancelled
+                            } else {
+                                TaskPhase::Failed
+                            };
+                            task.log_lines.push(format!("✕ {err}"));
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    pub fn cancel_market_task(&mut self, task_id: u64, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.market_cancels.get(&task_id) {
+            cancel.cancel();
+            if let Some(task) = self.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                task.log_lines
+                    .push("⏹ Cancellation requested...".to_string());
+            }
             cx.notify();
         }
     }
