@@ -40,6 +40,10 @@ gpui_kit::assets::icon_assets!(
         Gauge,
         Bot,
         CircleArrowUp,
+        Box,
+        Terminal,
+        ChevronRight,
+        ChevronDown,
     ]
 );
 
@@ -204,6 +208,10 @@ mod tests {
             IconName::Gauge,
             IconName::Bot,
             IconName::CircleArrowUp,
+            IconName::Box,
+            IconName::Terminal,
+            IconName::ChevronRight,
+            IconName::ChevronDown,
         ];
         for icon in required {
             let path = icon.path();

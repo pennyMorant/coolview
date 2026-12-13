@@ -16,7 +16,7 @@ use coolview_view_logic::{
 use gpui_kit::{
     Animation, AnimationExt, AnyElement, Context, FontWeight, Hsla, InteractiveElement,
     IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, px, relative,
+    StatefulInteractiveElement, Styled, Window, assets::IconName, div, img, px, relative,
 };
 
 use crate::app_icons::resolve_process_icon;
@@ -359,44 +359,66 @@ impl ProcessesView {
         }
 
         let radius = (size_px * 0.30).clamp(6.0, 10.0);
-        let font_sz = (size_px * 0.44).clamp(9.5, 13.0);
-        let (bg, fg, glyph): (Hsla, Hsla, SharedString) = match origin {
-            ProcessOrigin::SystemDaemon | ProcessOrigin::UserService { .. } => (
-                theme.surface_high,
-                theme.text_secondary,
-                SharedString::from("⚙"),
-            ),
-            ProcessOrigin::Container { .. } => {
-                (theme.net_cyan_fill, theme.net_cyan, SharedString::from("⬡"))
-            }
-            ProcessOrigin::CliProcess => (
-                theme.surface_high,
-                theme.text_secondary,
-                SharedString::from(">_"),
-            ),
+        let icon_sz = (size_px * 0.58).clamp(11.0, 15.0);
+        let font_sz = (size_px * 0.44).clamp(10.0, 13.0);
+
+        match origin {
+            ProcessOrigin::SystemDaemon | ProcessOrigin::UserService { .. } => div()
+                .w(px(size_px))
+                .h(px(size_px))
+                .flex_shrink_0()
+                .rounded(px(radius))
+                .bg(theme.surface_high)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(icon_sz))
+                .text_color(theme.text_secondary)
+                .child(IconName::ServerCog)
+                .into_any_element(),
+            ProcessOrigin::Container { .. } => div()
+                .w(px(size_px))
+                .h(px(size_px))
+                .flex_shrink_0()
+                .rounded(px(radius))
+                .bg(theme.net_cyan_fill)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(icon_sz))
+                .text_color(theme.net_cyan)
+                .child(IconName::Box)
+                .into_any_element(),
+            ProcessOrigin::CliProcess => div()
+                .w(px(size_px))
+                .h(px(size_px))
+                .flex_shrink_0()
+                .rounded(px(radius))
+                .bg(theme.surface_high)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(icon_sz))
+                .text_color(theme.text_secondary)
+                .child(IconName::Terminal)
+                .into_any_element(),
             ProcessOrigin::DesktopApp { .. }
             | ProcessOrigin::Flatpak { .. }
-            | ProcessOrigin::Snap { .. } => (
-                theme.avatar_color(display_name),
-                gpui_kit::hsla(0.0, 0.0, 1.0, 0.96),
-                SharedString::from(initials.to_string()),
-            ),
-        };
-
-        div()
-            .w(px(size_px))
-            .h(px(size_px))
-            .flex_shrink_0()
-            .rounded(px(radius))
-            .bg(bg)
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(font_sz))
-            .font_weight(FontWeight::BOLD)
-            .text_color(fg)
-            .child(glyph)
-            .into_any_element()
+            | ProcessOrigin::Snap { .. } => div()
+                .w(px(size_px))
+                .h(px(size_px))
+                .flex_shrink_0()
+                .rounded(px(radius))
+                .bg(theme.avatar_color(display_name))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(font_sz))
+                .font_weight(FontWeight::BOLD)
+                .text_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.96))
+                .child(SharedString::from(initials.to_string()))
+                .into_any_element(),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -423,8 +445,8 @@ impl ProcessesView {
             .min_w_0()
             .h(px(card_h))
             .px(px(pad_x))
-            .pt(px(9.0))
-            .pb(px(6.0))
+            .pt(px(10.0))
+            .pb(px(7.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.surface_container)
             .cursor_pointer()
@@ -978,13 +1000,18 @@ impl ProcessesView {
                         if !active {
                             seg = seg.hover(move |s| s.bg(row_hover));
                         }
-                        seg.child(if active {
-                            format!("✓ {label}")
-                        } else {
-                            label.to_string()
-                        })
+                        seg.child(label)
                     }),
             );
+
+        let divider = || {
+            div()
+                .w(px(1.0))
+                .h(px(16.0))
+                .mx(px(2.0))
+                .bg(theme.border_subtle)
+                .flex_shrink_0()
+        };
 
         let mut left_controls = div()
             .flex()
@@ -992,7 +1019,8 @@ impl ProcessesView {
             .flex_wrap()
             .items_center()
             .gap(px(6.0))
-            .child(mode_segmented);
+            .child(mode_segmented)
+            .child(divider());
 
         for (idx, (scope, label)) in scope_filters.into_iter().enumerate() {
             let active = current_scope == scope;
@@ -1028,12 +1056,10 @@ impl ProcessesView {
             if !active {
                 chip = chip.hover(move |s| s.bg(hover_bg));
             }
-            left_controls = left_controls.child(chip.child(if active {
-                format!("✓ {label}")
-            } else {
-                label.to_string()
-            }));
+            left_controls = left_controls.child(chip.child(label));
         }
+
+        left_controls = left_controls.child(divider());
 
         // Expand All / Collapse All pill for hierarchical views
         if matches!(
@@ -1113,9 +1139,13 @@ impl ProcessesView {
                     this.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
                 }))
                 .child(if menu_frozen {
-                    t(lang, "❄ 右键锁定", "❄ Menu Locked")
+                    t(lang, "右键锁定", "Menu Locked")
+                } else if is_frozen {
+                    t(lang, "已冻结行序", "Order Frozen")
+                } else if self.list_hovered {
+                    t(lang, "悬停稳态", "Hover Locked")
                 } else {
-                    t(lang, "❄ 冻结行序", "❄ Freeze Order")
+                    t(lang, "冻结行序", "Freeze Order")
                 }),
         );
 
@@ -1150,7 +1180,7 @@ impl ProcessesView {
                         this.studio_collapsed = !this.studio_collapsed;
                         cx.notify();
                     }))
-                    .child(t(lang, "◫ 聚光灯边栏", "◫ Spotlight")),
+                    .child(t(lang, "详情边栏", "Inspector")),
             );
         }
 
@@ -1207,6 +1237,14 @@ impl ProcessesView {
             }
         };
 
+        let sort_color = |col: ProcessSortColumn| -> Hsla {
+            if self.query.sort_by == col {
+                theme.accent
+            } else {
+                theme.text_muted
+            }
+        };
+
         let mut header = div()
             .h(px(30.0))
             .flex_shrink_0()
@@ -1227,6 +1265,7 @@ impl ProcessesView {
                     .min_w_0()
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .text_color(sort_color(ProcessSortColumn::Name))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sort(ProcessSortColumn::Name, cx);
                     }))
@@ -1241,10 +1280,13 @@ impl ProcessesView {
             header = header.child(
                 div()
                     .id("sort-pid")
-                    .w(px(60.0))
+                    .w(px(62.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .text_color(sort_color(ProcessSortColumn::Pid))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sort(ProcessSortColumn::Pid, cx);
                     }))
@@ -1287,8 +1329,11 @@ impl ProcessesView {
                     .id("sort-cpu")
                     .w(px(cpu_w))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .text_color(sort_color(ProcessSortColumn::Cpu))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sort(ProcessSortColumn::Cpu, cx);
                     }))
@@ -1299,8 +1344,11 @@ impl ProcessesView {
                     .id("sort-mem")
                     .w(px(mem_w))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .text_color(sort_color(ProcessSortColumn::MemoryPrivate))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sort(ProcessSortColumn::MemoryPrivate, cx);
                     }))
@@ -1315,10 +1363,13 @@ impl ProcessesView {
             header = header.child(
                 div()
                     .id("sort-disk")
-                    .w(px(82.0))
+                    .w(px(84.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .text_color(sort_color(ProcessSortColumn::DiskIo))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sort(ProcessSortColumn::DiskIo, cx);
                     }))
@@ -1334,10 +1385,13 @@ impl ProcessesView {
             header = header.child(
                 div()
                     .id("sort-gpu")
-                    .w(px(56.0))
+                    .w(px(58.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .cursor_pointer()
                     .whitespace_nowrap()
+                    .text_color(sort_color(ProcessSortColumn::Gpu))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.toggle_sort(ProcessSortColumn::Gpu, cx);
                     }))
@@ -1348,8 +1402,10 @@ impl ProcessesView {
         if tier == TableTier::Xl {
             header = header.child(
                 div()
-                    .w(px(42.0))
+                    .w(px(46.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .whitespace_nowrap()
                     .child(t(lang, "线程", "Threads")),
             );
@@ -1388,6 +1444,13 @@ impl ProcessesView {
 
         let row_bg = if is_selected {
             theme.row_selected
+        } else if is_child_row {
+            gpui_kit::hsla(
+                theme.surface_container.h,
+                theme.surface_container.s,
+                theme.surface_container.l,
+                0.35,
+            )
         } else {
             gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
         };
@@ -1407,7 +1470,11 @@ impl ProcessesView {
             if has_children {
                 let row_key_for_toggle = row.row_key.clone();
                 let is_group = row.is_group;
-                let glyph = if row.is_expanded { "▾" } else { "▸" };
+                let chevron_icon = if row.is_expanded {
+                    IconName::ChevronDown
+                } else {
+                    IconName::ChevronRight
+                };
                 name_cell = name_cell.child(
                     div()
                         .id(("proc-chevron", idx))
@@ -1419,7 +1486,7 @@ impl ProcessesView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
-                        .text_size(px(11.0))
+                        .text_size(px(13.0))
                         .text_color(theme.text_secondary)
                         .hover(move |s| s.bg(chevron_hover_bg))
                         .on_mouse_down(MouseButton::Left, |_ev, _window, cx| {
@@ -1434,7 +1501,7 @@ impl ProcessesView {
                                 cx,
                             );
                         }))
-                        .child(glyph),
+                        .child(chevron_icon),
                 );
             } else if is_child_row {
                 name_cell = name_cell.child(
@@ -1445,9 +1512,13 @@ impl ProcessesView {
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(11.0))
-                        .text_color(theme.text_muted)
-                        .child("└"),
+                        .child(
+                            div()
+                                .w(px(2.0))
+                                .h(px(16.0))
+                                .rounded_full()
+                                .bg(theme.border_strong),
+                        ),
                 );
             } else {
                 name_cell = name_cell.child(div().w(px(20.0)).h(px(20.0)).flex_shrink_0());
@@ -1529,6 +1600,7 @@ impl ProcessesView {
 
         let mut row_el = div()
             .id(("proc-row", idx))
+            .relative()
             .h(px(37.0))
             .flex_shrink_0()
             .flex()
@@ -1562,14 +1634,30 @@ impl ProcessesView {
                         cx,
                     );
                 }),
-            )
-            .child(name_cell);
+            );
+
+        if is_selected {
+            row_el = row_el.child(
+                div()
+                    .absolute()
+                    .left(px(3.0))
+                    .top(px(8.5))
+                    .w(px(3.0))
+                    .h(px(20.0))
+                    .rounded_full()
+                    .bg(theme.accent),
+            );
+        }
+
+        row_el = row_el.child(name_cell);
 
         if matches!(tier, TableTier::Xl | TableTier::L) {
             row_el = row_el.child(
                 div()
-                    .w(px(60.0))
+                    .w(px(62.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .font_family(mono_font_family())
                     .text_size(px(12.0))
                     .text_color(theme.text_secondary)
@@ -1624,6 +1712,7 @@ impl ProcessesView {
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
+                    .items_end()
                     .gap(px(3.0))
                     .child(
                         div()
@@ -1647,6 +1736,7 @@ impl ProcessesView {
                     .flex_shrink_0()
                     .flex()
                     .flex_col()
+                    .items_end()
                     .gap(px(3.0))
                     .child(
                         div()
@@ -1668,8 +1758,10 @@ impl ProcessesView {
         if matches!(tier, TableTier::Xl | TableTier::L) {
             row_el = row_el.child(
                 div()
-                    .w(px(82.0))
+                    .w(px(84.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .font_family(mono_font_family())
                     .text_size(px(12.0))
                     .text_color(theme.text_secondary)
@@ -1681,8 +1773,10 @@ impl ProcessesView {
         if matches!(tier, TableTier::Xl | TableTier::L | TableTier::M) {
             row_el = row_el.child(
                 div()
-                    .w(px(56.0))
+                    .w(px(58.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .font_family(mono_font_family())
                     .text_size(px(12.0))
                     .text_color(if row.gpu_pct > 1.0 {
@@ -1698,8 +1792,10 @@ impl ProcessesView {
         if tier == TableTier::Xl {
             row_el = row_el.child(
                 div()
-                    .w(px(42.0))
+                    .w(px(46.0))
                     .flex_shrink_0()
+                    .flex()
+                    .justify_end()
                     .font_family(mono_font_family())
                     .text_size(px(12.0))
                     .text_color(theme.text_secondary)
