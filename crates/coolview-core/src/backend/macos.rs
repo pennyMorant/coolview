@@ -77,6 +77,15 @@ impl MacosBackend {
             memory_spec: None,
             memory_slots_total: None,
             memory_dimms: Vec::new(),
+            cpu_microcode: None,
+            cpu_scaling_driver: None,
+            cpu_epp: None,
+            cpu_boost_enabled: None,
+            vm_swappiness: None,
+            thp_mode: None,
+            tcp_congestion_control: None,
+            default_gateway: None,
+            dns_servers: Vec::new(),
         }
     }
 
@@ -158,6 +167,10 @@ impl MacosBackend {
             swap_total_bytes: 0,
             swap_used_bytes: 0,
             zram: None,
+            dirty_bytes: 0,
+            writeback_bytes: 0,
+            slab_bytes: 0,
+            anon_huge_pages_bytes: 0,
         }
     }
 
@@ -317,6 +330,12 @@ impl SystemBackend for MacosBackend {
             user_pct: total_cpu * 0.75,
             system_pct: total_cpu * 0.25,
             iowait_pct: 0.0,
+            softirq_pct: 0.0,
+            steal_pct: 0.0,
+            ctxt_per_sec: 0,
+            intr_per_sec: 0,
+            procs_running: 0,
+            procs_blocked: 0,
             avg_freq_mhz: 3200,
             temp_celsius: None,
             power_watts: None,

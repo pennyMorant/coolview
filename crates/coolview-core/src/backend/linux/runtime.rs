@@ -15,18 +15,23 @@ use crate::{
             gpu_nvml::NvmlProbe,
             hw_ids::{
                 LinuxHardwareCatalog, classify_and_sort_gpus, collapse_whitespace,
-                parent_whole_disk_name, read_cpu_cache_levels, read_cpu_features,
-                read_cpu_governor, read_cpu_max_freq_mhz, read_disk_hwmon_temp, read_dmi_bios_date,
-                read_dmi_bios_version, read_dmi_motherboard, read_gpu_hwmon_fan_rpm,
-                read_gpu_hwmon_power, read_gpu_hwmon_temp, read_interface_ipv4_map,
-                read_memory_details, read_pcie_link,
+                parent_whole_disk_name, read_cpu_boost_enabled, read_cpu_cache_levels,
+                read_cpu_epp, read_cpu_features, read_cpu_governor, read_cpu_max_freq_mhz,
+                read_cpu_microcode, read_cpu_scaling_driver, read_disk_hwmon_temp,
+                read_dmi_bios_date, read_dmi_bios_version, read_dmi_motherboard,
+                read_gpu_hwmon_fan_rpm, read_gpu_hwmon_power, read_gpu_hwmon_temp,
+                read_gpu_rebar_enabled, read_interface_ip_details, read_interface_mtu,
+                read_memory_details, read_pcie_link, read_pcie_max_link,
+                read_tcp_congestion_control, read_thp_mode, read_vm_swappiness,
             },
             parsers::{
                 parse_cgroup_v2_origin, parse_desktop_entry, parse_proc_diskstats,
                 parse_proc_loadavg, parse_proc_locks, parse_proc_meminfo, parse_proc_net_dev,
-                parse_proc_net_sockets, parse_proc_pid_io, parse_proc_pid_maps_paths,
-                parse_proc_pid_stat, parse_proc_pid_statm, parse_proc_stat, parse_proc_uptime,
-                parse_psi_file, parse_smaps_rollup, parse_zram_mm_stat,
+                parse_proc_net_route_gateway, parse_proc_net_sockets, parse_proc_net_wireless,
+                parse_proc_pid_io, parse_proc_pid_maps_paths, parse_proc_pid_stat,
+                parse_proc_pid_statm, parse_proc_stat_indexed, parse_proc_stat_kernel_counters,
+                parse_proc_uptime, parse_psi_file, parse_resolv_conf_dns, parse_smaps_rollup,
+                parse_zram_mm_stat,
             },
             static_cache::{ProcessStaticCache, ProcessStaticMeta},
         },
@@ -145,6 +150,12 @@ impl LinuxBackend {
 
         let (cpu_l1_cache_bytes, cpu_l2_cache_bytes, cpu_l3_cache_bytes) = read_cpu_cache_levels();
         let (memory_spec, memory_slots_total, memory_dimms) = read_memory_details();
+        let default_gateway = fs::read_to_string("/proc/net/route")
+            .ok()
+            .and_then(|s| parse_proc_net_route_gateway(&s));
+        let dns_servers = fs::read_to_string("/etc/resolv.conf")
+            .map(|s| parse_resolv_conf_dns(&s))
+            .unwrap_or_default();
 
         Ok(HostStaticInfo {
             hostname,
@@ -169,6 +180,15 @@ impl LinuxBackend {
             memory_spec,
             memory_slots_total,
             memory_dimms,
+            cpu_microcode: read_cpu_microcode(),
+            cpu_scaling_driver: read_cpu_scaling_driver(),
+            cpu_epp: read_cpu_epp(),
+            cpu_boost_enabled: read_cpu_boost_enabled(),
+            vm_swappiness: read_vm_swappiness(),
+            thp_mode: read_thp_mode(),
+            tcp_congestion_control: read_tcp_congestion_control(),
+            default_gateway,
+            dns_servers,
         })
     }
 
@@ -176,12 +196,19 @@ impl LinuxBackend {
         &mut self,
         sensors: &[SensorReading],
         refresh_freqs: bool,
+        elapsed_ms: u64,
     ) -> CoreResult<(CpuSnapshot, u64)> {
         let stat_text = fs::read_to_string("/proc/stat").map_err(|source| CoreError::Io {
             context: "/proc/stat".into(),
             source,
         })?;
-        let (total_ticks, core_ticks) = parse_proc_stat(&stat_text)?;
+        let (total_ticks, indexed_ticks) = parse_proc_stat_indexed(&stat_text)?;
+        let kernel_counters = parse_proc_stat_kernel_counters(&stat_text);
+        let (ctxt_per_sec, intr_per_sec) =
+            self.delta
+                .update_kernel_rates(kernel_counters.ctxt, kernel_counters.intr, elapsed_ms);
+        let cpu_ids: Vec<usize> = indexed_ticks.iter().map(|(id, _)| *id).collect();
+        let core_ticks: Vec<_> = indexed_ticks.into_iter().map(|(_, t)| t).collect();
         let (agg_pcts, core_pcts, total_delta_ticks) =
             self.delta.update_cpu(total_ticks, core_ticks);
 
@@ -193,9 +220,9 @@ impl LinuxBackend {
         if refresh_freqs || self.last_core_freqs.len() != core_count {
             self.last_core_freqs.clear();
             self.last_core_freqs.reserve(core_count);
-            for idx in 0..core_count {
+            for &cpu_id in &cpu_ids {
                 let freq_path = PathBuf::from(format!(
-                    "/sys/devices/system/cpu/cpu{idx}/cpufreq/scaling_cur_freq"
+                    "/sys/devices/system/cpu/cpu{cpu_id}/cpufreq/scaling_cur_freq"
                 ));
                 let freq_mhz = self
                     .read_into_scratch(&freq_path)
@@ -210,10 +237,11 @@ impl LinuxBackend {
         let cores: Vec<CpuCoreMetric> = core_pcts
             .into_iter()
             .enumerate()
-            .map(|(idx, usage_pct)| {
-                let freq_mhz = self.last_core_freqs.get(idx).copied().unwrap_or(0);
+            .map(|(pos, usage_pct)| {
+                let cpu_id = cpu_ids.get(pos).copied().unwrap_or(pos);
+                let freq_mhz = self.last_core_freqs.get(pos).copied().unwrap_or(0);
                 CpuCoreMetric {
-                    index: idx,
+                    index: cpu_id,
                     usage_pct,
                     freq_mhz,
                 }
@@ -255,6 +283,12 @@ impl LinuxBackend {
                 user_pct: agg_pcts.user_pct,
                 system_pct: agg_pcts.system_pct,
                 iowait_pct: agg_pcts.iowait_pct,
+                softirq_pct: agg_pcts.softirq_pct,
+                steal_pct: agg_pcts.steal_pct,
+                ctxt_per_sec,
+                intr_per_sec,
+                procs_running: kernel_counters.procs_running,
+                procs_blocked: kernel_counters.procs_blocked,
                 avg_freq_mhz,
                 temp_celsius,
                 power_watts,
@@ -471,6 +505,7 @@ impl LinuxBackend {
                 let kind = meta.kind.clone();
                 let total_bytes = meta.total_bytes;
                 let interface = meta.interface.clone();
+                let pcie_link = meta.pcie_link.clone();
                 let firmware_rev = meta.firmware_rev.clone();
                 let serial = meta.serial.clone();
                 let io_scheduler = meta.io_scheduler.clone();
@@ -494,6 +529,7 @@ impl LinuxBackend {
                     temp_celsius,
                     smart_health_pct: None,
                     interface,
+                    pcie_link,
                     firmware_rev,
                     serial,
                     io_scheduler,
@@ -515,11 +551,16 @@ impl LinuxBackend {
         let Ok(content) = fs::read_to_string("/proc/net/dev") else {
             return Vec::new();
         };
-        let ipv4_map = read_interface_ipv4_map();
+        let ip_details = read_interface_ip_details();
+        let wireless_map = fs::read_to_string("/proc/net/wireless")
+            .map(|s| parse_proc_net_wireless(&s))
+            .unwrap_or_default();
         parse_proc_net_dev(&content)
             .into_iter()
             .map(|(interface, counters)| {
-                let (rx_bps, tx_bps) = self.delta.update_net(&interface, counters, elapsed_ms);
+                let net_m = self
+                    .delta
+                    .update_net_metrics(&interface, counters, elapsed_ms);
                 let operstate = read_trimmed(&format!("/sys/class/net/{interface}/operstate"))
                     .unwrap_or_default();
                 let is_up = operstate == "up" || (interface == "lo" && operstate == "unknown");
@@ -527,18 +568,33 @@ impl LinuxBackend {
                     .and_then(|s| s.parse::<i32>().ok())
                     .filter(|&v| v > 0)
                     .map(|v| v as u32);
-                let ipv4 = ipv4_map.get(&interface).cloned();
+                let (ipv4, ipv4_cidr, ipv6) = ip_details
+                    .get(&interface)
+                    .cloned()
+                    .unwrap_or((None, None, None));
+                let mtu = read_interface_mtu(&interface);
+                let wifi_signal_dbm = wireless_map.get(&interface).copied();
                 let meta = self.hw_catalog.net_meta(&interface);
                 NetworkSnapshot {
                     interface,
                     model: meta.model.clone(),
                     is_virtual: meta.is_virtual,
-                    rx_bps,
-                    tx_bps,
+                    rx_bps: net_m.rx_bps,
+                    tx_bps: net_m.tx_bps,
                     is_up,
                     link_speed_mbps,
                     driver: meta.driver.clone(),
                     ipv4,
+                    ipv4_cidr,
+                    ipv6,
+                    mtu,
+                    rx_pps: net_m.rx_pps,
+                    tx_pps: net_m.tx_pps,
+                    rx_errors: counters.rx_errors,
+                    tx_errors: counters.tx_errors,
+                    rx_drops: counters.rx_drops,
+                    tx_drops: counters.tx_drops,
+                    wifi_signal_dbm,
                     mac_address: meta.mac_address.clone(),
                 }
             })
@@ -606,6 +662,8 @@ impl LinuxBackend {
 
             let fan_rpm = card.hwmon_dir.as_deref().and_then(read_gpu_hwmon_fan_rpm);
             let pcie_link = read_pcie_link(&card.dev_path);
+            let pcie_max_link = read_pcie_max_link(&card.dev_path);
+            let rebar_enabled = read_gpu_rebar_enabled(&card.dev_path);
 
             gpus.push(GpuSnapshot {
                 id: card.id.clone(),
@@ -619,6 +677,8 @@ impl LinuxBackend {
                 power_watts,
                 is_discrete: None,
                 pcie_link,
+                pcie_max_link,
+                rebar_enabled,
                 fan_rpm,
             });
         }
@@ -649,7 +709,7 @@ impl SystemBackend for LinuxBackend {
         let battery = self.last_battery.clone();
 
         let (cpu, total_cpu_delta_ticks) =
-            self.sample_cpu(&sensors, mask.sensors || mask.disks_and_net)?;
+            self.sample_cpu(&sensors, mask.sensors || mask.disks_and_net, elapsed_ms)?;
         let memory = Self::sample_memory()?;
         let psi = Self::sample_psi();
         let uptime_secs = fs::read_to_string("/proc/uptime")
@@ -1073,6 +1133,10 @@ fn read_cpu_topology() -> ResolvedCpuTopology {
     let smt_active = read_sysfs_smt_active(cpu_root);
 
     let sysfs = read_sysfs_cpu_topology_detailed(cpu_root);
+    let sysfs_single_thread_cores = sysfs
+        .as_ref()
+        .map(|s| s.single_thread_cores)
+        .unwrap_or(false);
     let mut physical = sysfs
         .as_ref()
         .map(|s| s.physical_cores)
@@ -1099,25 +1163,25 @@ fn read_cpu_topology() -> ResolvedCpuTopology {
             .unwrap_or(1);
     }
 
-    // Layer 2: Cross-check with `lscpu -p=CPU,CORE,SOCKET,L3` if sysfs missed, conflicts with SMT,
+    let brand_cores = parse_brand_core_count(&model);
+
+    // Layer 2: Cross-check with `lscpu -a -p=CPU,CORE,SOCKET,L3` if sysfs missed, conflicts with SMT,
     // or failed to separate multi-CCD L3 domains on a multi-CCD AMD processor.
     let amd_expected = infer_amd_ccd_topology(&model, physical.max(logical / 2));
     let missing_expected_ccds = amd_expected.is_some() && ccd_labels.len() < 2;
-    let suspicious = physical == 0
-        || (smt_active == Some(true) && (physical == logical || physical * 2 < logical))
-        || (smt_active == Some(false) && physical != logical)
-        || missing_expected_ccds;
+    let smt_mismatch = (smt_active == Some(true)
+        && !sysfs_single_thread_cores
+        && brand_cores != Some(physical)
+        && (physical == logical || physical * 2 < logical))
+        || (smt_active == Some(false) && physical != logical);
+    let suspicious = physical == 0 || smt_mismatch || missing_expected_ccds;
     if suspicious
         && let Some((lscpu_phys, lscpu_log, lscpu_map, lscpu_ccd_labels)) = query_lscpu_topology()
     {
         if lscpu_log > 0 {
             logical = logical.max(lscpu_log);
         }
-        if lscpu_phys > 0
-            && (physical == 0
-                || (smt_active == Some(true) && (physical == logical || physical * 2 < logical))
-                || (smt_active == Some(false) && physical != logical))
-        {
+        if lscpu_phys > 0 && (physical == 0 || (smt_mismatch && lscpu_phys >= physical)) {
             physical = lscpu_phys;
             if core_map.len() != physical && !lscpu_map.is_empty() {
                 core_map = lscpu_map.clone();
@@ -1136,15 +1200,24 @@ fn read_cpu_topology() -> ResolvedCpuTopology {
     }
 
     // Layer 3: Cross-check with `/sys/devices/system/cpu/smt/active` & CPUID brand `"N-Core"`.
+    // Never halve `physical` when sysfs already confirmed 1 thread per core (e.g. SMT disabled or
+    // 16-vCPU VM) or when `physical` already matches the explicit CPUID brand core count (`16-Core`).
     if smt_active == Some(false) && logical > 0 {
         physical = logical;
-    } else if smt_active == Some(true) && logical >= 2 && logical.is_multiple_of(2) {
+    } else if smt_active == Some(true)
+        && logical >= 2
+        && logical.is_multiple_of(2)
+        && !sysfs_single_thread_cores
+    {
         let half = logical / 2;
-        if let Some(brand_cores) = parse_brand_core_count(&model)
-            && brand_cores == half
-            && physical != brand_cores
-        {
-            physical = brand_cores;
+        if let Some(bc) = brand_cores {
+            if bc == half && physical != bc {
+                physical = bc;
+            } else if bc == physical && physical <= logical {
+                // Brand explicitly matches detected physical cores (e.g. 16C / 16T); keep it!
+            } else if physical == 0 || physical == logical || physical < half / 2 {
+                physical = half;
+            }
         } else if physical == 0 || physical == logical || physical < half / 2 {
             physical = half;
         }
@@ -1296,7 +1369,7 @@ fn parse_brand_core_count(model: &str) -> Option<usize> {
 fn parse_lscpu_parseable_topology(
     output: &str,
 ) -> Option<(usize, usize, Vec<CpuPhysicalCoreMap>, Vec<String>)> {
-    let mut groups: std::collections::BTreeMap<(usize, usize), Vec<usize>> =
+    let mut groups: std::collections::BTreeMap<(usize, String, usize), Vec<usize>> =
         std::collections::BTreeMap::new();
     let mut cpu_l3_id: HashMap<usize, String> = HashMap::new();
     let mut logical_ids: HashSet<usize> = HashSet::new();
@@ -1317,14 +1390,17 @@ fn parse_lscpu_parseable_topology(
             .next()
             .and_then(|s| s.trim().parse::<usize>().ok())
             .unwrap_or(0);
-        if let Some(l3_raw) = parts.next() {
-            let l3_trimmed = l3_raw.trim();
-            if !l3_trimmed.is_empty() && l3_trimmed != "-" {
-                cpu_l3_id.insert(cpu, l3_trimmed.to_string());
-            }
+        let l3_key = parts
+            .next()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != "-")
+            .map(ToString::to_string)
+            .unwrap_or_default();
+        if !l3_key.is_empty() {
+            cpu_l3_id.insert(cpu, l3_key.clone());
         }
         logical_ids.insert(cpu);
-        groups.entry((socket, core)).or_default().push(cpu);
+        groups.entry((socket, l3_key, core)).or_default().push(cpu);
     }
 
     if groups.is_empty() || logical_ids.is_empty() {
@@ -1399,24 +1475,22 @@ fn parse_lscpu_parseable_topology(
 }
 
 fn query_lscpu_topology() -> Option<(usize, usize, Vec<CpuPhysicalCoreMap>, Vec<String>)> {
-    if let Ok(out) = Command::new("lscpu").arg("-p=CPU,CORE,SOCKET,L3").output()
-        && out.status.success()
-    {
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        if let Some(parsed) = parse_lscpu_parseable_topology(&stdout) {
-            return Some(parsed);
+    for args in [
+        &["-a", "-p=CPU,CORE,SOCKET,L3"][..],
+        &["-p=CPU,CORE,SOCKET,L3"][..],
+        &["-a", "-p=CPU,CORE,SOCKET"][..],
+        &["-p=CPU,CORE,SOCKET"][..],
+    ] {
+        if let Ok(out) = Command::new("lscpu").args(args).output()
+            && out.status.success()
+        {
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            if let Some(parsed) = parse_lscpu_parseable_topology(&stdout) {
+                return Some(parsed);
+            }
         }
     }
-
-    let out = Command::new("lscpu")
-        .arg("-p=CPU,CORE,SOCKET")
-        .output()
-        .ok()?;
-    if !out.status.success() {
-        return None;
-    }
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    parse_lscpu_parseable_topology(&stdout)
+    None
 }
 
 fn synthesize_physical_core_map(physical: usize, logical: usize) -> Vec<CpuPhysicalCoreMap> {
@@ -1533,6 +1607,7 @@ struct SysfsCpuTopology {
     logical_cores: usize,
     physical_core_map: Vec<CpuPhysicalCoreMap>,
     ccd_labels: Vec<String>,
+    single_thread_cores: bool,
 }
 
 #[allow(dead_code)]
@@ -1688,7 +1763,14 @@ fn read_sysfs_cpu_topology_detailed(cpu_root: &Path) -> Option<SysfsCpuTopology>
         .ok()
         .map(|s| parse_cpu_list(&s).len())
         .unwrap_or(0);
-    let logical = logical_ids.len().max(online_count);
+    let present_cpus = fs::read_to_string(cpu_root.join("present"))
+        .ok()
+        .map(|s| parse_cpu_list(&s))
+        .unwrap_or_default();
+    let online_logical = logical_ids.len().max(online_count);
+    let logical = online_logical.max(present_cpus.len());
+    let single_thread_cores = !unique_core_lists.is_empty()
+        && unique_core_lists.iter().all(|siblings| siblings.len() == 1);
     let mut sorted_cores: Vec<Vec<usize>> = if !unique_core_lists.is_empty() {
         unique_core_lists.into_iter().collect()
     } else {
@@ -1702,7 +1784,21 @@ fn read_sysfs_cpu_topology_detailed(cpu_root: &Path) -> Option<SysfsCpuTopology>
             .collect()
     };
     sorted_cores.sort_by_key(|ts| ts.first().copied().unwrap_or(usize::MAX));
-    let physical = sorted_cores.len();
+    let mut physical = sorted_cores.len();
+
+    // If Linux has runtime-offlined CPUs (e.g. CCD 1 parked via `echo 0 > cpuN/online` so
+    // `present = 0-31` while `online = 0-7,16-23`), preserve true hardware core/thread counts
+    // rather than misreporting a 16C/32T dual-CCD CPU as 8C/16T.
+    if present_cpus.len() > online_logical
+        && online_logical > 0
+        && physical > 0
+        && online_logical.is_multiple_of(physical)
+    {
+        let threads_per_core = online_logical / physical;
+        if threads_per_core > 0 && present_cpus.len().is_multiple_of(threads_per_core) {
+            physical = present_cpus.len() / threads_per_core;
+        }
+    }
 
     if physical == 0 || logical == 0 {
         return None;
@@ -1798,6 +1894,7 @@ fn read_sysfs_cpu_topology_detailed(cpu_root: &Path) -> Option<SysfsCpuTopology>
         logical_cores: logical,
         physical_core_map,
         ccd_labels,
+        single_thread_cores,
     })
 }
 
@@ -2516,5 +2613,39 @@ mod tests {
         assert_eq!(labels_16c, vec!["CCD 0", "CCD 1"]);
         assert_eq!(collapsed_16c[7].ccd_index, 0);
         assert_eq!(collapsed_16c[8].ccd_index, 1);
+
+        // 4. `lscpu` where `CORE` repeats 0..7 across L3=0 and L3=1 must report 16C/32T, never 8C/32T.
+        let mut lscpu_repeat = String::from("# CPU,CORE,SOCKET,L3\n");
+        for core in 0..16_usize {
+            let core_id = core % 8;
+            let l3 = if core < 8 { 0 } else { 1 };
+            lscpu_repeat.push_str(&format!("{core},{core_id},0,{l3}\n"));
+            lscpu_repeat.push_str(&format!("{},{core_id},0,{l3}\n", core + 16));
+        }
+        let (p_rep, l_rep, map_rep, labels_rep) =
+            parse_lscpu_parseable_topology(&lscpu_repeat).expect("lscpu repeat core_id");
+        assert_eq!((p_rep, l_rep, map_rep.len()), (16, 32, 16));
+        assert_eq!(labels_rep, vec!["CCD 0", "CCD 1"]);
+
+        // 5. `sysfs` with `present=0-31` and CCD 1 runtime-offlined (`online=0-7,16-23`) still recovers 16C/32T.
+        let root_parked = std::env::temp_dir().join(format!("coolview-sysfs-parked-{nonce}"));
+        fs::create_dir_all(&root_parked).unwrap();
+        fs::write(root_parked.join("present"), "0-31\n").unwrap();
+        fs::write(root_parked.join("online"), "0-7,16-23\n").unwrap();
+        for cpu in (0..8_usize).chain(16..24_usize) {
+            let l1 = root_parked.join(format!("cpu{cpu}")).join("cache/index0");
+            fs::create_dir_all(&l1).unwrap();
+            let base = cpu % 16;
+            fs::write(l1.join("level"), "1\n").unwrap();
+            fs::write(
+                l1.join("shared_cpu_list"),
+                format!("{base},{}\n", base + 16),
+            )
+            .unwrap();
+        }
+        let topo_parked = read_sysfs_cpu_topology_detailed(&root_parked).expect("parked topo");
+        let _ = fs::remove_dir_all(&root_parked);
+        assert_eq!(topo_parked.physical_cores, 16);
+        assert_eq!(topo_parked.logical_cores, 32);
     }
 }

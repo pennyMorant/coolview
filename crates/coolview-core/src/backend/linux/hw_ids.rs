@@ -9,6 +9,7 @@ use std::fs;
 #[cfg(unix)]
 use std::path::{Path, PathBuf};
 
+use crate::backend::linux::parsers::parse_thp_enabled;
 use crate::model::{GpuSnapshot, MemoryDimmInfo};
 
 /// Normalizes a hex ID string (e.g. `"0x1002"`, `"7550"`, `"0xC0"`) into an integer.
@@ -436,6 +437,7 @@ pub struct CachedDiskMeta {
     pub total_bytes: u64,
     pub hwmon_temp_path: Option<PathBuf>,
     pub interface: Option<String>,
+    pub pcie_link: Option<String>,
     pub firmware_rev: Option<String>,
     pub serial: Option<String>,
     pub io_scheduler: Option<String>,
@@ -766,7 +768,7 @@ fn resolve_disk_meta(name: &str) -> CachedDiskMeta {
         .and_then(|s| s.parse::<u64>().ok())
         .map(|v| v > 0);
 
-    let (interface, firmware_rev) = if name.starts_with("nvme") {
+    let (interface, pcie_link, firmware_rev) = if name.starts_with("nvme") {
         let nvme_dev = block_dir.join("device");
         let firmware = read_trimmed_path(&nvme_dev.join("firmware_rev"))
             .map(|s| collapse_whitespace(&s))
@@ -787,22 +789,22 @@ fn resolve_disk_meta(name: &str) -> CachedDiskMeta {
                     None
                 })
             });
-        let iface = match pcie {
+        let iface = match &pcie {
             Some(link) => format!("NVMe · {link}"),
             None => "NVMe".to_string(),
         };
-        (Some(iface), firmware)
+        (Some(iface), pcie, firmware)
     } else if name.starts_with("sd") {
         let firmware = read_trimmed_path(&block_dir.join("device/rev"))
             .map(|s| collapse_whitespace(&s))
             .filter(|s| !s.is_empty());
-        (Some("SATA / SCSI".to_string()), firmware)
+        (Some("SATA / SCSI".to_string()), None, firmware)
     } else if name.starts_with("vd") {
-        (Some("VirtIO".to_string()), None)
+        (Some("VirtIO".to_string()), None, None)
     } else if name.starts_with("mmcblk") {
-        (Some("eMMC / SD".to_string()), None)
+        (Some("eMMC / SD".to_string()), None, None)
     } else {
-        (None, None)
+        (None, None, None)
     };
 
     CachedDiskMeta {
@@ -811,6 +813,7 @@ fn resolve_disk_meta(name: &str) -> CachedDiskMeta {
         total_bytes,
         hwmon_temp_path,
         interface,
+        pcie_link,
         firmware_rev,
         serial,
         io_scheduler,
@@ -994,6 +997,45 @@ pub fn read_pcie_link(dev_path: &Path) -> Option<String> {
     format_pcie_link(speed.as_deref(), width.as_deref())
 }
 
+/// Reads maximum supported PCIe link speed and width from a PCI sysfs device directory.
+#[cfg(unix)]
+pub fn read_pcie_max_link(dev_path: &Path) -> Option<String> {
+    let speed = read_trimmed_path(&dev_path.join("max_link_speed"));
+    let width = read_trimmed_path(&dev_path.join("max_link_width"));
+    format_pcie_link(speed.as_deref(), width.as_deref())
+}
+
+/// Detects Resizable BAR (ReBAR / SAM) status for AMD DRM GPUs via `mem_info_vis_vram_total`
+/// vs `mem_info_vram_total`.
+#[cfg(unix)]
+pub fn read_gpu_rebar_enabled(dev_path: &Path) -> Option<bool> {
+    const MIB_256: u64 = 256 * 1024 * 1024;
+    let vis_vram = read_trimmed_path(&dev_path.join("mem_info_vis_vram_total"))?
+        .parse::<u64>()
+        .ok()?;
+    let total_vram = read_trimmed_path(&dev_path.join("mem_info_vram_total"))?
+        .parse::<u64>()
+        .ok()?;
+    if total_vram == 0 {
+        return None;
+    }
+    if vis_vram >= total_vram && vis_vram > MIB_256 {
+        Some(true)
+    } else if vis_vram < total_vram {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// Reads the MTU for a network interface from `/sys/class/net/<iface>/mtu`.
+#[cfg(unix)]
+pub fn read_interface_mtu(iface: &str) -> Option<u32> {
+    read_trimmed_path(&PathBuf::from(format!("/sys/class/net/{iface}/mtu")))?
+        .parse::<u32>()
+        .ok()
+}
+
 /// Returns `true` if a GPU's name indicates integrated graphics (iGPU).
 pub fn is_integrated_gpu_name(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
@@ -1038,10 +1080,15 @@ pub fn classify_and_sort_gpus(gpus: &mut [GpuSnapshot]) {
     });
 }
 
-/// Reads active IPv4 addresses per network interface using POSIX `getifaddrs`.
+/// `(ipv4, ipv4_cidr, ipv6)` tuple resolved per network interface.
 #[cfg(unix)]
-pub fn read_interface_ipv4_map() -> HashMap<String, String> {
-    let mut result = HashMap::new();
+pub type InterfaceIpDetails = (Option<String>, Option<String>, Option<String>);
+
+/// Reads active IPv4, IPv4 CIDR, and IPv6 addresses per network interface using a single
+/// POSIX `getifaddrs` call. Prefers non-link-local IPv6 addresses over `fe80::`.
+#[cfg(unix)]
+pub fn read_interface_ip_details() -> HashMap<String, InterfaceIpDetails> {
+    let mut result: HashMap<String, InterfaceIpDetails> = HashMap::new();
     let mut ifap: *mut libc::ifaddrs = std::ptr::null_mut();
     if unsafe { libc::getifaddrs(&mut ifap) } != 0 || ifap.is_null() {
         return result;
@@ -1058,7 +1105,33 @@ pub fn read_interface_ipv4_map() -> HashMap<String, String> {
                     .into_owned();
                 let sin = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in) };
                 let ip = std::net::Ipv4Addr::from(sin.sin_addr.s_addr.to_ne_bytes());
-                result.entry(name).or_insert_with(|| ip.to_string());
+                let cidr = if !ifa.ifa_netmask.is_null() {
+                    let mask_sin = unsafe { &*(ifa.ifa_netmask as *const libc::sockaddr_in) };
+                    let prefix = mask_sin.sin_addr.s_addr.count_ones();
+                    Some(format!("{ip}/{prefix}"))
+                } else {
+                    None
+                };
+                let entry = result.entry(name).or_insert((None, None, None));
+                if entry.0.is_none() {
+                    entry.0 = Some(ip.to_string());
+                    entry.1 = cidr;
+                }
+            } else if family == libc::AF_INET6 {
+                let name = unsafe { std::ffi::CStr::from_ptr(ifa.ifa_name) }
+                    .to_string_lossy()
+                    .into_owned();
+                let sin6 = unsafe { &*(ifa.ifa_addr as *const libc::sockaddr_in6) };
+                let ip6 = std::net::Ipv6Addr::from(sin6.sin6_addr.s6_addr);
+                let is_link_local = (ip6.segments()[0] & 0xffc0) == 0xfe80;
+                let entry = result.entry(name).or_insert((None, None, None));
+                let should_replace = match entry.2.as_deref() {
+                    None => true,
+                    Some(existing) => existing.starts_with("fe80:") && !is_link_local,
+                };
+                if should_replace {
+                    entry.2 = Some(ip6.to_string());
+                }
             }
         }
         cur = ifa.ifa_next;
@@ -1068,6 +1141,15 @@ pub fn read_interface_ipv4_map() -> HashMap<String, String> {
         libc::freeifaddrs(ifap);
     }
     result
+}
+
+/// Reads active IPv4 addresses per network interface using POSIX `getifaddrs`.
+#[cfg(unix)]
+pub fn read_interface_ipv4_map() -> HashMap<String, String> {
+    read_interface_ip_details()
+        .into_iter()
+        .filter_map(|(iface, (ipv4, _, _))| ipv4.map(|ip| (iface, ip)))
+        .collect()
 }
 
 /// Reads temperature in °C from a block device's cached `hwmon` `temp1_input` file.
@@ -1166,6 +1248,77 @@ pub fn read_cpu_governor() -> Option<String> {
     read_trimmed_path(Path::new(
         "/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor",
     ))
+}
+
+/// Extracts CPU microcode revision from `/proc/cpuinfo` (`microcode : 0x...`).
+pub fn parse_cpuinfo_microcode(content: &str) -> Option<String> {
+    for line in content.lines() {
+        let Some((key, val)) = line.split_once(':') else {
+            continue;
+        };
+        if key.trim() == "microcode" {
+            let trimmed = val.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Reads CPU microcode revision from `/proc/cpuinfo`.
+#[cfg(unix)]
+pub fn read_cpu_microcode() -> Option<String> {
+    fs::read_to_string("/proc/cpuinfo")
+        .ok()
+        .and_then(|s| parse_cpuinfo_microcode(&s))
+}
+
+/// Reads the CPU frequency scaling driver from `cpu0/cpufreq/scaling_driver`.
+#[cfg(unix)]
+pub fn read_cpu_scaling_driver() -> Option<String> {
+    read_trimmed_path(Path::new(
+        "/sys/devices/system/cpu/cpu0/cpufreq/scaling_driver",
+    ))
+}
+
+/// Reads the CPU Energy Performance Preference (EPP) from `cpu0/cpufreq/energy_performance_preference`.
+#[cfg(unix)]
+pub fn read_cpu_epp() -> Option<String> {
+    read_trimmed_path(Path::new(
+        "/sys/devices/system/cpu/cpu0/cpufreq/energy_performance_preference",
+    ))
+}
+
+/// Reads whether CPU frequency boost is enabled from `/sys/devices/system/cpu/cpufreq/boost`.
+#[cfg(unix)]
+pub fn read_cpu_boost_enabled() -> Option<bool> {
+    match read_trimmed_path(Path::new("/sys/devices/system/cpu/cpufreq/boost")).as_deref() {
+        Some("1") => Some(true),
+        Some("0") => Some(false),
+        _ => None,
+    }
+}
+
+/// Reads `vm.swappiness` from `/proc/sys/vm/swappiness`.
+#[cfg(unix)]
+pub fn read_vm_swappiness() -> Option<u32> {
+    read_trimmed_path(Path::new("/proc/sys/vm/swappiness"))?
+        .parse::<u32>()
+        .ok()
+}
+
+/// Reads active Transparent Huge Pages mode from `/sys/kernel/mm/transparent_hugepage/enabled`.
+#[cfg(unix)]
+pub fn read_thp_mode() -> Option<String> {
+    read_trimmed_path(Path::new("/sys/kernel/mm/transparent_hugepage/enabled"))
+        .and_then(|raw| parse_thp_enabled(&raw))
+}
+
+/// Reads active TCP congestion control algorithm from `/proc/sys/net/ipv4/tcp_congestion_control`.
+#[cfg(unix)]
+pub fn read_tcp_congestion_control() -> Option<String> {
+    read_trimmed_path(Path::new("/proc/sys/net/ipv4/tcp_congestion_control"))
 }
 
 /// Extracts curated notable ISA feature tags from `/proc/cpuinfo` `flags` lines.
@@ -1707,6 +1860,8 @@ flags\t\t: fpu vme vmx aes avx2
             power_watts: None,
             is_discrete: None,
             pcie_link: None,
+            pcie_max_link: None,
+            rebar_enabled: None,
             fan_rpm: None,
         };
 

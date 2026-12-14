@@ -59,6 +59,24 @@ pub struct HostStaticInfo {
     pub memory_slots_total: Option<usize>,
     #[serde(default)]
     pub memory_dimms: Vec<MemoryDimmInfo>,
+    #[serde(default)]
+    pub cpu_microcode: Option<String>,
+    #[serde(default)]
+    pub cpu_scaling_driver: Option<String>,
+    #[serde(default)]
+    pub cpu_epp: Option<String>,
+    #[serde(default)]
+    pub cpu_boost_enabled: Option<bool>,
+    #[serde(default)]
+    pub vm_swappiness: Option<u32>,
+    #[serde(default)]
+    pub thp_mode: Option<String>,
+    #[serde(default)]
+    pub tcp_congestion_control: Option<String>,
+    #[serde(default)]
+    pub default_gateway: Option<String>,
+    #[serde(default)]
+    pub dns_servers: Vec<String>,
 }
 
 /// Linux Pressure Stall Information (/proc/pressure/{cpu,memory,io}).
@@ -84,6 +102,18 @@ pub struct CpuSnapshot {
     pub user_pct: f32,
     pub system_pct: f32,
     pub iowait_pct: f32,
+    #[serde(default)]
+    pub softirq_pct: f32,
+    #[serde(default)]
+    pub steal_pct: f32,
+    #[serde(default)]
+    pub ctxt_per_sec: u64,
+    #[serde(default)]
+    pub intr_per_sec: u64,
+    #[serde(default)]
+    pub procs_running: u32,
+    #[serde(default)]
+    pub procs_blocked: u32,
     pub avg_freq_mhz: u32,
     pub temp_celsius: Option<f32>,
     pub power_watts: Option<f32>,
@@ -118,6 +148,14 @@ pub struct MemorySnapshot {
     pub swap_total_bytes: u64,
     pub swap_used_bytes: u64,
     pub zram: Option<ZramInfo>,
+    #[serde(default)]
+    pub dirty_bytes: u64,
+    #[serde(default)]
+    pub writeback_bytes: u64,
+    #[serde(default)]
+    pub slab_bytes: u64,
+    #[serde(default)]
+    pub anon_huge_pages_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -135,6 +173,10 @@ pub struct GpuSnapshot {
     pub is_discrete: Option<bool>,
     #[serde(default)]
     pub pcie_link: Option<String>,
+    #[serde(default)]
+    pub pcie_max_link: Option<String>,
+    #[serde(default)]
+    pub rebar_enabled: Option<bool>,
     #[serde(default)]
     pub fan_rpm: Option<u32>,
 }
@@ -163,6 +205,8 @@ pub struct DiskSnapshot {
     pub smart_health_pct: Option<u8>,
     #[serde(default)]
     pub interface: Option<String>,
+    #[serde(default)]
+    pub pcie_link: Option<String>,
     #[serde(default)]
     pub firmware_rev: Option<String>,
     #[serde(default)]
@@ -204,6 +248,26 @@ pub struct NetworkSnapshot {
     pub driver: Option<String>,
     #[serde(default)]
     pub ipv4: Option<String>,
+    #[serde(default)]
+    pub ipv4_cidr: Option<String>,
+    #[serde(default)]
+    pub ipv6: Option<String>,
+    #[serde(default)]
+    pub mtu: Option<u32>,
+    #[serde(default)]
+    pub rx_pps: u64,
+    #[serde(default)]
+    pub tx_pps: u64,
+    #[serde(default)]
+    pub rx_errors: u64,
+    #[serde(default)]
+    pub tx_errors: u64,
+    #[serde(default)]
+    pub rx_drops: u64,
+    #[serde(default)]
+    pub tx_drops: u64,
+    #[serde(default)]
+    pub wifi_signal_dbm: Option<i32>,
     #[serde(default)]
     pub mac_address: Option<String>,
 }

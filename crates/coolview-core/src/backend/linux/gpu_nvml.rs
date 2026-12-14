@@ -225,6 +225,8 @@ impl NvmlProbe {
                 power_watts,
                 is_discrete: Some(true),
                 pcie_link: None,
+                pcie_max_link: None,
+                rebar_enabled: None,
                 fan_rpm: None,
             });
         }

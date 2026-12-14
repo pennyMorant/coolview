@@ -461,30 +461,30 @@ impl UiDensity {
         }
     }
 
-    /// Top-5 hardware card height (shared by Processes Horizon & Performance Lens Deck).
+    /// Top-5 hardware card min-height (shared by Processes Horizon & Performance Lens Deck).
     pub fn top_card_height(self) -> f32 {
         match self {
             Self::Compact => 88.0,
-            Self::Standard => 100.0,
+            Self::Standard => 98.0,
             Self::Spacious => 112.0,
         }
     }
 
-    /// Sparkline canvas height inside the Top-5 hardware cards.
+    /// Inline sparkline canvas height inside the Top-5 hardware cards.
     pub fn top_spark_height(self) -> f32 {
         match self {
-            Self::Compact => 28.0,
-            Self::Standard => 34.0,
-            Self::Spacious => 40.0,
+            Self::Compact => 18.0,
+            Self::Standard => 22.0,
+            Self::Spacious => 26.0,
         }
     }
 
     /// Primary KPI number size inside the Top-5 hardware cards.
     pub fn top_card_value_size(self) -> f32 {
         match self {
-            Self::Compact => 17.5,
-            Self::Standard => 19.5,
-            Self::Spacious => 21.5,
+            Self::Compact => 18.0,
+            Self::Standard => 20.5,
+            Self::Spacious => 23.0,
         }
     }
 

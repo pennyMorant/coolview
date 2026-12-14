@@ -482,19 +482,21 @@ impl ProcessesView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn render_horizon_card(
         &self,
         idx: usize,
         ch: HorizonChannel,
         has_right_divider: bool,
-        card_h: f32,
-        value_sz: f32,
-        pad_x: f32,
-        pad_y: f32,
+        density: UiDensity,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let (card_min_h, pad_x, pad_y, label_sz, val_sz, sub_sz, spark_w, spark_h) = match density {
+            UiDensity::Spacious => (108.0, 18.0, 13.5, 13.0, 23.0, 12.0, 68.0, 26.0),
+            UiDensity::Standard => (96.0, 15.0, 11.5, 12.0, 20.5, 11.5, 56.0, 22.0),
+            UiDensity::Compact => (86.0, 12.5, 10.0, 11.5, 18.0, 11.0, 46.0, 18.0),
+        };
+
         let metric = ch.metric;
         let is_placeholder = ch.value == "—";
         let hover_tint = if is_placeholder {
@@ -519,7 +521,7 @@ impl ProcessesView {
             .id(("lumen-horizon-seg", idx))
             .flex_1()
             .min_w_0()
-            .h(px(card_h))
+            .min_h(px(card_min_h))
             .px(px(pad_x))
             .py(px(pad_y))
             .cursor_pointer()
@@ -527,6 +529,7 @@ impl ProcessesView {
             .flex()
             .flex_col()
             .justify_between()
+            .gap(px(4.0))
             .hover(move |s| s.bg(hover_tint))
             .on_click(cx.listener(move |this, _ev, _window, cx| {
                 this.telemetry.update(cx, |s, cx| {
@@ -538,51 +541,62 @@ impl ProcessesView {
             cell = cell.border_r_1().border_color(theme.border_subtle);
         }
 
-        let mut top_row = div()
+        let top_row = div()
             .w_full()
             .min_w_0()
-            .h(px(18.0))
             .flex()
             .flex_row()
             .items_center()
-            .justify_between()
             .gap(px(6.0))
+            .child(
+                div()
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .bg(dot_color),
+            )
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .w(px(6.0))
-                            .h(px(6.0))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .bg(dot_color),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_size(px(11.5))
-                            .line_height(relative(1.2))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_secondary)
-                            .truncate()
-                            .child(SharedString::from(ch.label)),
-                    ),
+                    .whitespace_nowrap()
+                    .text_size(px(label_sz))
+                    .line_height(gpui_kit::relative(1.3))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_secondary)
+                    .truncate()
+                    .child(SharedString::from(ch.label)),
+            );
+
+        let mut mid_row = div()
+            .w_full()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .font_family(mono_font_family())
+                    .text_size(px(val_sz))
+                    .line_height(gpui_kit::relative(1.2))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(value_color)
+                    .whitespace_nowrap()
+                    .truncate()
+                    .child(SharedString::from(ch.value)),
             );
 
         if !is_placeholder {
-            top_row = top_row.child(
+            mid_row = mid_row.child(
                 div()
-                    .w(px(48.0))
-                    .h(px(18.0))
+                    .w(px(spark_w))
+                    .h(px(spark_h))
                     .flex_shrink_0()
                     .overflow_hidden()
                     .child(mini_sparkline(
@@ -590,45 +604,26 @@ impl ProcessesView {
                         ch.max_val,
                         spark_stroke,
                         spark_fill,
-                        18.0,
+                        spark_h,
                     )),
             );
         }
 
+        let bottom_row = div()
+            .w_full()
+            .min_w_0()
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .font_family(mono_font_family())
+            .text_size(px(sub_sz))
+            .line_height(gpui_kit::relative(1.3))
+            .text_color(theme.text_muted)
+            .truncate()
+            .child(SharedString::from(ch.sub));
+
         cell.child(top_row)
-            .child(
-                div()
-                    .w_full()
-                    .min_w_0()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .font_family(mono_font_family())
-                            .text_size(px(value_sz))
-                            .line_height(relative(1.1))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(value_color)
-                            .whitespace_nowrap()
-                            .child(SharedString::from(ch.value)),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .font_family(mono_font_family())
-                            .text_size(px(11.0))
-                            .line_height(relative(1.2))
-                            .text_color(theme.text_muted)
-                            .truncate()
-                            .child(SharedString::from(ch.sub)),
-                    ),
-            )
+            .child(mid_row)
+            .child(bottom_row)
             .into_any_element()
     }
 
@@ -654,12 +649,9 @@ impl ProcessesView {
         let gpu_spark_max =
             (gpu_spark.iter().copied().fold(0.0_f32, f32::max) * 1.5).clamp(15.0, 100.0);
 
-        // 4-tier responsive sizing:
-        // - >= 1560px: 5-col single row, 84px tall, full sub-metrics
-        // - 1220..1559px: 5-col single row, 76px tall, compact sub-metrics (zero truncation)
-        // - 900..1219px: 3+2 dual-row grid (64px + 58px), preserves all 5 channels
-        // - < 900px: 3-col top row (64px) + slim 30px Disk & Net summary pill bar
-        let compact_sub = (1220.0..1560.0).contains(&vw);
+        // Dynamic UiDensity scaling (Spacious >= 1760, Standard >= 1360, Compact < 1360)
+        // paired with responsive dock topology (5-col >= 1220, 3+2 dual-row 900..1219, 3-col + slim bar < 900).
+        let compact_sub = (1220.0..1360.0).contains(&vw);
 
         let mut cpu_sub_parts = vec![format_freq_mhz(snapshot.cpu.avg_freq_mhz)];
         if let Some(temp) = snapshot.cpu.temp_celsius {
@@ -844,52 +836,26 @@ impl ProcessesView {
         };
 
         if vw >= 1220.0 {
-            let (card_h, value_sz, pad_x) = match density {
-                UiDensity::Spacious => (78.0_f32, 21.0_f32, 16.0_f32),
-                UiDensity::Standard => (76.0_f32, 20.0_f32, 14.0_f32),
-                UiDensity::Compact => (74.0_f32, 19.0_f32, 12.0_f32),
-            };
-            let pad_y = 10.0_f32;
             outer.child(
                 make_dock()
-                    .child(self.render_horizon_card(
-                        0, cpu_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
-                    ))
-                    .child(self.render_horizon_card(
-                        1, mem_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
-                    ))
-                    .child(self.render_horizon_card(
-                        2, gpu_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
-                    ))
-                    .child(self.render_horizon_card(
-                        3, disk_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
-                    ))
-                    .child(self.render_horizon_card(
-                        4, net_ch, false, card_h, value_sz, pad_x, pad_y, theme, cx,
-                    )),
+                    .child(self.render_horizon_card(0, cpu_ch, true, density, theme, cx))
+                    .child(self.render_horizon_card(1, mem_ch, true, density, theme, cx))
+                    .child(self.render_horizon_card(2, gpu_ch, true, density, theme, cx))
+                    .child(self.render_horizon_card(3, disk_ch, true, density, theme, cx))
+                    .child(self.render_horizon_card(4, net_ch, false, density, theme, cx)),
             )
         } else if vw >= 900.0 {
             outer
                 .child(
                     make_dock()
-                        .child(self.render_horizon_card(
-                            0, cpu_ch, true, 74.0, 19.0, 12.0, 10.0, theme, cx,
-                        ))
-                        .child(self.render_horizon_card(
-                            1, mem_ch, true, 74.0, 19.0, 12.0, 10.0, theme, cx,
-                        ))
-                        .child(self.render_horizon_card(
-                            2, gpu_ch, false, 74.0, 19.0, 12.0, 10.0, theme, cx,
-                        )),
+                        .child(self.render_horizon_card(0, cpu_ch, true, density, theme, cx))
+                        .child(self.render_horizon_card(1, mem_ch, true, density, theme, cx))
+                        .child(self.render_horizon_card(2, gpu_ch, false, density, theme, cx)),
                 )
                 .child(
                     make_dock()
-                        .child(self.render_horizon_card(
-                            3, disk_ch, true, 74.0, 18.5, 12.0, 10.0, theme, cx,
-                        ))
-                        .child(self.render_horizon_card(
-                            4, net_ch, false, 74.0, 18.5, 12.0, 10.0, theme, cx,
-                        )),
+                        .child(self.render_horizon_card(3, disk_ch, true, density, theme, cx))
+                        .child(self.render_horizon_card(4, net_ch, false, density, theme, cx)),
                 )
         } else {
             let text_secondary = theme.text_secondary;
@@ -908,8 +874,9 @@ impl ProcessesView {
                     .id(id)
                     .flex_1()
                     .min_w_0()
-                    .h(px(32.0))
-                    .px(px(12.0))
+                    .min_h(px(34.0))
+                    .px(px(12.5))
+                    .py(px(6.0))
                     .cursor_pointer()
                     .hover(move |s| s.bg(hover_tint))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -944,6 +911,7 @@ impl ProcessesView {
                                     .overflow_hidden()
                                     .whitespace_nowrap()
                                     .text_size(px(11.5))
+                                    .line_height(gpui_kit::relative(1.3))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(text_secondary)
                                     .truncate()
@@ -955,6 +923,7 @@ impl ProcessesView {
                             .flex_shrink_0()
                             .font_family(mono_font_family())
                             .text_size(px(12.0))
+                            .line_height(gpui_kit::relative(1.3))
                             .font_weight(FontWeight::BOLD)
                             .text_color(text_primary)
                             .whitespace_nowrap()
@@ -968,15 +937,9 @@ impl ProcessesView {
             outer
                 .child(
                     make_dock()
-                        .child(self.render_horizon_card(
-                            0, cpu_ch, true, 74.0, 18.0, 11.0, 10.0, theme, cx,
-                        ))
-                        .child(self.render_horizon_card(
-                            1, mem_ch, true, 74.0, 18.0, 11.0, 10.0, theme, cx,
-                        ))
-                        .child(self.render_horizon_card(
-                            2, gpu_ch, false, 74.0, 18.0, 11.0, 10.0, theme, cx,
-                        )),
+                        .child(self.render_horizon_card(0, cpu_ch, true, density, theme, cx))
+                        .child(self.render_horizon_card(1, mem_ch, true, density, theme, cx))
+                        .child(self.render_horizon_card(2, gpu_ch, false, density, theme, cx)),
                 )
                 .child(
                     make_dock()

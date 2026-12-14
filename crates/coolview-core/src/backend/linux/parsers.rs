@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::{
@@ -53,8 +54,52 @@ pub struct ProcLockRecord {
     pub inode: u64,
 }
 
-/// Parses `/proc/stat` into aggregate CPU ticks and per-core CPU ticks.
-pub fn parse_proc_stat(content: &str) -> CoreResult<(CpuTickSnapshot, Vec<CpuTickSnapshot>)> {
+/// Kernel-level counters parsed from `/proc/stat`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProcStatKernelCounters {
+    pub ctxt: u64,
+    pub intr: u64,
+    pub procs_running: u32,
+    pub procs_blocked: u32,
+}
+
+/// Parses `ctxt`, `intr` (total), `procs_running`, and `procs_blocked` from `/proc/stat`.
+pub fn parse_proc_stat_kernel_counters(content: &str) -> ProcStatKernelCounters {
+    let mut out = ProcStatKernelCounters::default();
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("ctxt ") {
+            out.ctxt = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("intr ") {
+            out.intr = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+                .unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("procs_running ") {
+            out.procs_running = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("procs_blocked ") {
+            out.procs_blocked = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u32>().ok())
+                .unwrap_or(0);
+        }
+    }
+    out
+}
+
+/// Parses `/proc/stat` into aggregate CPU ticks and `(cpu_id, ticks)` per-core pairs.
+pub fn parse_proc_stat_indexed(
+    content: &str,
+) -> CoreResult<(CpuTickSnapshot, Vec<(usize, CpuTickSnapshot)>)> {
     let mut total: Option<CpuTickSnapshot> = None;
     let mut cores = Vec::new();
 
@@ -66,9 +111,12 @@ pub fn parse_proc_stat(content: &str) -> CoreResult<(CpuTickSnapshot, Vec<CpuTic
             let Some(label) = parts.next() else {
                 continue;
             };
-            if label.len() > 3 && label[3..].bytes().all(|b| b.is_ascii_digit()) {
+            if label.len() > 3
+                && label[3..].bytes().all(|b| b.is_ascii_digit())
+                && let Ok(cpu_id) = label[3..].parse::<usize>()
+            {
                 let rest = line[label.len()..].trim();
-                cores.push(parse_cpu_tick_line(rest)?);
+                cores.push((cpu_id, parse_cpu_tick_line(rest)?));
             }
         }
     }
@@ -79,6 +127,12 @@ pub fn parse_proc_stat(content: &str) -> CoreResult<(CpuTickSnapshot, Vec<CpuTic
     })?;
 
     Ok((total, cores))
+}
+
+/// Parses `/proc/stat` into aggregate CPU ticks and per-core CPU ticks.
+pub fn parse_proc_stat(content: &str) -> CoreResult<(CpuTickSnapshot, Vec<CpuTickSnapshot>)> {
+    let (total, indexed) = parse_proc_stat_indexed(content)?;
+    Ok((total, indexed.into_iter().map(|(_, t)| t).collect()))
 }
 
 fn parse_cpu_tick_line(rest: &str) -> CoreResult<CpuTickSnapshot> {
@@ -137,6 +191,10 @@ pub fn parse_proc_meminfo(content: &str) -> CoreResult<MemorySnapshot> {
     let mut sreclaimable_kb: u64 = 0;
     let mut swap_total_kb: u64 = 0;
     let mut swap_free_kb: u64 = 0;
+    let mut dirty_kb: u64 = 0;
+    let mut writeback_kb: u64 = 0;
+    let mut slab_kb: u64 = 0;
+    let mut anon_huge_pages_kb: u64 = 0;
 
     for line in content.lines() {
         let Some((key, rest)) = line.split_once(':') else {
@@ -156,6 +214,10 @@ pub fn parse_proc_meminfo(content: &str) -> CoreResult<MemorySnapshot> {
             "SReclaimable" => sreclaimable_kb = val,
             "SwapTotal" => swap_total_kb = val,
             "SwapFree" => swap_free_kb = val,
+            "Dirty" => dirty_kb = val,
+            "Writeback" => writeback_kb = val,
+            "Slab" => slab_kb = val,
+            "AnonHugePages" => anon_huge_pages_kb = val,
             _ => {}
         }
     }
@@ -183,6 +245,10 @@ pub fn parse_proc_meminfo(content: &str) -> CoreResult<MemorySnapshot> {
         swap_total_bytes: swap_total_kb.saturating_mul(1024),
         swap_used_bytes: swap_used_kb.saturating_mul(1024),
         zram: None,
+        dirty_bytes: dirty_kb.saturating_mul(1024),
+        writeback_bytes: writeback_kb.saturating_mul(1024),
+        slab_bytes: slab_kb.saturating_mul(1024),
+        anon_huge_pages_bytes: anon_huge_pages_kb.saturating_mul(1024),
     })
 }
 
@@ -653,11 +719,107 @@ pub fn parse_proc_net_dev(content: &str) -> Vec<(String, NetCounterSnapshot)> {
                 NetCounterSnapshot {
                     rx_bytes: cols[0],
                     tx_bytes: cols[8],
+                    rx_packets: *cols.get(1).unwrap_or(&0),
+                    tx_packets: *cols.get(9).unwrap_or(&0),
+                    rx_errors: *cols.get(2).unwrap_or(&0),
+                    tx_errors: *cols.get(10).unwrap_or(&0),
+                    rx_drops: *cols.get(3).unwrap_or(&0),
+                    tx_drops: *cols.get(11).unwrap_or(&0),
                 },
             ));
         }
     }
     out
+}
+
+/// Parses `/proc/net/route` to find the default IPv4 gateway (destination `00000000`).
+pub fn parse_proc_net_route_gateway(content: &str) -> Option<String> {
+    for line in content.lines().skip(1) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        if cols.len() < 3 || cols[1] != "00000000" {
+            continue;
+        }
+        let gw_hex = cols[2];
+        if gw_hex.len() != 8 {
+            continue;
+        }
+        if let Ok(word) = u32::from_str_radix(gw_hex, 16)
+            && word != 0
+        {
+            return Some(Ipv4Addr::from(word.to_le_bytes()).to_string());
+        }
+    }
+    None
+}
+
+/// Parses `/etc/resolv.conf` and returns up to 3 unique `nameserver` IP addresses.
+pub fn parse_resolv_conf_dns(content: &str) -> Vec<String> {
+    let mut servers = Vec::new();
+    for raw_line in content.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        let mut parts = line.split_whitespace();
+        if parts.next() == Some("nameserver")
+            && let Some(ip) = parts.next()
+            && !ip.is_empty()
+            && !servers.iter().any(|existing: &String| existing == ip)
+        {
+            servers.push(ip.to_string());
+            if servers.len() >= 3 {
+                break;
+            }
+        }
+    }
+    servers
+}
+
+/// Parses `/proc/net/wireless` and returns a map of interface name -> Wi-Fi signal level in dBm.
+pub fn parse_proc_net_wireless(content: &str) -> HashMap<String, i32> {
+    let mut out = HashMap::new();
+    for line in content.lines().skip(2) {
+        let Some((iface, rest)) = line.split_once(':') else {
+            continue;
+        };
+        let iface = iface.trim();
+        if iface.is_empty() {
+            continue;
+        }
+        let cols: Vec<&str> = rest.split_whitespace().collect();
+        if cols.len() < 3 {
+            continue;
+        }
+        let raw_level = cols[2].trim_end_matches('.');
+        if let Ok(val) = raw_level.parse::<f32>() {
+            let dbm = if val > 63.0 && val <= 255.0 {
+                (val - 256.0).round() as i32
+            } else {
+                val.round() as i32
+            };
+            out.insert(iface.to_string(), dbm);
+        }
+    }
+    out
+}
+
+/// Extracts the active `[bracketed]` Transparent Huge Pages mode from
+/// `/sys/kernel/mm/transparent_hugepage/enabled` (e.g. `"always [madvise] never"` -> `Some("madvise")`).
+pub fn parse_thp_enabled(raw: &str) -> Option<String> {
+    if let Some(start) = raw.find('[')
+        && let Some(end_rel) = raw[start + 1..].find(']')
+    {
+        let mode = raw[start + 1..start + 1 + end_rel].trim();
+        if !mode.is_empty() {
+            return Some(mode.to_string());
+        }
+    }
+    let trimmed = raw.trim();
+    if !trimmed.is_empty() && !trimmed.contains(' ') {
+        Some(trimmed.to_string())
+    } else {
+        None
+    }
 }
 
 /// Parses `/proc/net/{tcp,tcp6,udp,udp6}` into raw socket entries with inode numbers.
@@ -874,6 +1036,10 @@ Cached:          6000000 kB
 SReclaimable:     500000 kB
 SwapTotal:       8388608 kB
 SwapFree:        6388608 kB
+Dirty:              4096 kB
+Writeback:           512 kB
+Slab:            1200000 kB
+AnonHugePages:   2048000 kB
 ";
         let mem = parse_proc_meminfo(meminfo).expect("parse meminfo");
         assert_eq!(mem.total_bytes, 32_654_336 * 1024);
@@ -881,6 +1047,10 @@ SwapFree:        6388608 kB
         assert_eq!(mem.used_bytes, (32_654_336 - 18_000_000) * 1024);
         assert_eq!(mem.cached_bytes, 6_500_000 * 1024);
         assert_eq!(mem.swap_used_bytes, 2_000_000 * 1024);
+        assert_eq!(mem.dirty_bytes, 4_096 * 1024);
+        assert_eq!(mem.writeback_bytes, 512 * 1024);
+        assert_eq!(mem.slab_bytes, 1_200_000 * 1024);
+        assert_eq!(mem.anon_huge_pages_bytes, 2_048_000 * 1024);
 
         let zram_raw = "2663383040 859155819 901120000 0 920000000 1200 45 0\n";
         let zram = parse_zram_mm_stat(zram_raw).expect("parse zram");
@@ -1045,13 +1215,19 @@ Swap:               4096 kB
 Inter-|   Receive                                                |  Transmit
  face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed
     lo: 123456    100    0    0    0     0          0         0   123456    100    0    0    0     0       0          0
- wlan0: 9876543  5000    0    0    0     0          0         0  1234567   2000    0    0    0     0       0          0
+ wlan0: 9876543  5000    3    7    0     0          0         0  1234567   2000    1    2    0     0       0          0
 ";
         let nets = parse_proc_net_dev(netdev);
         assert_eq!(nets.len(), 2);
         assert_eq!(nets[1].0, "wlan0");
         assert_eq!(nets[1].1.rx_bytes, 9_876_543);
         assert_eq!(nets[1].1.tx_bytes, 1_234_567);
+        assert_eq!(nets[1].1.rx_packets, 5_000);
+        assert_eq!(nets[1].1.tx_packets, 2_000);
+        assert_eq!(nets[1].1.rx_errors, 3);
+        assert_eq!(nets[1].1.rx_drops, 7);
+        assert_eq!(nets[1].1.tx_errors, 1);
+        assert_eq!(nets[1].1.tx_drops, 2);
 
         let tcp = "\
   sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode
@@ -1099,5 +1275,84 @@ X-GNOME-Autostart-enabled=true
 ";
         let paths = parse_proc_pid_maps_paths(maps);
         assert_eq!(paths, vec!["/usr/bin/coolview", "/usr/lib/libc.so.6"]);
+    }
+
+    #[test]
+    fn parses_proc_stat_kernel_counters() {
+        let fixture = "\
+cpu  10132 290 3084 46828 166 0 251 0 0 0
+intr 12345678 0 0 42 19
+ctxt 987654321
+btime 1700000000
+processes 45000
+procs_running 4
+procs_blocked 1
+";
+        let kc = parse_proc_stat_kernel_counters(fixture);
+        assert_eq!(kc.ctxt, 987_654_321);
+        assert_eq!(kc.intr, 12_345_678);
+        assert_eq!(kc.procs_running, 4);
+        assert_eq!(kc.procs_blocked, 1);
+    }
+
+    #[test]
+    fn parses_proc_net_route_gateway_ipv4() {
+        let route = "\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+wlan0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\t0\t0\t0
+wlan0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\t0\t0\t0
+";
+        assert_eq!(
+            parse_proc_net_route_gateway(route).as_deref(),
+            Some("192.168.1.1")
+        );
+        assert_eq!(parse_proc_net_route_gateway("Iface\tDestination\n"), None);
+    }
+
+    #[test]
+    fn parses_resolv_conf_dns_servers() {
+        let resolv = "\
+# Generated by NetworkManager
+search home.arpa
+nameserver 1.1.1.1
+nameserver 8.8.8.8
+nameserver 1.1.1.1
+nameserver 9.9.9.9
+nameserver 2606:4700:4700::1111
+";
+        assert_eq!(
+            parse_resolv_conf_dns(resolv),
+            vec!["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+        );
+    }
+
+    #[test]
+    fn parses_proc_net_wireless_signal_dbm() {
+        let wireless = "\
+Inter-| sta-|   Quality        |   Discarded packets               | Missed | WE
+ face | tus | link level noise |  nwid  crypt   frag  retry   misc | beacon | 22
+ wlan0: 0000   58.  -52.  -256        0      0      0      0      0        0
+ wlp3s0: 0000   44.  196.  -256       0      0      0      0      0        0
+";
+        let map = parse_proc_net_wireless(wireless);
+        assert_eq!(map.get("wlan0").copied(), Some(-52));
+        assert_eq!(map.get("wlp3s0").copied(), Some(-60));
+    }
+
+    #[test]
+    fn parses_thp_enabled_mode() {
+        assert_eq!(
+            parse_thp_enabled("always [madvise] never").as_deref(),
+            Some("madvise")
+        );
+        assert_eq!(
+            parse_thp_enabled("[always] madvise never").as_deref(),
+            Some("always")
+        );
+        assert_eq!(
+            parse_thp_enabled("always madvise [never]").as_deref(),
+            Some("never")
+        );
+        assert_eq!(parse_thp_enabled(""), None);
     }
 }

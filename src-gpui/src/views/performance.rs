@@ -19,7 +19,7 @@ use crate::i18n::t;
 use crate::state::TelemetryEntity;
 use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth, lerp_hsla, morph_series};
-use crate::widgets::micro_bar::{full_width_bar, perceptual_throughput_ratio, tri_segment_bar};
+use crate::widgets::micro_bar::{full_width_bar, perceptual_throughput_ratio};
 use crate::widgets::mini_sparkline::mini_sparkline;
 use crate::widgets::spline_chart::{
     ChartBoundsHandle, SplineChartConfig, new_chart_bounds_handle, pointer_x_to_ratio, spline_chart,
@@ -62,6 +62,7 @@ pub struct PerformanceView {
     range: TimeRange,
     cpu_matrix_mode: CpuMatrixMode,
     cpu_matrix_style: CpuMatrixStyle,
+    cpu_cores_expanded: bool,
     hovered_core_key: Option<usize>,
     hover_ratio: Option<f32>,
     chart_bounds: ChartBoundsHandle,
@@ -93,6 +94,7 @@ impl PerformanceView {
             range: TimeRange::Live60s,
             cpu_matrix_mode: CpuMatrixMode::PhysicalCores,
             cpu_matrix_style: CpuMatrixStyle::SpectrumEq,
+            cpu_cores_expanded: false,
             hovered_core_key: None,
             hover_ratio: None,
             chart_bounds: new_chart_bounds_handle(),
@@ -244,19 +246,14 @@ impl PerformanceView {
             .child(label.into())
     }
 
-    fn render_legend_dot_item(color: Hsla, text: String, theme: &ThemePalette) -> impl IntoElement {
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(5.0))
-            .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(color))
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .text_color(theme.text_secondary)
-                    .child(text),
-            )
+    fn format_rate_per_sec(rate: u64) -> String {
+        if rate >= 1_000_000 {
+            format!("{:.1}M/s", rate as f64 / 1_000_000.0)
+        } else if rate >= 1_000 {
+            format!("{}k/s", (rate as f64 / 1_000.0).round() as u64)
+        } else {
+            format!("{rate}/s")
+        }
     }
 
     fn render_kv_row(
@@ -392,60 +389,6 @@ impl PerformanceView {
             )
     }
 
-    fn render_kpi_block(
-        label: &'static str,
-        value: String,
-        sub: String,
-        value_color: Hsla,
-        density: UiDensity,
-        theme: &ThemePalette,
-    ) -> AnyElement {
-        let value_size = match density {
-            UiDensity::Compact => 18.5,
-            UiDensity::Standard => 19.5,
-            UiDensity::Spacious => 21.0,
-        };
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .rounded(px(SHAPE_MD))
-            .bg(theme.stage_bg)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
-            .p(px(density.card_pad()))
-            .flex()
-            .flex_col()
-            .gap(px(3.5))
-            .child(
-                div()
-                    .text_size(px(12.0))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(label),
-            )
-            .child(
-                div()
-                    .font_family(mono_font_family())
-                    .text_size(px(value_size))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(value_color)
-                    .truncate()
-                    .child(SharedString::from(value)),
-            )
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(SharedString::from(sub)),
-            )
-            .into_any_element()
-    }
-
     #[allow(clippy::too_many_arguments)]
     fn render_lens_card(
         &self,
@@ -453,19 +396,24 @@ impl PerformanceView {
         card: LensCardData,
         theme: &ThemePalette,
         density: UiDensity,
-        fixed_height: Option<f32>,
+        is_stacked: bool,
         has_right_divider: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.metric == card.metric;
         let metric = card.metric;
-        let is_wide = fixed_height.is_none();
-        let pad_x = if is_wide { 15.0 } else { 13.0 };
-        let pad_y = if is_wide { 11.0 } else { 9.5 };
-        let value_size = if is_wide {
-            density.top_card_value_size().max(20.0)
+        let eff_density = if is_stacked {
+            UiDensity::Compact
         } else {
-            17.5
+            density
+        };
+        let card_min_h = eff_density.top_card_height();
+        let value_size = eff_density.top_card_value_size();
+        let spark_h = eff_density.top_spark_height();
+        let (pad_x, pad_y, label_sz, sub_sz, spark_w) = match eff_density {
+            UiDensity::Spacious => (18.0, 13.5, 13.0, 12.0, 68.0),
+            UiDensity::Standard => (15.0, 11.5, 12.0, 11.5, 56.0),
+            UiDensity::Compact => (12.5, 10.0, 11.5, 11.0, 46.0),
         };
 
         let is_placeholder_badge = card.top_right_badge == "—";
@@ -482,6 +430,7 @@ impl PerformanceView {
             .id(("hw-lens-card", idx))
             .flex_1()
             .min_w(px(0.0))
+            .min_h(px(card_min_h))
             .bg(if active { active_bg } else { theme.transparent })
             .px(px(pad_x))
             .py(px(pad_y))
@@ -490,7 +439,7 @@ impl PerformanceView {
             .flex()
             .flex_col()
             .justify_between()
-            .gap(px(if is_wide { 6.0 } else { 4.0 }))
+            .gap(px(4.0))
             .hover(move |s| {
                 if active {
                     s.bg(active_bg)
@@ -508,21 +457,11 @@ impl PerformanceView {
             el = el.border_r_1().border_color(theme.border_subtle);
         }
 
-        el = match fixed_height {
-            Some(h) => el.h(px(h)),
-            None => el.h_full(),
-        };
-
         let spark_stroke = card.stroke.opacity(if active { 0.85 } else { 0.55 });
         let spark_fill = if active {
             card.fill
         } else {
             card.stroke.opacity(0.08)
-        };
-        let inline_spark_h = if is_wide {
-            density.top_spark_height().min(20.0)
-        } else {
-            16.0
         };
 
         el.child(
@@ -549,7 +488,8 @@ impl PerformanceView {
                         )
                         .child(
                             div()
-                                .text_size(px(11.5))
+                                .text_size(px(label_sz))
+                                .line_height(gpui_kit::relative(1.3))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if active {
                                     theme.text_primary
@@ -563,7 +503,8 @@ impl PerformanceView {
                 .children((!is_placeholder_badge).then(|| {
                     div()
                         .font_family(mono_font)
-                        .text_size(px(10.5))
+                        .text_size(px(sub_sz - 0.5))
+                        .line_height(gpui_kit::relative(1.25))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(if active {
                             card.stroke
@@ -579,52 +520,48 @@ impl PerformanceView {
             div()
                 .flex()
                 .flex_row()
-                .items_end()
+                .items_center()
                 .justify_between()
                 .gap(px(8.0))
                 .child(
                     div()
-                        .min_w_0()
-                        .flex_1()
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.5))
-                        .child(
-                            div()
-                                .font_family(mono_font)
-                                .text_size(px(value_size))
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(if active {
-                                    card.stroke
-                                } else {
-                                    theme.text_primary
-                                })
-                                .whitespace_nowrap()
-                                .child(SharedString::from(card.primary_value)),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .text_size(px(10.5))
-                                .font_weight(FontWeight::NORMAL)
-                                .text_color(theme.text_muted)
-                                .truncate()
-                                .child(SharedString::from(card.model_sub)),
-                        ),
+                        .font_family(mono_font)
+                        .text_size(px(value_size))
+                        .line_height(gpui_kit::relative(1.15))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if active {
+                            card.stroke
+                        } else {
+                            theme.text_primary
+                        })
+                        .whitespace_nowrap()
+                        .child(SharedString::from(card.primary_value)),
                 )
                 .children((!is_placeholder_val).then(|| {
                     div()
-                        .w(px(48.0))
-                        .h(px(inline_spark_h))
+                        .w(px(spark_w))
+                        .h(px(spark_h))
                         .flex_shrink_0()
+                        .overflow_hidden()
                         .child(mini_sparkline(
                             card.spark_values,
                             card.spark_max,
                             spark_stroke,
                             spark_fill,
-                            inline_spark_h,
+                            spark_h,
                         ))
                 })),
+        )
+        .child(
+            div()
+                .w_full()
+                .min_w_0()
+                .text_size(px(sub_sz))
+                .line_height(gpui_kit::relative(1.3))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(theme.text_muted)
+                .truncate()
+                .child(SharedString::from(card.model_sub)),
         )
         .into_any_element()
     }
@@ -1102,6 +1039,7 @@ impl PerformanceView {
         tid: usize,
         usage_pct: f32,
         ccd_accent: Hsla,
+        cell_h: f32,
         theme: &ThemePalette,
         dt: f32,
         animate_bars: bool,
@@ -1134,7 +1072,7 @@ impl PerformanceView {
             .id((id_prefix, tid))
             .flex_1()
             .min_w(px(0.0))
-            .h(px(20.0))
+            .h(px(cell_h))
             .rounded(px(4.5))
             .bg(active_bg)
             .border_1()
@@ -1173,6 +1111,8 @@ impl PerformanceView {
         snapshot: &SystemSnapshot,
         static_info: &HostStaticInfo,
         vw: f32,
+        vh: f32,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
@@ -1223,6 +1163,206 @@ impl PerformanceView {
             .unwrap_or(0);
         let ccd_count = (max_ccd + 1).max(static_info.cpu_ccd_labels.len()).max(1);
         let has_multi_ccd = ccd_count >= 2 && !physical_entries.is_empty();
+
+        // Group clusters (1 cluster for single-CCD, 2+ clusters for multi-CCD AMD CPUs)
+        let cluster_indices: Vec<usize> = if has_multi_ccd {
+            (0..ccd_count)
+                .filter(|&c| physical_entries.iter().any(|(_, ccd, _)| *ccd == c))
+                .collect()
+        } else {
+            vec![0]
+        };
+
+        if !self.cpu_cores_expanded {
+            let mono_font = mono_font_family();
+            let mut left_strip = div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(14.0));
+
+            if has_multi_ccd {
+                for (idx, &ccd_idx) in cluster_indices.iter().enumerate() {
+                    if idx > 0 {
+                        left_strip = left_strip.child(
+                            div()
+                                .w(px(1.0))
+                                .h(px(14.0))
+                                .bg(theme.border_subtle)
+                                .flex_shrink_0(),
+                        );
+                    }
+                    let mut load_sum = 0.0_f32;
+                    let mut load_cnt = 0_usize;
+                    for (_, c, threads) in &physical_entries {
+                        if *c != ccd_idx {
+                            continue;
+                        }
+                        for &tid in threads {
+                            if let Some(m) = Self::find_core_metric(cores, tid) {
+                                load_sum += m.usage_pct;
+                                load_cnt += 1;
+                            }
+                        }
+                    }
+                    let ccd_avg = if load_cnt > 0 {
+                        (load_sum / load_cnt as f32).clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    };
+                    let ccd_ratio = self.damp_bar(
+                        &format!("cpu:ccd:{ccd_idx}"),
+                        ccd_avg / 100.0,
+                        dt,
+                        animate_bars,
+                    );
+                    let ccd_accent = if ccd_idx == 0 {
+                        theme.cpu_blue
+                    } else {
+                        theme.mem_violet
+                    };
+                    let ccd_label = static_info
+                        .cpu_ccd_labels
+                        .get(ccd_idx)
+                        .cloned()
+                        .unwrap_or_else(|| format!("CCD {ccd_idx}"));
+
+                    left_strip = left_strip.child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                div()
+                                    .w(px(6.0))
+                                    .h(px(6.0))
+                                    .rounded_full()
+                                    .bg(ccd_accent)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_secondary)
+                                    .whitespace_nowrap()
+                                    .truncate()
+                                    .child(SharedString::from(ccd_label)),
+                            )
+                            .child(div().w(px(56.0)).flex_shrink_0().child(full_width_bar(
+                                ccd_ratio,
+                                ccd_accent,
+                                theme.surface_highest,
+                                5.0,
+                            )))
+                            .child(
+                                div()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(ccd_accent)
+                                    .whitespace_nowrap()
+                                    .flex_shrink_0()
+                                    .child(format_pct(ccd_avg)),
+                            ),
+                    );
+                }
+            } else {
+                left_strip = left_strip
+                    .child(Self::render_chip(
+                        format!("{physical_cores}C / {logical_cores}T"),
+                        theme.on_primary_container,
+                        theme.primary_container,
+                    ))
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.5))
+                            .text_color(theme.text_secondary)
+                            .whitespace_nowrap()
+                            .child(format!(
+                                "{} {:.1}% / {} {:.1}%",
+                                t(lang, "用户", "User"),
+                                snapshot.cpu.user_pct,
+                                t(lang, "内核", "Sys"),
+                                snapshot.cpu.system_pct
+                            )),
+                    )
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(14.0))
+                            .bg(theme.border_subtle)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.cpu_blue)
+                            .whitespace_nowrap()
+                            .child(format!(
+                                "{} {}",
+                                t(lang, "均频", "Avg Clock"),
+                                compact_freq_ghz(snapshot.cpu.avg_freq_mhz)
+                            )),
+                    );
+            }
+
+            let expand_btn = div()
+                .id("cpu-cores-expand-toggle")
+                .px(px(9.0))
+                .py(px(3.0))
+                .rounded_full()
+                .bg(theme.stage_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .cursor_pointer()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(4.5))
+                .flex_shrink_0()
+                .text_size(px(11.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.text_secondary)
+                .hover(|s| s.bg(theme.surface_high).text_color(theme.text_primary))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.cpu_cores_expanded = true;
+                    cx.notify();
+                }))
+                .child(t(lang, "逐核详情", "Cores"))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .child(IconName::ChevronDown),
+                );
+
+            return div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border_subtle)
+                .pt(px(8.0))
+                .mt(px(6.0))
+                .min_h(px(34.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(10.0))
+                .child(left_strip)
+                .child(expand_btn)
+                .into_any_element();
+        }
 
         // Build live hover precision readout pill when user sweeps over any EQ bar or Die cell
         let hover_readout: Option<(String, Hsla)> = self.hovered_core_key.and_then(|key| {
@@ -1343,6 +1483,39 @@ impl PerformanceView {
             );
         }
 
+        let collapse_btn = div()
+            .id("cpu-cores-collapse-toggle")
+            .px(px(9.0))
+            .py(px(3.0))
+            .rounded_full()
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.5))
+            .flex_shrink_0()
+            .text_size(px(11.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_secondary)
+            .hover(|s| s.bg(theme.surface_high).text_color(theme.text_primary))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.cpu_cores_expanded = false;
+                this.hovered_core_key = None;
+                cx.notify();
+            }))
+            .child(t(lang, "收起", "Hide"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.0))
+                    .child(IconName::ChevronUp),
+            );
+
         let right_controls = div()
             .flex()
             .flex_row()
@@ -1350,7 +1523,8 @@ impl PerformanceView {
             .gap(px(6.0))
             .flex_shrink_0()
             .child(self.render_cpu_style_toggle(theme, lang, cx))
-            .children(is_smt.then(|| self.render_cpu_mode_toggle(theme, lang, cx)));
+            .children(is_smt.then(|| self.render_cpu_mode_toggle(theme, lang, cx)))
+            .child(collapse_btn);
 
         let header = div()
             .flex()
@@ -1361,15 +1535,6 @@ impl PerformanceView {
             .gap(px(8.0))
             .child(left_header)
             .child(right_controls);
-
-        // Group clusters (1 cluster for single-CCD, 2+ clusters for multi-CCD AMD CPUs)
-        let cluster_indices: Vec<usize> = if has_multi_ccd {
-            (0..ccd_count)
-                .filter(|&c| physical_entries.iter().any(|(_, ccd, _)| *ccd == c))
-                .collect()
-        } else {
-            vec![0]
-        };
 
         let side_by_side_ccds = has_multi_ccd && cluster_indices.len() == 2 && vw >= 880.0;
         let mut stage_clusters = div().w_full().flex().gap(px(12.0));
@@ -1480,8 +1645,25 @@ impl PerformanceView {
 
             match style {
                 CpuMatrixStyle::SpectrumEq => {
+                    let vh_bonus = if vh >= 980.0 {
+                        12.0
+                    } else if vh >= 840.0 {
+                        6.0
+                    } else {
+                        0.0
+                    };
+                    let eq_phys_h = match density {
+                        UiDensity::Compact => 52.0,
+                        UiDensity::Standard => 64.0,
+                        UiDensity::Spacious => 78.0,
+                    } + vh_bonus;
+                    let eq_thread_h = match density {
+                        UiDensity::Compact => 48.0,
+                        UiDensity::Standard => 58.0,
+                        UiDensity::Spacious => 70.0,
+                    } + vh_bonus;
                     if show_physical {
-                        let bar_h = 52.0_f32;
+                        let bar_h = eq_phys_h;
                         let show_labels = ccd_cores.len() <= 16;
                         let mut eq_row = div().w_full().flex().flex_row().items_end().gap(px(2.0));
                         for (phys_idx, threads) in &ccd_cores {
@@ -1522,7 +1704,7 @@ impl PerformanceView {
                         if !has_multi_ccd && thread_ids.len() < core_count {
                             thread_ids = cores.iter().map(|c| c.index).collect();
                         }
-                        let bar_h = 48.0_f32;
+                        let bar_h = eq_thread_h;
                         let show_labels = thread_ids.len() <= 16;
                         let mut eq_row = div().w_full().flex().flex_row().items_end().gap(px(1.5));
                         for tid in thread_ids {
@@ -1549,6 +1731,11 @@ impl PerformanceView {
                     }
                 }
                 CpuMatrixStyle::WaferDie => {
+                    let die_cell_h = match density {
+                        UiDensity::Compact => 20.0,
+                        UiDensity::Standard => 24.0,
+                        UiDensity::Spacious => 28.0,
+                    };
                     if show_physical {
                         let mut t0_row = div()
                             .w_full()
@@ -1593,6 +1780,7 @@ impl PerformanceView {
                                 t0_tid,
                                 t0_usage,
                                 ccd_accent,
+                                die_cell_h,
                                 theme,
                                 dt,
                                 animate_bars,
@@ -1609,6 +1797,7 @@ impl PerformanceView {
                                         t1_tid,
                                         t1_usage,
                                         ccd_accent,
+                                        die_cell_h,
                                         theme,
                                         dt,
                                         animate_bars,
@@ -1652,6 +1841,7 @@ impl PerformanceView {
                                     tid,
                                     usage,
                                     ccd_accent,
+                                    die_cell_h,
                                     theme,
                                     dt,
                                     animate_bars,
@@ -1673,8 +1863,7 @@ impl PerformanceView {
 
         let spectrum_stage = div()
             .w_full()
-            .px(px(12.0))
-            .py(px(10.0))
+            .p(px(density.card_pad()))
             .rounded(px(SHAPE_SM))
             .bg(theme.stage_bg)
             .border_1()
@@ -1700,6 +1889,7 @@ impl PerformanceView {
         &self,
         snapshot: &SystemSnapshot,
         static_info: &HostStaticInfo,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
     ) -> AnyElement {
@@ -1756,9 +1946,14 @@ impl PerformanceView {
             true,
         ));
 
+        let ribbon_h = match density {
+            UiDensity::Compact => 24.0,
+            UiDensity::Standard => 28.0,
+            UiDensity::Spacious => 34.0,
+        };
         let mut ribbon = div()
             .w_full()
-            .h(px(24.0))
+            .h(px(ribbon_h))
             .flex()
             .flex_row()
             .gap(px(2.5))
@@ -1903,6 +2098,7 @@ impl PerformanceView {
         sub_left: String,
         sub_right: String,
         accent: Hsla,
+        density: UiDensity,
         theme: &ThemePalette,
     ) -> AnyElement {
         let mono_font = mono_font_family();
@@ -1912,8 +2108,18 @@ impl PerformanceView {
         } else {
             theme.pill_track_bg.opacity(0.75)
         };
+        let led_h = match density {
+            UiDensity::Compact => 12.0,
+            UiDensity::Standard => 15.0,
+            UiDensity::Spacious => 18.0,
+        };
+        let val_sz = match density {
+            UiDensity::Compact => 12.0,
+            UiDensity::Standard => 13.5,
+            UiDensity::Spacious => 15.0,
+        };
 
-        let mut bar = div().w_full().h(px(12.0)).flex().flex_row().gap(px(2.5));
+        let mut bar = div().w_full().h(px(led_h)).flex().flex_row().gap(px(2.5));
         for i in 0..16_usize {
             let seg_color = if i >= lit {
                 track_off
@@ -1930,15 +2136,14 @@ impl PerformanceView {
         div()
             .flex_1()
             .min_w_0()
-            .px(px(10.0))
-            .py(px(8.5))
+            .p(px(density.card_pad() - 2.0))
             .rounded(px(SHAPE_SM))
             .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
             .flex()
             .flex_col()
-            .gap(px(6.5))
+            .gap(px(7.0))
             .child(
                 div()
                     .flex()
@@ -1948,7 +2153,7 @@ impl PerformanceView {
                     .gap(px(6.0))
                     .child(
                         div()
-                            .text_size(px(11.0))
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_secondary)
                             .truncate()
@@ -1957,7 +2162,7 @@ impl PerformanceView {
                     .child(
                         div()
                             .font_family(mono_font)
-                            .text_size(px(12.0))
+                            .text_size(px(val_sz))
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .whitespace_nowrap()
@@ -1986,6 +2191,7 @@ impl PerformanceView {
         &self,
         snapshot: &SystemSnapshot,
         vw: f32,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
     ) -> Option<AnyElement> {
@@ -2016,6 +2222,7 @@ impl PerformanceView {
             },
             format!("{:.0}%", vram_ratio * 100.0),
             theme.gpu_emerald,
+            density,
             theme,
         );
 
@@ -2036,6 +2243,7 @@ impl PerformanceView {
             gpu.pcie_link.clone().unwrap_or_else(|| gpu.driver.clone()),
             format!("~{power_ceiling:.0}W"),
             theme.disk_amber,
+            density,
             theme,
         );
 
@@ -2051,6 +2259,7 @@ impl PerformanceView {
                 .unwrap_or_else(|| t(lang, "温控正常", "Nominal").to_string()),
             "95°C".to_string(),
             theme.cpu_blue,
+            density,
             theme,
         );
 
@@ -2061,6 +2270,7 @@ impl PerformanceView {
             gpu.vendor.clone(),
             gpu.driver.clone(),
             theme.mem_violet,
+            density,
             theme,
         );
 
@@ -2163,6 +2373,7 @@ impl PerformanceView {
     fn render_embedded_disk_instrument(
         &mut self,
         snapshot: &SystemSnapshot,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
@@ -2259,8 +2470,8 @@ impl PerformanceView {
                             .child(
                                 div()
                                     .flex_1()
-                                    .h(px(9.0))
-                                    .rounded(px(4.5))
+                                    .h(px(density.bar_height() + 5.0))
+                                    .rounded(px(5.0))
                                     .bg(track_bg)
                                     .overflow_hidden()
                                     .flex()
@@ -2285,8 +2496,8 @@ impl PerformanceView {
                             .child(
                                 div()
                                     .flex_1()
-                                    .h(px(9.0))
-                                    .rounded(px(4.5))
+                                    .h(px(density.bar_height() + 5.0))
+                                    .rounded(px(5.0))
                                     .bg(track_bg)
                                     .overflow_hidden()
                                     .flex()
@@ -2401,6 +2612,7 @@ impl PerformanceView {
     fn render_embedded_network_instrument(
         &mut self,
         snapshot: &SystemSnapshot,
+        density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
         dt: f32,
@@ -2447,10 +2659,15 @@ impl PerformanceView {
         let make_duplex_row =
             |label: &'static str, val_bps: u64, ratio: f32, peak: f32, color: Hsla| {
                 let show_peak = peak > ratio + 0.03 && peak > 0.06;
+                let duplex_h = match density {
+                    UiDensity::Compact => 12.0,
+                    UiDensity::Standard => 14.0,
+                    UiDensity::Spacious => 17.0,
+                };
                 let mut bar = div()
                     .relative()
                     .flex_1()
-                    .h(px(12.0))
+                    .h(px(duplex_h))
                     .rounded(px(6.0))
                     .bg(track_bg)
                     .overflow_hidden()
@@ -2622,57 +2839,32 @@ impl PerformanceView {
             .unwrap_or("—")
             .to_string();
 
-        // Compute per-CCD average load if multi-CCD topology is present
-        let mut ccd_loads: Vec<(String, f32)> = Vec::new();
-        if !static_info.cpu_physical_core_map.is_empty() {
-            let max_ccd = static_info
-                .cpu_physical_core_map
-                .iter()
-                .map(|m| m.ccd_index)
-                .max()
-                .unwrap_or(0);
-            let ccd_count = (max_ccd + 1).max(static_info.cpu_ccd_labels.len());
-            if ccd_count >= 2 {
-                for ccd_idx in 0..ccd_count {
-                    let mut sum = 0.0_f32;
-                    let mut count = 0usize;
-                    for core_map in static_info
-                        .cpu_physical_core_map
-                        .iter()
-                        .filter(|m| m.ccd_index == ccd_idx)
-                    {
-                        for &tid in &core_map.threads {
-                            if let Some(c) = Self::find_core_metric(&snapshot.cpu.cores, tid) {
-                                sum += c.usage_pct;
-                                count += 1;
-                            }
-                        }
-                    }
-                    if count > 0 {
-                        let label = static_info
-                            .cpu_ccd_labels
-                            .get(ccd_idx)
-                            .cloned()
-                            .unwrap_or_else(|| format!("CCD {ccd_idx}"));
-                        ccd_loads.push((label, (sum / count as f32).clamp(0.0, 100.0)));
-                    }
-                }
-            }
-        } else if static_info.cpu_ccd_labels.len() >= 2 && !snapshot.cpu.cores.is_empty() {
-            let ccd_count = static_info.cpu_ccd_labels.len();
-            let chunk_size = snapshot.cpu.cores.len().div_ceil(ccd_count);
-            for (ccd_idx, label) in static_info.cpu_ccd_labels.iter().enumerate() {
-                let start = ccd_idx * chunk_size;
-                let end = (start + chunk_size).min(snapshot.cpu.cores.len());
-                if start < end {
-                    let slice = &snapshot.cpu.cores[start..end];
-                    let avg = slice.iter().map(|c| c.usage_pct).sum::<f32>() / slice.len() as f32;
-                    ccd_loads.push((label.clone(), avg.clamp(0.0, 100.0)));
-                }
-            }
+        // Card 1 — Processor Hardware Dossier
+        let mut pstate_parts: Vec<String> = Vec::with_capacity(3);
+        if let Some(driver) = static_info
+            .cpu_scaling_driver
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            pstate_parts.push(driver.to_string());
+        }
+        if let Some(epp) = static_info
+            .cpu_epp
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            pstate_parts.push(epp.to_string());
+        }
+        if let Some(boost) = static_info.cpu_boost_enabled {
+            pstate_parts.push(if boost {
+                "Boost ON".to_string()
+            } else {
+                "Boost OFF".to_string()
+            });
         }
 
-        // Card 1 — Processor Hardware Dossier & CCD Load Comparison
         let mut dossier_card = div()
             .p(px(density.card_pad()))
             .rounded(px(SHAPE_MD))
@@ -2705,15 +2897,36 @@ impl PerformanceView {
                 governor_str,
                 theme.text_secondary,
                 theme,
-            ))
-            .child(Self::render_kv_row(
-                t(lang, "系统进程 / 线程", "Processes / Threads"),
-                format!("{} / {total_threads}", snapshot.processes.len()),
-                theme.text_primary,
-                theme,
             ));
 
-        let _ = ccd_loads;
+        if !pstate_parts.is_empty() {
+            dossier_card = dossier_card.child(Self::render_kv_row(
+                t(lang, "调频驱动", "P-State / EPP"),
+                pstate_parts.join(" · "),
+                theme.text_secondary,
+                theme,
+            ));
+        }
+        if let Some(ucode) = static_info
+            .cpu_microcode
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            dossier_card = dossier_card.child(Self::render_kv_row(
+                t(lang, "微码版本", "Microcode"),
+                ucode.to_string(),
+                theme.text_secondary,
+                theme,
+            ));
+        }
+
+        dossier_card = dossier_card.child(Self::render_kv_row(
+            t(lang, "系统进程 / 线程", "Processes / Threads"),
+            format!("{} / {total_threads}", snapshot.processes.len()),
+            theme.text_primary,
+            theme,
+        ));
 
         if !static_info.cpu_features.is_empty() {
             let mut feat_row = div()
@@ -2745,6 +2958,21 @@ impl PerformanceView {
             dt,
             animate_bars,
         );
+
+        let mut sched_parts = vec![
+            Self::format_rate_per_sec(snapshot.cpu.ctxt_per_sec),
+            Self::format_rate_per_sec(snapshot.cpu.intr_per_sec),
+            format!(
+                "R{}/B{}",
+                snapshot.cpu.procs_running, snapshot.cpu.procs_blocked
+            ),
+        ];
+        if snapshot.cpu.softirq_pct >= 0.2 {
+            sched_parts.push(format!("SoftIRQ {:.1}%", snapshot.cpu.softirq_pct));
+        }
+        if snapshot.cpu.steal_pct >= 0.2 {
+            sched_parts.push(format!("Steal {:.1}%", snapshot.cpu.steal_pct));
+        }
 
         let pressure_card = div()
             .p(px(density.card_pad()))
@@ -2804,6 +3032,9 @@ impl PerformanceView {
                     .pt(px(2.0))
                     .border_t_1()
                     .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
                     .child(Self::render_kv_row(
                         t(lang, "平均负载 1m / 5m / 15m", "Load Avg 1m / 5m / 15m"),
                         format!(
@@ -2813,6 +3044,12 @@ impl PerformanceView {
                             snapshot.cpu.load_avg[2]
                         ),
                         theme.text_primary,
+                        theme,
+                    ))
+                    .child(Self::render_kv_row(
+                        t(lang, "调度 / 中断 / 队列", "Ctx / Intr / RunQ"),
+                        sched_parts.join(" · "),
+                        theme.text_secondary,
                         theme,
                     )),
             );
@@ -2956,8 +3193,7 @@ impl PerformanceView {
             .into_any_element()
     }
 
-    /// Right Companion Pane — Memory: Visual Composition Map + Physical DIMM Slots + Top-8 Consumers.
-    #[allow(clippy::too_many_arguments)]
+    /// Right Companion Pane — Memory: Kernel Telemetry + Physical DIMM Slots + Top-8 Consumers.
     fn render_memory_companion(
         &mut self,
         snapshot: &SystemSnapshot,
@@ -2965,37 +3201,8 @@ impl PerformanceView {
         density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
-        dt: f32,
-        animate_bars: bool,
     ) -> AnyElement {
         let mem = &snapshot.memory;
-        let total_f = mem.total_bytes.max(1) as f32;
-        let cache_buf = mem.cached_bytes.saturating_add(mem.buffers_bytes);
-        let zram_used = mem
-            .zram
-            .as_ref()
-            .map(|z| z.mem_used_total_bytes)
-            .unwrap_or(0);
-
-        let used_r = self.damp_bar(
-            "mem:used",
-            (mem.used_bytes as f32 / total_f).clamp(0.0, 1.0),
-            dt,
-            animate_bars,
-        );
-        let cache_r = self.damp_bar(
-            "mem:cache",
-            (cache_buf as f32 / total_f).clamp(0.0, (1.0 - used_r).max(0.0)),
-            dt,
-            animate_bars,
-        );
-        let zram_r = self.damp_bar(
-            "mem:zram",
-            (zram_used as f32 / total_f).clamp(0.0, (1.0 - used_r - cache_r).max(0.0)),
-            dt,
-            animate_bars,
-        );
-
         let (psi_label, psi_fg, psi_bg) = theme.psi_health(snapshot.psi.mem_some_avg10, lang);
 
         let zram_str = mem
@@ -3004,7 +3211,7 @@ impl PerformanceView {
             .filter(|z| z.orig_data_bytes > 0 || z.mem_used_total_bytes > 0)
             .map(|z| {
                 format!(
-                    "{} → {} ({:.2}x)",
+                    "{} / {} ({:.2}x)",
                     format_bytes(z.orig_data_bytes),
                     format_bytes(z.compr_data_bytes),
                     z.compression_ratio()
@@ -3029,6 +3236,19 @@ impl PerformanceView {
             .filter(|s| !s.is_empty())
             .unwrap_or("—")
             .to_string();
+
+        let mut vm_policy_parts: Vec<String> = Vec::with_capacity(2);
+        if let Some(swappiness) = static_info.vm_swappiness {
+            vm_policy_parts.push(format!("swappiness {swappiness}"));
+        }
+        if let Some(thp) = static_info
+            .thp_mode
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            vm_policy_parts.push(format!("THP {thp}"));
+        }
 
         let dimms_card: Option<AnyElement> = if !static_info.memory_dimms.is_empty() {
             let populated = static_info
@@ -3283,8 +3503,8 @@ impl PerformanceView {
                         psi_bg,
                     )),
             )
-            .child(
-                div()
+            .child({
+                let mut mem_card = div()
                     .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
@@ -3293,56 +3513,6 @@ impl PerformanceView {
                     .flex()
                     .flex_col()
                     .gap(px(7.0))
-                    .child(tri_segment_bar(
-                        used_r,
-                        cache_r,
-                        zram_r,
-                        theme.mem_violet,
-                        theme.cpu_blue,
-                        theme.zram_teal,
-                        theme.surface_highest,
-                    ))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(10.0))
-                            .child(Self::render_legend_dot_item(
-                                theme.mem_violet,
-                                if lang.is_zh() {
-                                    format!("应用已用 {}", format_bytes(mem.used_bytes))
-                                } else {
-                                    format!("App Used {}", format_bytes(mem.used_bytes))
-                                },
-                                theme,
-                            ))
-                            .child(Self::render_legend_dot_item(
-                                theme.cpu_blue,
-                                if lang.is_zh() {
-                                    format!("缓存 {}", format_bytes(cache_buf))
-                                } else {
-                                    format!("Cache {}", format_bytes(cache_buf))
-                                },
-                                theme,
-                            ))
-                            .child(Self::render_legend_dot_item(
-                                theme.zram_teal,
-                                format!("ZRAM {}", format_bytes(zram_used)),
-                                theme,
-                            )),
-                    )
-                    .child(Self::render_kv_row(
-                        "Page Cache / Buffers",
-                        format!(
-                            "{} / {}",
-                            format_bytes(mem.cached_bytes),
-                            format_bytes(mem.buffers_bytes)
-                        ),
-                        theme.text_secondary,
-                        theme,
-                    ))
                     .child(Self::render_kv_row(
                         t(lang, "ZRAM 压缩池", "ZRAM Pool"),
                         zram_str,
@@ -3360,8 +3530,37 @@ impl PerformanceView {
                         dimm_str,
                         theme.text_primary,
                         theme,
-                    )),
-            )
+                    ))
+                    .child(Self::render_kv_row(
+                        t(lang, "脏页 / 回写", "Dirty / Writeback"),
+                        format!(
+                            "{} / {}",
+                            format_bytes(mem.dirty_bytes),
+                            format_bytes(mem.writeback_bytes)
+                        ),
+                        theme.text_secondary,
+                        theme,
+                    ))
+                    .child(Self::render_kv_row(
+                        t(lang, "内核 Slab / 大页", "Kernel Slab / THP"),
+                        format!(
+                            "{} / {}",
+                            format_bytes(mem.slab_bytes),
+                            format_bytes(mem.anon_huge_pages_bytes)
+                        ),
+                        theme.text_secondary,
+                        theme,
+                    ));
+                if !vm_policy_parts.is_empty() {
+                    mem_card = mem_card.child(Self::render_kv_row(
+                        t(lang, "内核内存策略", "VM Policy"),
+                        vm_policy_parts.join(" · "),
+                        theme.text_secondary,
+                        theme,
+                    ));
+                }
+                mem_card
+            })
             .children(dimms_card)
             .child(
                 div()
@@ -3456,18 +3655,14 @@ impl PerformanceView {
             .into_any_element()
     }
 
-    /// Right Companion Pane — GPU: Per-GPU VRAM/Temp/Power + DRM fdinfo Top-8 Consumers.
-    #[allow(clippy::too_many_arguments)]
+    /// Right Companion Pane — GPU: Hardware Identity Dossier + DRM fdinfo Top-8 Consumers.
     fn render_gpu_companion(
         &mut self,
         snapshot: &SystemSnapshot,
         density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
-        dt: f32,
-        animate_bars: bool,
     ) -> AnyElement {
-        let sys_mem_total = snapshot.memory.total_bytes.max(1) as f32;
         let mut root = div().flex().flex_col().gap(px(10.0)).child(
             div()
                 .flex()
@@ -3520,40 +3715,6 @@ impl PerformanceView {
             ));
         } else {
             for gpu in &snapshot.gpus {
-                let busy_r = self.damp_bar(
-                    &format!("gpu:{}:busy", gpu.id),
-                    gpu.busy_pct / 100.0,
-                    dt,
-                    animate_bars,
-                );
-                let (vram_label, vram_target) = if gpu.vram_total_bytes > 0 {
-                    let ratio =
-                        (gpu.vram_used_bytes as f32 / gpu.vram_total_bytes as f32).clamp(0.0, 1.0);
-                    (
-                        format!(
-                            "{} / {}",
-                            format_bytes(gpu.vram_used_bytes),
-                            format_bytes(gpu.vram_total_bytes)
-                        ),
-                        ratio,
-                    )
-                } else {
-                    (
-                        if lang.is_zh() {
-                            format!("{} (共享显存)", format_bytes(gpu.vram_used_bytes))
-                        } else {
-                            format!("{} (Shared)", format_bytes(gpu.vram_used_bytes))
-                        },
-                        (gpu.vram_used_bytes as f32 / sys_mem_total).clamp(0.0, 1.0),
-                    )
-                };
-                let vram_r = self.damp_bar(
-                    &format!("gpu:{}:vram", gpu.id),
-                    vram_target,
-                    dt,
-                    animate_bars,
-                );
-
                 let mut badges = div()
                     .flex()
                     .flex_row()
@@ -3565,22 +3726,50 @@ impl PerformanceView {
                         theme.text_secondary,
                         theme.surface_high,
                     ));
-                if let Some(temp) = gpu.temp_celsius {
+                if gpu.vram_total_bytes > 0 {
                     badges = badges.child(Self::render_chip(
-                        format!("{temp:.0}°C"),
+                        format!("VRAM {}", format_bytes(gpu.vram_total_bytes)),
+                        theme.gpu_emerald,
+                        theme.gpu_emerald_fill,
+                    ));
+                }
+                if let Some(curr) = gpu
+                    .pcie_link
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let pcie_label = match gpu
+                        .pcie_max_link
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty() && *s != curr)
+                    {
+                        Some(max) => format!("{curr} (Max {max})"),
+                        None => curr.to_string(),
+                    };
+                    badges = badges.child(Self::render_chip(
+                        pcie_label,
                         theme.text_secondary,
                         theme.surface_high,
                     ));
                 }
-                if let Some(watts) = gpu.power_watts {
+                if let Some(rebar) = gpu.rebar_enabled {
+                    let (label, fg, bg) = if rebar {
+                        ("ReBAR: ON", theme.gpu_emerald, theme.gpu_emerald_fill)
+                    } else {
+                        ("ReBAR: OFF", theme.text_muted, theme.surface_high)
+                    };
+                    badges = badges.child(Self::render_chip(label, fg, bg));
+                }
+                if let Some(rpm) = gpu.fan_rpm {
                     badges = badges.child(Self::render_chip(
-                        format!("{watts:.1}W"),
-                        theme.disk_amber,
-                        theme.warn_container,
+                        format!("{rpm} RPM"),
+                        theme.text_secondary,
+                        theme.surface_high,
                     ));
                 }
 
-                let _ = (busy_r, vram_r, vram_label);
                 root = root.child(
                     div()
                         .p(px(density.card_pad()))
@@ -3724,15 +3913,12 @@ impl PerformanceView {
     }
 
     /// Right Companion Pane — Disk: Per-Disk NVMe/SSD cards + Top-6 Disk I/O Consumers.
-    #[allow(clippy::too_many_arguments)]
     fn render_disk_companion(
         &mut self,
         snapshot: &SystemSnapshot,
         density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
-        dt: f32,
-        animate_bars: bool,
     ) -> AnyElement {
         let max_io_psi = snapshot.psi.io_some_avg10.max(snapshot.psi.io_full_avg10);
         let (psi_label, psi_fg, psi_bg) = theme.psi_health(max_io_psi, lang);
@@ -3776,14 +3962,6 @@ impl PerformanceView {
                 )),
         );
 
-        let live_peak = snapshot
-            .disks
-            .iter()
-            .map(|d| d.read_bps.max(d.write_bps))
-            .max()
-            .unwrap_or(0) as f32;
-        let live_scale = live_peak.max(512.0 * 1024.0);
-
         if snapshot.disks.is_empty() {
             root = root.child(Self::render_empty_state(
                 IconName::HardDrive,
@@ -3797,25 +3975,6 @@ impl PerformanceView {
             ));
         } else {
             for disk in &snapshot.disks {
-                let read_r = self.damp_bar(
-                    &format!("disk:{}:r", disk.name),
-                    perceptual_throughput_ratio(disk.read_bps, live_scale),
-                    dt,
-                    animate_bars,
-                );
-                let write_r = self.damp_bar(
-                    &format!("disk:{}:w", disk.name),
-                    perceptual_throughput_ratio(disk.write_bps, live_scale),
-                    dt,
-                    animate_bars,
-                );
-                let busy_r = self.damp_bar(
-                    &format!("disk:{}:busy", disk.name),
-                    disk.busy_pct / 100.0,
-                    dt,
-                    animate_bars,
-                );
-
                 let mut pills = div()
                     .flex()
                     .flex_row()
@@ -3835,6 +3994,15 @@ impl PerformanceView {
                         disk.kind.clone(),
                         theme.on_primary_container,
                         theme.primary_container,
+                    ));
+                }
+                if let Some(ref link) = disk.pcie_link
+                    && !link.trim().is_empty()
+                {
+                    pills = pills.child(Self::render_chip(
+                        link.trim().to_string(),
+                        theme.disk_amber,
+                        theme.disk_amber_fill,
                     ));
                 }
                 if disk.total_bytes > 0 {
@@ -3922,7 +4090,6 @@ impl PerformanceView {
                     ));
                 }
 
-                let _ = (read_r, write_r, busy_r);
                 let mut disk_card = div()
                     .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
@@ -4057,7 +4224,7 @@ impl PerformanceView {
                 .child(t(
                     lang,
                     "磁盘 I/O 活跃进程 Top-6",
-                    "Top-6 Active Disk I/O Processes",
+                    "Top-6 Disk I/O Processes",
                 )),
         );
 
@@ -4126,22 +4293,21 @@ impl PerformanceView {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(px(5.0))
                                 .flex_shrink_0()
+                                .font_family(mono_font)
+                                .text_size(px(11.5))
                                 .child(
                                     div()
-                                        .font_family(mono_font)
-                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.net_cyan)
+                                        .text_color(theme.disk_amber)
                                         .child(format!("R {}", format_bps(p.disk_read_bps))),
                                 )
+                                .child(div().text_color(theme.text_muted).child("·"))
                                 .child(
                                     div()
-                                        .font_family(mono_font)
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_color(theme.disk_amber)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.net_cyan)
                                         .child(format!("W {}", format_bps(p.disk_write_bps))),
                                 ),
                         )
@@ -4151,16 +4317,16 @@ impl PerformanceView {
         root.child(proc_section).into_any_element()
     }
 
-    /// Right Companion Pane — Network: Physical NIC cards + active throughput summary.
+    /// Right Companion Pane — Network: Network Stack Dossier + Physical NIC cards with clickable IP pills.
     #[allow(clippy::too_many_arguments)]
     fn render_network_companion(
         &mut self,
         snapshot: &SystemSnapshot,
+        static_info: &HostStaticInfo,
         density: UiDensity,
         theme: &ThemePalette,
         lang: AppLanguage,
-        dt: f32,
-        animate_bars: bool,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let up_count = snapshot.networks.iter().filter(|n| n.is_up).count();
         let phys_count = snapshot.networks.iter().filter(|n| !n.is_virtual).count();
@@ -4214,13 +4380,62 @@ impl PerformanceView {
                 )),
         );
 
-        let live_peak = snapshot
-            .networks
-            .iter()
-            .map(|n| n.rx_bps.max(n.tx_bps))
-            .max()
-            .unwrap_or(0) as f32;
-        let live_scale = live_peak.max(128.0 * 1024.0);
+        let tcp_cc = static_info
+            .tcp_congestion_control
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let gateway = static_info
+            .default_gateway
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let has_dns = !static_info.dns_servers.is_empty();
+
+        if tcp_cc.is_some() || gateway.is_some() || has_dns {
+            let mut stack_card = div()
+                .p(px(density.card_pad()))
+                .rounded(px(SHAPE_MD))
+                .bg(theme.stage_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .flex_col()
+                .gap(px(6.5))
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_secondary)
+                        .child(t(lang, "网络协议栈", "Network Stack")),
+                );
+            if let Some(cc) = tcp_cc {
+                let cc_color = if cc.eq_ignore_ascii_case("bbr") {
+                    theme.gpu_emerald
+                } else {
+                    theme.text_primary
+                };
+                stack_card =
+                    stack_card.child(Self::render_kv_row("TCP", cc.to_string(), cc_color, theme));
+            }
+            if let Some(gw) = gateway {
+                stack_card = stack_card.child(Self::render_kv_row(
+                    t(lang, "默认网关", "Gateway"),
+                    gw.to_string(),
+                    theme.text_primary,
+                    theme,
+                ));
+            }
+            if has_dns {
+                stack_card = stack_card.child(Self::render_kv_row(
+                    "DNS",
+                    static_info.dns_servers.join(", "),
+                    theme.text_secondary,
+                    theme,
+                ));
+            }
+            root = root.child(stack_card);
+        }
 
         let mut ordered_nics: Vec<_> = snapshot.networks.iter().collect();
         ordered_nics.sort_by_key(|n| (n.is_virtual, !n.is_up));
@@ -4233,20 +4448,8 @@ impl PerformanceView {
                 theme,
             ));
         } else {
-            for net in ordered_nics {
-                let rx_r = self.damp_bar(
-                    &format!("net:{}:rx", net.interface),
-                    perceptual_throughput_ratio(net.rx_bps, live_scale),
-                    dt,
-                    animate_bars,
-                );
-                let tx_r = self.damp_bar(
-                    &format!("net:{}:tx", net.interface),
-                    perceptual_throughput_ratio(net.tx_bps, live_scale),
-                    dt,
-                    animate_bars,
-                );
-
+            let mono_font = mono_font_family();
+            for (nic_idx, net) in ordered_nics.into_iter().enumerate() {
                 let (state_label, state_fg, state_bg) = if net.is_up {
                     ("UP", theme.status_healthy, theme.status_healthy_bg)
                 } else {
@@ -4286,6 +4489,22 @@ impl PerformanceView {
                         theme.surface_high,
                     ));
                 }
+                if let Some(mtu) = net.mtu
+                    && mtu > 0
+                {
+                    pills = pills.child(Self::render_chip(
+                        format!("MTU {mtu}"),
+                        theme.text_secondary,
+                        theme.surface_high,
+                    ));
+                }
+                if let Some(dbm) = net.wifi_signal_dbm {
+                    pills = pills.child(Self::render_chip(
+                        format!("Wi-Fi {dbm} dBm"),
+                        theme.net_cyan,
+                        theme.net_cyan_fill,
+                    ));
+                }
                 pills = pills.child(Self::render_chip(state_label, state_fg, state_bg));
 
                 let primary_title = net
@@ -4296,64 +4515,227 @@ impl PerformanceView {
                     .to_string();
                 let show_sub_iface = net.model.as_deref().is_some_and(|m| !m.trim().is_empty());
 
-                root = root.child(
-                    div()
-                        .p(px(density.card_pad()))
-                        .rounded(px(SHAPE_MD))
-                        .bg(theme.stage_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .hover(|s| s.bg(theme.surface_high))
+                let ipv4_disp = net
+                    .ipv4_cidr
+                    .as_deref()
+                    .or(net.ipv4.as_deref())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let ipv4_copy = net
+                    .ipv4
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .or_else(|| {
+                        ipv4_disp
+                            .as_deref()
+                            .map(|s| s.split('/').next().unwrap_or(s).to_string())
+                    });
+                let ipv6_disp = net
+                    .ipv6
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+
+                let total_pps = net.rx_pps.saturating_add(net.tx_pps);
+                let total_drop_err = net
+                    .rx_drops
+                    .saturating_add(net.tx_drops)
+                    .saturating_add(net.rx_errors)
+                    .saturating_add(net.tx_errors);
+
+                let mut nic_card = div()
+                    .p(px(density.card_pad()))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(|s| s.bg(theme.surface_high))
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_size(px(13.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(SharedString::from(primary_title)),
+                            )
+                            .children(show_sub_iface.then(|| {
+                                div()
+                                    .text_size(px(11.5))
+                                    .text_color(theme.text_muted)
+                                    .flex_shrink_0()
+                                    .child(SharedString::from(net.interface.clone()))
+                            })),
+                    )
+                    .child(pills);
+
+                if ipv4_disp.is_some() || ipv6_disp.is_some() {
+                    let mut ip_row = div()
                         .flex()
-                        .flex_col()
-                        .gap(px(7.0))
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(6.0));
+                    if let (Some(disp), Some(ip_to_copy)) = (ipv4_disp, ipv4_copy) {
+                        ip_row = ip_row.child(
+                            div()
+                                .id(("net-copy-ipv4", nic_idx))
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_lowest)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .cursor_pointer()
+                                .hover(|s| {
+                                    s.bg(theme.surface_high)
+                                        .border_color(theme.net_cyan.opacity(0.45))
+                                })
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.0))
+                                .font_family(mono_font)
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.net_cyan)
+                                .on_click(cx.listener(move |_this, _, _, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        ip_to_copy.clone(),
+                                    ));
+                                }))
+                                .child(SharedString::from(disp))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(IconName::Copy),
+                                ),
+                        );
+                    }
+                    if let Some(v6) = ipv6_disp {
+                        let v6_copy = v6.split('/').next().unwrap_or(&v6).to_string();
+                        ip_row = ip_row.child(
+                            div()
+                                .id(("net-copy-ipv6", nic_idx))
+                                .max_w_full()
+                                .px(px(8.0))
+                                .py(px(3.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_lowest)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .cursor_pointer()
+                                .hover(|s| {
+                                    s.bg(theme.surface_high).border_color(theme.border_strong)
+                                })
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.0))
+                                .font_family(mono_font)
+                                .text_size(px(11.0))
+                                .text_color(theme.text_secondary)
+                                .on_click(cx.listener(move |_this, _, _, cx| {
+                                    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                        v6_copy.clone(),
+                                    ));
+                                }))
+                                .child(div().min_w_0().truncate().child(SharedString::from(v6)))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .flex_shrink_0()
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(IconName::Copy),
+                                ),
+                        );
+                    }
+                    nic_card = nic_card.child(ip_row);
+                }
+
+                nic_card = nic_card.child(
+                    div()
+                        .pt(px(2.0))
+                        .border_t_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .font_family(mono_font)
+                        .text_size(px(11.5))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .justify_between()
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .truncate()
-                                        .child(SharedString::from(primary_title)),
+                                        .text_color(theme.net_cyan)
+                                        .child(format!("RX {}", format_bps(net.rx_bps))),
                                 )
-                                .children(show_sub_iface.then(|| {
+                                .child(div().text_color(theme.text_muted).child("·"))
+                                .child(
                                     div()
-                                        .text_size(px(11.5))
-                                        .text_color(theme.text_muted)
-                                        .flex_shrink_0()
-                                        .child(SharedString::from(net.interface.clone()))
-                                })),
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.cpu_blue)
+                                        .child(format!("TX {}", format_bps(net.tx_bps))),
+                                ),
                         )
-                        .child(pills)
-                        .child(Self::render_labeled_bar_row(
-                            t(lang, "下行 RX", "Download RX"),
-                            format_bps(net.rx_bps),
-                            rx_r,
-                            theme.net_cyan,
-                            density,
-                            theme,
-                        ))
-                        .child(Self::render_labeled_bar_row(
-                            t(lang, "上行 TX", "Upload TX"),
-                            format_bps(net.tx_bps),
-                            tx_r,
-                            theme.cpu_blue,
-                            density,
-                            theme,
-                        )),
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_color(theme.text_muted)
+                                        .child(format!("{total_pps} pkt/s")),
+                                )
+                                .child(div().text_color(theme.text_muted).child("·"))
+                                .child(
+                                    div()
+                                        .text_color(if total_drop_err > 0 {
+                                            theme.status_warning
+                                        } else {
+                                            theme.text_muted
+                                        })
+                                        .child(format!("Drop/Err {total_drop_err}")),
+                                ),
+                        ),
                 );
+
+                root = root.child(nic_card);
             }
         }
 
-        let _ = up_count;
         root.into_any_element()
     }
 }
@@ -4373,7 +4755,6 @@ impl Render for PerformanceView {
         let density = UiDensity::from_viewport(vw);
         let is_desktop_dual = vw >= 1180.0 && vh >= 620.0;
         let is_wide_lens = vw >= 1100.0;
-        let stack_kpis = vw < 720.0;
 
         let window_active = window.is_window_active();
 
@@ -4655,7 +5036,6 @@ impl Render for PerformanceView {
         let lens_deck = if is_wide_lens {
             let mut dock =
                 div()
-                    .h(px(density.top_card_height().min(86.0)))
                     .flex_shrink_0()
                     .rounded(px(SHAPE_MD))
                     .bg(theme.surface_container)
@@ -4665,7 +5045,7 @@ impl Render for PerformanceView {
                     .flex()
                     .flex_row()
                     .children(lens_items.into_iter().enumerate().map(|(i, c)| {
-                        self.render_lens_card(i, c, &theme, density, None, i < 4, cx)
+                        self.render_lens_card(i, c, &theme, density, false, i < 4, cx)
                     }));
             if !theme.is_dark {
                 dock = dock.shadow_xs();
@@ -4676,10 +5056,10 @@ impl Render for PerformanceView {
             let row1: Vec<AnyElement> = iter
                 .by_ref()
                 .take(3)
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(74.0), i < 2, cx))
+                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, true, i < 2, cx))
                 .collect();
             let row2: Vec<AnyElement> = iter
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(74.0), i < 4, cx))
+                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, true, i < 4, cx))
                 .collect();
             let mut dock = div()
                 .flex_shrink_0()
@@ -4705,215 +5085,73 @@ impl Render for PerformanceView {
             dock.into_any_element()
         };
 
-        // Left Pane Header Title & 4 Sculpted KPI Blocks per Metric
-        let (pane_title, pane_subtitle, kpi_blocks): (String, String, Vec<AnyElement>) = match self
-            .metric
-        {
+        // Left Pane Header Title & Crisp Hardware Subtitle per Metric
+        let (pane_title, pane_subtitle): (String, String) = match self.metric {
             MetricKind::Cpu => {
-                let peak_freq = snapshot
-                    .cpu
-                    .cores
-                    .iter()
-                    .map(|c| c.freq_mhz)
-                    .max()
-                    .unwrap_or(snapshot.cpu.avg_freq_mhz);
-                let temp_val = snapshot
-                    .cpu
-                    .temp_celsius
-                    .map(|t| format!("{t:.1} °C"))
-                    .unwrap_or_else(|| "—".to_string());
-                let power_sub = snapshot
-                    .cpu
-                    .power_watts
-                    .map(|w| {
-                        if lang.is_zh() {
-                            format!("{w:.1} W 封装功耗")
-                        } else {
-                            format!("{w:.1} W Package")
-                        }
-                    })
-                    .unwrap_or_else(|| format!("IOWait {}", format_pct(snapshot.cpu.iowait_pct)));
-                let l3_sub = static_info
-                    .cpu_l3_cache_bytes
-                    .filter(|&b| b > 0)
-                    .map(|b| {
-                        if lang.is_zh() {
-                            format!("L3 {} 缓存", format_bytes(b))
-                        } else {
-                            format!("L3 {} Cache", format_bytes(b))
-                        }
-                    })
-                    .unwrap_or_else(|| {
-                        format!(
-                            "5m {:.2} · 15m {:.2}",
-                            snapshot.cpu.load_avg[1], snapshot.cpu.load_avg[2]
-                        )
-                    });
+                let physical_cores = if static_info.physical_cores > 0 {
+                    static_info.physical_cores
+                } else {
+                    snapshot.cpu.cores.len()
+                };
+                let logical_cores = if static_info.logical_cores > 0 {
+                    static_info.logical_cores
+                } else {
+                    snapshot.cpu.cores.len()
+                };
+                let subtitle = if let Some(l3) = static_info.cpu_l3_cache_bytes.filter(|&b| b > 0) {
+                    format!(
+                        "{physical_cores}C / {logical_cores}T · L3 {}",
+                        format_bytes(l3)
+                    )
+                } else if let Some(gov) = static_info
+                    .cpu_governor
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    format!("{physical_cores}C / {logical_cores}T · {gov}")
+                } else {
+                    format!("{physical_cores}C / {logical_cores}T")
+                };
                 (
                     format!(
                         "{} ({}C/{}T)",
-                        static_info.cpu_model,
-                        static_info.physical_cores,
-                        static_info.logical_cores
+                        static_info.cpu_model, physical_cores, logical_cores
                     ),
-                    t(
-                        lang,
-                        "原地时间机器：悬停波形任意位置即可回溯历史尖峰进程",
-                        "In-Place Time Machine: hover anywhere on the chart to inspect historical spike processes",
-                    )
-                    .to_string(),
-                    vec![
-                        Self::render_kpi_block(
-                            t(lang, "总利用率", "Total Usage"),
-                            format_pct(snapshot.cpu.total_pct),
-                            format!(
-                                "Usr {:.1}% · Sys {:.1}%",
-                                snapshot.cpu.user_pct, snapshot.cpu.system_pct
-                            ),
-                            theme.cpu_blue,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "实时均频 / 峰值", "Avg / Peak Clock"),
-                            format_freq_mhz(snapshot.cpu.avg_freq_mhz),
-                            if lang.is_zh() {
-                                format!("峰值 {}", format_freq_mhz(peak_freq))
-                            } else {
-                                format!("Peak {}", format_freq_mhz(peak_freq))
-                            },
-                            theme.text_primary,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "封装温度 / 功耗", "Package Temp / Power"),
-                            temp_val,
-                            power_sub,
-                            theme.disk_amber,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "系统负载 / L3", "Load Avg / L3"),
-                            format!("{:.2}", snapshot.cpu.load_avg[0]),
-                            l3_sub,
-                            theme.text_primary,
-                            density,
-                            &theme,
-                        ),
-                    ],
+                    subtitle,
                 )
             }
             MetricKind::Memory => {
                 let mem = &snapshot.memory;
-                let cache_buf = mem.cached_bytes.saturating_add(mem.buffers_bytes);
-                let spec = static_info
+                let total_str = format_bytes(mem.total_bytes);
+                let subtitle = match static_info
                     .memory_spec
                     .as_deref()
-                    .map(|s| format!(" · {s}"))
-                    .unwrap_or_default();
-                let (zram_val, zram_sub) = if let Some(z) = mem
-                    .zram
-                    .as_ref()
-                    .filter(|z| z.orig_data_bytes > 0 || z.mem_used_total_bytes > 0)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
                 {
-                    let saved = z.orig_data_bytes.saturating_sub(z.mem_used_total_bytes);
-                    (
-                        format!("{:.2}x", z.compression_ratio()),
-                        if lang.is_zh() {
-                            format!("ZRAM 净省 {}", format_bytes(saved))
-                        } else {
-                            format!("ZRAM Saved {}", format_bytes(saved))
-                        },
-                    )
-                } else if mem.swap_total_bytes > 0 {
-                    (
-                        format_bytes(mem.swap_used_bytes),
-                        if lang.is_zh() {
-                            format!("Swap 总计 {}", format_bytes(mem.swap_total_bytes))
-                        } else {
-                            format!("Swap Total {}", format_bytes(mem.swap_total_bytes))
-                        },
-                    )
-                } else {
-                    (
-                        t(lang, "未启用", "Disabled").to_string(),
-                        t(lang, "无活跃 ZRAM / Swap", "No active ZRAM / Swap").to_string(),
-                    )
+                    Some(spec) => format!("{total_str} · {spec}"),
+                    None => total_str.clone(),
                 };
                 (
                     if lang.is_zh() {
-                        format!(
-                            "{} 物理内存与 ZRAM 压缩流{spec}",
-                            format_bytes(mem.total_bytes)
-                        )
+                        format!("{total_str} 物理内存与 ZRAM 压缩流")
                     } else {
-                        format!(
-                            "{} Physical Memory & ZRAM Stream{spec}",
-                            format_bytes(mem.total_bytes)
-                        )
+                        format!("{total_str} Physical Memory & ZRAM Stream")
                     },
-                    t(
-                        lang,
-                        "原地时间机器：悬停波形回溯历史内存占用尖峰",
-                        "In-Place Time Machine: hover chart to inspect historical memory spikes",
-                    )
-                    .to_string(),
-                    vec![
-                        Self::render_kpi_block(
-                            t(lang, "已用 / 总容量", "Used / Total"),
-                            format_bytes(mem.used_bytes),
-                            if lang.is_zh() {
-                                format!("总计 {} ({mem_pct:.1}%)", format_bytes(mem.total_bytes))
-                            } else {
-                                format!("Total {} ({mem_pct:.1}%)", format_bytes(mem.total_bytes))
-                            },
-                            theme.mem_violet,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "立即可用", "Available"),
-                            format_bytes(mem.available_bytes),
-                            t(lang, "含可回收页缓存", "Includes reclaimable cache").to_string(),
-                            theme.status_healthy,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "页缓存 + 缓冲", "Cache + Buffers"),
-                            format_bytes(cache_buf),
-                            format!(
-                                "Cache {} · Buf {}",
-                                format_bytes(mem.cached_bytes),
-                                format_bytes(mem.buffers_bytes)
-                            ),
-                            theme.cpu_blue,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            "ZRAM / Swap",
-                            zram_val,
-                            zram_sub,
-                            theme.zram_teal,
-                            density,
-                            &theme,
-                        ),
-                    ],
+                    subtitle,
                 )
             }
             MetricKind::Gpu => {
                 if let Some(gpu) = primary_gpu {
-                    let vram_sub = if gpu.vram_total_bytes > 0 {
-                        if lang.is_zh() {
-                            format!("总显存 {}", format_bytes(gpu.vram_total_bytes))
-                        } else {
-                            format!("Total VRAM {}", format_bytes(gpu.vram_total_bytes))
-                        }
-                    } else {
-                        t(lang, "统一共享显存", "Unified Shared Memory").to_string()
+                    let subtitle = match gpu
+                        .pcie_link
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        Some(pcie) => format!("{} · {pcie}", gpu.driver),
+                        None => format!("{} · {}", gpu.vendor, gpu.driver),
                     };
                     (
                         if lang.is_zh() {
@@ -4921,59 +5159,7 @@ impl Render for PerformanceView {
                         } else {
                             format!("{} · GFX Engine & VRAM", gpu.name)
                         },
-                        if lang.is_zh() {
-                            format!(
-                                "{} ({}) · 悬停波形回溯历史 GPU 负载",
-                                gpu.vendor, gpu.driver
-                            )
-                        } else {
-                            format!(
-                                "{} ({}) · Hover chart to inspect historical GPU load",
-                                gpu.vendor, gpu.driver
-                            )
-                        },
-                        vec![
-                            Self::render_kpi_block(
-                                t(lang, "GFX 利用率", "GFX Usage"),
-                                format_pct(gpu.busy_pct),
-                                format!("{} · {}", gpu.vendor, gpu.driver),
-                                theme.gpu_emerald,
-                                density,
-                                &theme,
-                            ),
-                            Self::render_kpi_block(
-                                t(lang, "VRAM 已用", "VRAM Used"),
-                                format_bytes(gpu.vram_used_bytes),
-                                vram_sub,
-                                theme.net_cyan,
-                                density,
-                                &theme,
-                            ),
-                            Self::render_kpi_block(
-                                t(lang, "核心温度", "Core Temp"),
-                                gpu.temp_celsius
-                                    .map(|t| format!("{t:.0} °C"))
-                                    .unwrap_or_else(|| "—".to_string()),
-                                if lang.is_zh() {
-                                    format!("共 {} 块 GPU", snapshot.gpus.len())
-                                } else {
-                                    format!("{} GPU(s) Total", snapshot.gpus.len())
-                                },
-                                theme.text_primary,
-                                density,
-                                &theme,
-                            ),
-                            Self::render_kpi_block(
-                                t(lang, "实时功耗", "Live Power"),
-                                gpu.power_watts
-                                    .map(|w| format!("{w:.1} W"))
-                                    .unwrap_or_else(|| "—".to_string()),
-                                t(lang, "DRM / hwmon 遥测", "DRM / hwmon telemetry").to_string(),
-                                theme.disk_amber,
-                                density,
-                                &theme,
-                            ),
-                        ],
+                        subtitle,
                     )
                 } else {
                     (
@@ -4984,63 +5170,10 @@ impl Render for PerformanceView {
                             "No active DRM / sysfs GPU devices detected",
                         )
                         .to_string(),
-                        vec![
-                            Self::render_kpi_block(
-                                t(lang, "GFX 利用率", "GFX Usage"),
-                                "N/A".to_string(),
-                                t(lang, "无设备", "No device").to_string(),
-                                theme.gpu_emerald,
-                                density,
-                                &theme,
-                            ),
-                            Self::render_kpi_block(
-                                t(lang, "VRAM 已用", "VRAM Used"),
-                                "—".to_string(),
-                                "—".to_string(),
-                                theme.net_cyan,
-                                density,
-                                &theme,
-                            ),
-                            Self::render_kpi_block(
-                                t(lang, "核心温度", "Core Temp"),
-                                "—".to_string(),
-                                "—".to_string(),
-                                theme.text_primary,
-                                density,
-                                &theme,
-                            ),
-                            Self::render_kpi_block(
-                                t(lang, "实时功耗", "Live Power"),
-                                "—".to_string(),
-                                "—".to_string(),
-                                theme.disk_amber,
-                                density,
-                                &theme,
-                            ),
-                        ],
                     )
                 }
             }
             MetricKind::Disk => {
-                let total_read: u64 = snapshot.disks.iter().map(|d| d.read_bps).sum();
-                let total_write: u64 = snapshot.disks.iter().map(|d| d.write_bps).sum();
-                let max_busy = snapshot
-                    .disks
-                    .iter()
-                    .map(|d| d.busy_pct)
-                    .fold(0.0_f32, f32::max);
-                let disk_temp_sub = snapshot
-                    .disks
-                    .iter()
-                    .find_map(|d| d.temp_celsius)
-                    .map(|t| {
-                        if lang.is_zh() {
-                            format!("主盘温度 {t:.0}°C")
-                        } else {
-                            format!("Primary Temp {t:.0}°C")
-                        }
-                    })
-                    .unwrap_or_else(|| format!("I/O PSI {:.2}%", snapshot.psi.io_some_avg10));
                 let disk_title = primary_disk
                     .map(|d| {
                         if d.model.trim().is_empty() {
@@ -5063,64 +5196,15 @@ impl Render for PerformanceView {
                         )
                         .to_string()
                     });
-                (
-                    disk_title,
-                    t(
-                        lang,
-                        "原地时间机器：悬停波形回溯历史磁盘读写尖峰",
-                        "In-Place Time Machine: hover chart to inspect historical disk I/O spikes",
-                    )
-                    .to_string(),
-                    vec![
-                        Self::render_kpi_block(
-                            t(lang, "总吞吐速率", "Total Throughput"),
-                            format_bps(snapshot.total_disk_bps()),
-                            if lang.is_zh() {
-                                format!("{} 个活跃块设备", snapshot.disks.len())
-                            } else {
-                                format!("{} active block devices", snapshot.disks.len())
-                            },
-                            theme.disk_amber,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "实时读取 (R)", "Live Read (R)"),
-                            format_bps(total_read),
-                            t(lang, "全盘聚合读取", "Aggregate read across drives").to_string(),
-                            theme.net_cyan,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "实时写入 (W)", "Live Write (W)"),
-                            format_bps(total_write),
-                            t(lang, "全盘聚合写入", "Aggregate write across drives").to_string(),
-                            theme.cpu_blue,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "峰值繁忙度 / 温度", "Peak Busy / Temp"),
-                            format_pct(max_busy),
-                            disk_temp_sub,
-                            theme.text_primary,
-                            density,
-                            &theme,
-                        ),
-                    ],
-                )
+                let subtitle = if lang.is_zh() {
+                    format!("{} 个块设备", snapshot.disks.len())
+                } else {
+                    format!("{} Block Devices", snapshot.disks.len())
+                };
+                (disk_title, subtitle)
             }
             MetricKind::Network => {
-                let rx = snapshot.total_net_rx_bps();
-                let tx = snapshot.total_net_tx_bps();
                 let up_count = snapshot.networks.iter().filter(|n| n.is_up).count();
-                let phys_count = snapshot.networks.iter().filter(|n| !n.is_virtual).count();
-                let link_val = primary_nic
-                    .and_then(|n| n.link_speed_mbps)
-                    .filter(|&m| m > 0)
-                    .map(Self::format_link_speed)
-                    .unwrap_or_else(|| "—".to_string());
                 let nic_title = primary_nic
                     .map(|n| match n.model.as_deref() {
                         Some(m) if !m.trim().is_empty() => {
@@ -5146,57 +5230,12 @@ impl Render for PerformanceView {
                         )
                         .to_string()
                     });
-                (
-                    nic_title,
-                    t(
-                        lang,
-                        "原地时间机器：悬停波形回溯历史网络流量尖峰",
-                        "In-Place Time Machine: hover chart to inspect historical network spikes",
-                    )
-                    .to_string(),
-                    vec![
-                        Self::render_kpi_block(
-                            t(lang, "总吞吐速率", "Total Throughput"),
-                            format_bps(rx.saturating_add(tx)),
-                            if lang.is_zh() {
-                                format!("{up_count} / {} 接口在线", snapshot.networks.len())
-                            } else {
-                                format!("{up_count} / {} NICs up", snapshot.networks.len())
-                            },
-                            theme.net_cyan,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "下行速率 (RX)", "Download (RX)"),
-                            format_bps(rx),
-                            t(lang, "全网卡聚合接收", "Aggregate receive").to_string(),
-                            theme.net_cyan,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "上行速率 (TX)", "Upload (TX)"),
-                            format_bps(tx),
-                            t(lang, "全网卡聚合发送", "Aggregate transmit").to_string(),
-                            theme.cpu_blue,
-                            density,
-                            &theme,
-                        ),
-                        Self::render_kpi_block(
-                            t(lang, "物理链路速率", "Physical Link"),
-                            link_val,
-                            if lang.is_zh() {
-                                format!("{phys_count} 个物理网卡")
-                            } else {
-                                format!("{phys_count} physical NICs")
-                            },
-                            theme.text_primary,
-                            density,
-                            &theme,
-                        ),
-                    ],
-                )
+                let subtitle = if lang.is_zh() {
+                    format!("{up_count} 个活跃接口")
+                } else {
+                    format!("{up_count} Active Interfaces")
+                };
+                (nic_title, subtitle)
             }
         };
 
@@ -5319,6 +5358,8 @@ impl Render for PerformanceView {
                     &snapshot,
                     &static_info,
                     vw,
+                    vh,
+                    density,
                     &theme,
                     lang,
                     dt,
@@ -5326,16 +5367,32 @@ impl Render for PerformanceView {
                     cx,
                 )
             }),
-            MetricKind::Memory => {
-                Some(self.render_embedded_memory_instrument(&snapshot, &static_info, &theme, lang))
+            MetricKind::Memory => Some(self.render_embedded_memory_instrument(
+                &snapshot,
+                &static_info,
+                density,
+                &theme,
+                lang,
+            )),
+            MetricKind::Gpu => {
+                self.render_embedded_gpu_instrument(&snapshot, vw, density, &theme, lang)
             }
-            MetricKind::Gpu => self.render_embedded_gpu_instrument(&snapshot, vw, &theme, lang),
-            MetricKind::Disk => {
-                self.render_embedded_disk_instrument(&snapshot, &theme, lang, dt, animate_bars)
-            }
-            MetricKind::Network => {
-                self.render_embedded_network_instrument(&snapshot, &theme, lang, dt, animate_bars)
-            }
+            MetricKind::Disk => self.render_embedded_disk_instrument(
+                &snapshot,
+                density,
+                &theme,
+                lang,
+                dt,
+                animate_bars,
+            ),
+            MetricKind::Network => self.render_embedded_network_instrument(
+                &snapshot,
+                density,
+                &theme,
+                lang,
+                dt,
+                animate_bars,
+            ),
         };
 
         let window_tag = match self.range {
@@ -5646,14 +5703,12 @@ impl Render for PerformanceView {
             osc_well = osc_well.flex_1().min_h(px(180.0));
         }
 
-        let _ = (stack_kpis, kpi_blocks);
-
         let mut left_pane = div()
             .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
             .rounded(px(SHAPE_LG))
-            .p(px(16.0))
+            .p(px(density.card_pad()))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -5734,23 +5789,13 @@ impl Render for PerformanceView {
                 dt,
                 animate_bars,
             ),
-            MetricKind::Memory => self.render_memory_companion(
-                &snapshot,
-                &static_info,
-                density,
-                &theme,
-                lang,
-                dt,
-                animate_bars,
-            ),
-            MetricKind::Gpu => {
-                self.render_gpu_companion(&snapshot, density, &theme, lang, dt, animate_bars)
+            MetricKind::Memory => {
+                self.render_memory_companion(&snapshot, &static_info, density, &theme, lang)
             }
-            MetricKind::Disk => {
-                self.render_disk_companion(&snapshot, density, &theme, lang, dt, animate_bars)
-            }
+            MetricKind::Gpu => self.render_gpu_companion(&snapshot, density, &theme, lang),
+            MetricKind::Disk => self.render_disk_companion(&snapshot, density, &theme, lang),
             MetricKind::Network => {
-                self.render_network_companion(&snapshot, density, &theme, lang, dt, animate_bars)
+                self.render_network_companion(&snapshot, &static_info, density, &theme, lang, cx)
             }
         };
 

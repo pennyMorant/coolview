@@ -47,6 +47,8 @@ pub struct CpuDeltaPercentages {
     pub user_pct: f32,
     pub system_pct: f32,
     pub iowait_pct: f32,
+    pub softirq_pct: f32,
+    pub steal_pct: f32,
 }
 
 /// Cumulative block device I/O counters.
@@ -74,11 +76,26 @@ pub struct DiskDeltaMetrics {
     pub in_flight: u32,
 }
 
-/// Cumulative network interface byte counters.
+/// Cumulative network interface byte, packet, error, and drop counters.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct NetCounterSnapshot {
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    pub rx_packets: u64,
+    pub tx_packets: u64,
+    pub rx_errors: u64,
+    pub tx_errors: u64,
+    pub rx_drops: u64,
+    pub tx_drops: u64,
+}
+
+/// Instantaneous network interface byte and packet rates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct NetDeltaMetrics {
+    pub rx_bps: u64,
+    pub tx_bps: u64,
+    pub rx_pps: u64,
+    pub tx_pps: u64,
 }
 
 /// Cumulative per-process I/O byte counters (`/proc/<pid>/io`).
@@ -99,6 +116,8 @@ pub struct DeltaCalculator {
     prev_proc_io: HashMap<ProcessIdentity, ProcIoCounterSnapshot>,
     prev_disks: HashMap<String, DiskCounterSnapshot>,
     prev_nets: HashMap<String, NetCounterSnapshot>,
+    prev_ctxt: Option<u64>,
+    prev_intr: Option<u64>,
 }
 
 impl DeltaCalculator {
@@ -126,6 +145,8 @@ impl DeltaCalculator {
         let d_sys = curr.system_all().saturating_sub(prev.system_all());
         let d_iowait = curr.iowait.saturating_sub(prev.iowait);
         let d_idle = curr.idle.saturating_sub(prev.idle);
+        let d_softirq = curr.softirq.saturating_sub(prev.softirq);
+        let d_steal = curr.steal.saturating_sub(prev.steal);
         let d_total = d_user
             .saturating_add(d_sys)
             .saturating_add(d_iowait)
@@ -139,6 +160,8 @@ impl DeltaCalculator {
         let user_pct = (d_user as f64 * scale).clamp(0.0, 100.0) as f32;
         let system_pct = (d_sys as f64 * scale).clamp(0.0, 100.0) as f32;
         let iowait_pct = (d_iowait as f64 * scale).clamp(0.0, 100.0) as f32;
+        let softirq_pct = (d_softirq as f64 * scale).clamp(0.0, 100.0) as f32;
+        let steal_pct = (d_steal as f64 * scale).clamp(0.0, 100.0) as f32;
         let total_pct = ((d_user.saturating_add(d_sys)) as f64 * scale).clamp(0.0, 100.0) as f32;
 
         CpuDeltaPercentages {
@@ -146,6 +169,8 @@ impl DeltaCalculator {
             user_pct,
             system_pct,
             iowait_pct,
+            softirq_pct,
+            steal_pct,
         }
     }
 
@@ -317,15 +342,49 @@ impl DeltaCalculator {
         curr: NetCounterSnapshot,
         elapsed_ms: u64,
     ) -> (u64, u64) {
+        let m = self.update_net_metrics(interface, curr, elapsed_ms);
+        (m.rx_bps, m.tx_bps)
+    }
+
+    /// Updates a network interface's cumulative counters and returns byte and packet rates.
+    pub fn update_net_metrics(
+        &mut self,
+        interface: &str,
+        curr: NetCounterSnapshot,
+        elapsed_ms: u64,
+    ) -> NetDeltaMetrics {
         let result = match self.prev_nets.get(interface).copied() {
-            Some(prev) => (
-                Self::compute_rate_bps(prev.rx_bytes, curr.rx_bytes, elapsed_ms),
-                Self::compute_rate_bps(prev.tx_bytes, curr.tx_bytes, elapsed_ms),
-            ),
-            None => (0, 0),
+            Some(prev) => NetDeltaMetrics {
+                rx_bps: Self::compute_rate_bps(prev.rx_bytes, curr.rx_bytes, elapsed_ms),
+                tx_bps: Self::compute_rate_bps(prev.tx_bytes, curr.tx_bytes, elapsed_ms),
+                rx_pps: Self::compute_rate_bps(prev.rx_packets, curr.rx_packets, elapsed_ms),
+                tx_pps: Self::compute_rate_bps(prev.tx_packets, curr.tx_packets, elapsed_ms),
+            },
+            None => NetDeltaMetrics::default(),
         };
         self.prev_nets.insert(interface.to_string(), curr);
         result
+    }
+
+    /// Updates cumulative kernel context-switch and interrupt counters, returning
+    /// `(ctxt_per_sec, intr_per_sec)`.
+    pub fn update_kernel_rates(
+        &mut self,
+        curr_ctxt: u64,
+        curr_intr: u64,
+        elapsed_ms: u64,
+    ) -> (u64, u64) {
+        let ctxt_per_sec = self
+            .prev_ctxt
+            .map(|prev| Self::compute_rate_bps(prev, curr_ctxt, elapsed_ms))
+            .unwrap_or(0);
+        let intr_per_sec = self
+            .prev_intr
+            .map(|prev| Self::compute_rate_bps(prev, curr_intr, elapsed_ms))
+            .unwrap_or(0);
+        self.prev_ctxt = Some(curr_ctxt);
+        self.prev_intr = Some(curr_intr);
+        (ctxt_per_sec, intr_per_sec)
     }
 
     /// Evicts per-process tracking state for processes that are no longer alive.
@@ -467,18 +526,32 @@ mod tests {
             NetCounterSnapshot {
                 rx_bytes: 10_000,
                 tx_bytes: 5_000,
+                rx_packets: 100,
+                tx_packets: 50,
+                ..Default::default()
             },
             0,
         );
-        let (rx, tx) = calc.update_net(
+        let net_m = calc.update_net_metrics(
             "wlan0",
             NetCounterSnapshot {
                 rx_bytes: 110_000,
                 tx_bytes: 55_000,
+                rx_packets: 350,
+                tx_packets: 175,
+                ..Default::default()
             },
             500,
         );
-        assert_eq!(rx, 200_000);
-        assert_eq!(tx, 100_000);
+        assert_eq!(net_m.rx_bps, 200_000);
+        assert_eq!(net_m.tx_bps, 100_000);
+        assert_eq!(net_m.rx_pps, 500);
+        assert_eq!(net_m.tx_pps, 250);
+
+        assert_eq!(calc.update_kernel_rates(10_000, 5_000, 0), (0, 0));
+        assert_eq!(
+            calc.update_kernel_rates(15_000, 7_500, 500),
+            (10_000, 5_000)
+        );
     }
 }
