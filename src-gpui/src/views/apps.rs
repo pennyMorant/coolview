@@ -275,9 +275,9 @@ impl AppsView {
 
     fn format_stars(stars: u64) -> String {
         if stars >= 1000 {
-            format!("★ {:.1}k", stars as f64 / 1000.0)
+            format!("{:.1}k stars", stars as f64 / 1000.0)
         } else {
-            format!("★ {stars}")
+            format!("{stars} stars")
         }
     }
 
@@ -564,52 +564,13 @@ impl AppsView {
                 )
             });
 
+        let radius = (size_px * 0.24).clamp(6.0, 11.0);
         if let Some(path) = resolved_path {
             return div()
                 .w(px(size_px))
                 .h(px(size_px))
                 .flex_shrink_0()
-                .rounded(px((size_px * 0.24).clamp(5.0, 10.0)))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(img(path).w(px(size_px)).h(px(size_px)))
-                .into_any_element();
-        }
-
-        let radius = (size_px * 0.28).clamp(6.0, 11.0);
-        let font_sz = (size_px * 0.42).clamp(10.0, 15.0);
-        let initials = avatar_initials(&app.name);
-        div()
-            .w(px(size_px))
-            .h(px(size_px))
-            .flex_shrink_0()
-            .rounded(px(radius))
-            .bg(theme.avatar_color(&app.name))
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_size(px(font_sz))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(hsla(0.0, 0.0, 1.0, 0.96))
-            .child(SharedString::from(initials))
-            .into_any_element()
-    }
-
-    fn render_market_icon(app: &MarketApp, size_px: f32, theme: &ThemePalette) -> AnyElement {
-        let fallback_bin = app.detect_bin.as_deref().unwrap_or(&app.icon_hint);
-        if let Some(path) = crate::market_icons::resolve_or_fetch_market_icon(
-            &app.id,
-            app.icon_url.as_deref(),
-            &app.name,
-            fallback_bin,
-        ) {
-            return div()
-                .w(px(size_px))
-                .h(px(size_px))
-                .flex_shrink_0()
-                .rounded(px((size_px * 0.24).clamp(6.0, 11.0)))
+                .rounded(px(radius))
                 .bg(theme.surface_lowest)
                 .border_1()
                 .border_color(theme.border_subtle)
@@ -621,7 +582,51 @@ impl AppsView {
                 .into_any_element();
         }
 
-        let radius = (size_px * 0.28).clamp(6.0, 11.0);
+        let font_sz = (size_px * 0.42).clamp(10.0, 15.0);
+        let initials = avatar_initials(&app.name);
+        div()
+            .w(px(size_px))
+            .h(px(size_px))
+            .flex_shrink_0()
+            .rounded(px(radius))
+            .bg(theme.avatar_color(&app.name))
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(font_sz))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(hsla(0.0, 0.0, 1.0, 0.96))
+            .child(SharedString::from(initials))
+            .into_any_element()
+    }
+
+    fn render_market_icon(app: &MarketApp, size_px: f32, theme: &ThemePalette) -> AnyElement {
+        let radius = (size_px * 0.24).clamp(6.0, 11.0);
+        let fallback_bin = app.detect_bin.as_deref().unwrap_or(&app.icon_hint);
+        if let Some(path) = crate::market_icons::resolve_or_fetch_market_icon(
+            &app.id,
+            app.icon_url.as_deref(),
+            &app.name,
+            fallback_bin,
+        ) {
+            return div()
+                .w(px(size_px))
+                .h(px(size_px))
+                .flex_shrink_0()
+                .rounded(px(radius))
+                .bg(theme.surface_lowest)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(path).w(px(size_px)).h(px(size_px)))
+                .into_any_element();
+        }
+
         let font_sz = (size_px * 0.42).clamp(10.0, 16.0);
         let initials = avatar_initials(&app.name);
         div()
@@ -715,7 +720,7 @@ impl AppsView {
                         } else if highlight {
                             (theme.cpu_blue_fill, theme.accent)
                         } else {
-                            (hsla(0.0, 0.0, 0.0, 0.0), theme.text_secondary)
+                            (theme.transparent, theme.text_secondary)
                         };
 
                         let mut btn = div()
@@ -827,7 +832,7 @@ impl AppsView {
     ) -> impl IntoElement + use<> {
         let current = self.market_category;
         let hover_bg = theme.surface_high;
-        let hover_border = theme.border_strong;
+        let hover_border = theme.border_subtle;
         let hover_fg = theme.text_primary;
 
         let mut items: Vec<(Option<MarketCategory>, &'static str)> =
@@ -839,6 +844,7 @@ impl AppsView {
 
         div()
             .flex_shrink_0()
+            .py(px(2.0))
             .flex()
             .flex_row()
             .flex_wrap()
@@ -848,16 +854,19 @@ impl AppsView {
                 let active = current == cat;
                 let mut chip = div()
                     .id(("market-cat-chip", idx))
+                    .h(px(28.0))
                     .px(px(11.0))
-                    .py(px(5.0))
                     .rounded(px(SHAPE_SM))
                     .border_1()
                     .border_color(if active {
-                        theme.border_strong
-                    } else {
                         theme.border_subtle
+                    } else {
+                        theme.transparent
                     })
                     .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .text_size(px(12.0))
                     .whitespace_nowrap()
                     .font_weight(if active {
@@ -868,7 +877,7 @@ impl AppsView {
                     .bg(if active {
                         theme.primary_container
                     } else {
-                        theme.surface_container
+                        theme.transparent
                     })
                     .text_color(if active {
                         theme.on_primary_container
@@ -1112,6 +1121,7 @@ impl AppsView {
             _ => 42.0,
         };
 
+        let is_light = !theme.is_dark;
         let mut card = div()
             .id((id_prefix, idx))
             .flex_1()
@@ -1130,6 +1140,7 @@ impl AppsView {
             } else {
                 theme.surface_container
             })
+            .when(is_light, |s| s.shadow_xs())
             .flex()
             .flex_col()
             .justify_between()
@@ -1148,7 +1159,12 @@ impl AppsView {
             }));
 
         if !is_selected {
-            card = card.hover(move |s| s.bg(hover_bg).border_color(hover_border));
+            card = card.hover(move |s| {
+                let s = s.bg(hover_bg).border_color(hover_border);
+                if is_light { s.shadow_sm() } else { s }
+            });
+        } else if is_light {
+            card = card.hover(|s| s.shadow_sm());
         }
 
         let mut badges = div()
@@ -1243,6 +1259,8 @@ impl AppsView {
                 .child(
                     div()
                         .text_size(px(12.5))
+                        .line_height(px(18.0))
+                        .min_h(px(36.0))
                         .text_color(if is_selected {
                             theme.on_secondary_container
                         } else {
@@ -1320,6 +1338,9 @@ impl AppsView {
             .p(px(16.0))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .when(!theme.is_dark, |s| s.shadow_xs())
             .flex()
             .flex_col()
             .gap(px(12.0));
@@ -1392,10 +1413,20 @@ impl AppsView {
                     .child(
                         div()
                             .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(2.5))
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.accent)
-                            .child(t(lang, "查看日志 →", "Logs →")),
+                            .whitespace_nowrap()
+                            .child(t(lang, "查看日志", "Logs"))
+                            .child(Self::render_icon(
+                                IconName::ChevronRight,
+                                12.0,
+                                theme.accent,
+                            )),
                     ),
             );
         }
@@ -1841,28 +1872,53 @@ impl AppsView {
         let cta: AnyElement = if let Some(method) = active_method {
             let app_install = app.clone();
             let method_install: InstallMethod = method;
-            let cta_hover = theme.surface_highest;
-            let cta_hover_border = theme.border_strong;
+            let (cta_bg, cta_fg, cta_border, cta_hover, cta_hover_border) = if is_installed {
+                (
+                    theme.primary_container,
+                    theme.on_primary_container,
+                    theme.border_subtle,
+                    theme.surface_highest,
+                    theme.border_strong,
+                )
+            } else {
+                let accent_fg = theme.on_accent;
+                let accent_hover = Hsla {
+                    l: if theme.is_dark {
+                        (theme.accent.l + 0.06).min(0.95)
+                    } else {
+                        (theme.accent.l - 0.06).max(0.15)
+                    },
+                    ..theme.accent
+                };
+                (
+                    theme.accent,
+                    accent_fg,
+                    theme.accent,
+                    accent_hover,
+                    accent_hover,
+                )
+            };
             div()
                 .id("market-install-cta")
                 .flex_shrink_0()
                 .w_full()
+                .h(px(40.0))
                 .px(px(16.0))
-                .py(px(10.5))
                 .rounded_full()
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(cta_border)
                 .cursor_pointer()
-                .bg(theme.primary_container)
+                .bg(cta_bg)
+                .when(!theme.is_dark && !is_installed, |s| s.shadow_xs())
                 .hover(move |s| s.bg(cta_hover).border_color(cta_hover_border))
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(px(7.0))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(theme.on_primary_container)
+                .text_color(cta_fg)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let app_c = app_install.clone();
                     let method_c = method_install.clone();
@@ -1874,11 +1930,7 @@ impl AppsView {
                     this.active_tab = AppCenterTab::Tasks;
                     cx.notify();
                 }))
-                .child(Self::render_icon(
-                    IconName::Download,
-                    14.0,
-                    theme.on_primary_container,
-                ))
+                .child(Self::render_icon(IconName::Download, 14.0, cta_fg))
                 .child(if is_installed {
                     t(lang, "重新安装 / 更新", "Reinstall / Update")
                 } else {
@@ -1889,9 +1941,11 @@ impl AppsView {
             div()
                 .flex_shrink_0()
                 .w_full()
+                .h(px(40.0))
                 .px(px(16.0))
-                .py(px(10.5))
                 .rounded_full()
+                .border_1()
+                .border_color(theme.border_subtle)
                 .bg(theme.surface_high)
                 .flex()
                 .items_center()
@@ -2199,14 +2253,16 @@ impl AppsView {
 
         let status_chip: AnyElement = if item.installed {
             let mut chip = div()
+                .h(px(22.0))
                 .px(px(8.0))
-                .py(px(2.5))
                 .rounded(px(SHAPE_SM))
                 .bg(theme.status_healthy_bg)
+                .border_1()
+                .border_color(theme.status_healthy.opacity(0.28))
                 .flex()
                 .flex_row()
                 .items_center()
-                .gap(px(4.0))
+                .gap(px(4.5))
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.status_healthy)
@@ -2232,10 +2288,12 @@ impl AppsView {
             chip.into_any_element()
         } else {
             div()
+                .h(px(22.0))
                 .px(px(8.0))
-                .py(px(2.5))
                 .rounded(px(SHAPE_SM))
                 .bg(theme.surface_high)
+                .border_1()
+                .border_color(theme.border_subtle)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -2504,7 +2562,9 @@ impl AppsView {
             }
         };
 
+        let card_hover_bg = theme.surface_high;
         let card_hover_border = theme.border_strong;
+        let is_light = !theme.is_dark;
         let mut card = div()
             .id(("env-setup-card", idx))
             .flex_1()
@@ -2514,7 +2574,11 @@ impl AppsView {
             .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
-            .hover(move |s| s.border_color(card_hover_border))
+            .when(is_light, |s| s.shadow_xs())
+            .hover(move |s| {
+                let s = s.bg(card_hover_bg).border_color(card_hover_border);
+                if is_light { s.shadow_sm() } else { s }
+            })
             .flex()
             .flex_col()
             .justify_between()
@@ -2556,21 +2620,33 @@ impl AppsView {
             bottom = bottom.child(
                 div()
                     .px(px(9.0))
-                    .py(px(5.0))
+                    .py(px(6.0))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.warn_container)
+                    .border_1()
+                    .border_color(theme.disk_amber.opacity(0.26))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
                     .text_size(px(11.5))
                     .text_color(theme.disk_amber)
-                    .child(SharedString::from(format!("ℹ {note}"))),
+                    .child(Self::render_icon(
+                        IconName::TriangleAlert,
+                        12.0,
+                        theme.disk_amber,
+                    ))
+                    .child(div().flex_1().min_w_0().child(SharedString::from(note))),
             );
         }
 
         bottom = bottom
             .child(
                 div()
-                    .p(px(8.5))
+                    .px(px(10.0))
+                    .py(px(8.0))
                     .rounded(px(SHAPE_SM))
-                    .bg(theme.stage_bg)
+                    .bg(theme.surface_lowest)
                     .border_1()
                     .border_color(theme.border_subtle)
                     .font_family(mono_font_family())
@@ -3506,6 +3582,9 @@ impl AppsView {
             .p(px(14.0))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .when(!theme.is_dark, |s| s.shadow_xs())
             .flex()
             .flex_col()
             .gap(px(10.0));
@@ -3635,6 +3714,11 @@ impl AppsView {
 
             let console_header = div()
                 .flex_shrink_0()
+                .px(px(14.0))
+                .py(px(10.0))
+                .bg(theme.surface_low)
+                .border_b_1()
+                .border_color(theme.border_subtle)
                 .flex()
                 .flex_row()
                 .flex_wrap()
@@ -3652,21 +3736,25 @@ impl AppsView {
                         .gap(px(8.0))
                         .child(
                             div()
-                                .w(px(9.0))
-                                .h(px(9.0))
+                                .w(px(14.0))
+                                .h(px(14.0))
                                 .flex_shrink_0()
                                 .rounded_full()
-                                .bg(dot_color),
+                                .bg(dot_color.opacity(0.18))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot_color)),
                         )
                         .child(Self::render_icon(
                             IconName::Terminal,
-                            14.0,
+                            13.5,
                             theme.text_muted,
                         ))
                         .child(
                             div()
                                 .min_w_0()
-                                .text_size(px(13.5))
+                                .text_size(px(13.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
@@ -3690,11 +3778,10 @@ impl AppsView {
 
             let command_strip = div()
                 .flex_shrink_0()
-                .px(px(10.0))
-                .py(px(7.0))
-                .rounded(px(SHAPE_SM))
+                .px(px(14.0))
+                .py(px(7.5))
                 .bg(theme.stage_bg)
-                .border_1()
+                .border_b_1()
                 .border_color(theme.border_subtle)
                 .font_family(mono_font_family())
                 .text_size(px(11.5))
@@ -3708,20 +3795,16 @@ impl AppsView {
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&self.console_scroll_handle)
-                .bg(theme.surface_lowest)
-                .rounded(px(SHAPE_MD))
-                .border_1()
-                .border_color(theme.border_subtle)
-                .px(px(12.0))
-                .pt(px(10.0))
-                .pb(px(14.0))
+                .px(px(14.0))
+                .pt(px(12.0))
+                .pb(px(16.0))
                 .font_family(mono_font_family())
                 .font_weight(FontWeight::NORMAL)
                 .text_size(px(terminal_font_sz))
-                .line_height(px(terminal_font_sz + 5.5))
+                .line_height(px(terminal_font_sz + 6.0))
                 .flex()
                 .flex_col()
-                .gap(px(4.0));
+                .gap(px(4.5));
 
             if task.log_lines.is_empty() {
                 terminal_output =
@@ -3741,10 +3824,21 @@ impl AppsView {
                 }));
             }
 
-            right_pane = right_pane
+            let console_frame = div()
+                .flex_1()
+                .min_h_0()
+                .rounded(px(SHAPE_MD))
+                .bg(theme.surface_lowest)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .overflow_hidden()
+                .flex()
+                .flex_col()
                 .child(console_header)
                 .child(command_strip)
                 .child(terminal_output);
+
+            right_pane = right_pane.child(console_frame);
         } else {
             right_pane = right_pane.child(
                 div()
@@ -3839,7 +3933,7 @@ impl AppsView {
         let current = self.source_filter;
         let sort_by_size = self.sort_by_size;
         let hover_bg = theme.surface_high;
-        let hover_border = theme.border_strong;
+        let hover_border = theme.border_subtle;
         let hover_fg = theme.text_primary;
         let refresh_hover = theme.surface_highest;
 
@@ -3864,7 +3958,7 @@ impl AppsView {
                             .border_color(if active {
                                 theme.border_strong
                             } else {
-                                theme.border_subtle
+                                theme.transparent
                             })
                             .cursor_pointer()
                             .text_size(px(12.0))
@@ -3877,7 +3971,7 @@ impl AppsView {
                             .bg(if active {
                                 theme.secondary_container
                             } else {
-                                theme.surface_container
+                                theme.transparent
                             })
                             .text_color(if active {
                                 theme.on_secondary_container
@@ -3935,7 +4029,7 @@ impl AppsView {
                     .bg(if sort_by_size {
                         theme.primary_container
                     } else {
-                        hsla(0.0, 0.0, 0.0, 0.0)
+                        theme.transparent
                     })
                     .text_color(if sort_by_size {
                         theme.on_primary_container
@@ -3970,7 +4064,7 @@ impl AppsView {
                     .bg(if !sort_by_size {
                         theme.primary_container
                     } else {
-                        hsla(0.0, 0.0, 0.0, 0.0)
+                        theme.transparent
                     })
                     .text_color(if !sort_by_size {
                         theme.on_primary_container
@@ -4177,14 +4271,14 @@ impl AppsView {
                         .relative()
                         .h(px(54.0))
                         .flex_shrink_0()
-                        .px(px(10.0))
-                        .pl(px(if is_selected { 13.0 } else { 10.0 }))
+                        .pl(px(13.0))
+                        .pr(px(10.0))
                         .rounded(px(10.0))
                         .border_1()
                         .border_color(if is_selected {
                             theme.border_subtle
                         } else {
-                            hsla(0.0, 0.0, 0.0, 0.0)
+                            theme.transparent
                         })
                         .cursor_pointer()
                         .flex()
@@ -4207,9 +4301,9 @@ impl AppsView {
                         row = row.bg(selected_bg).child(
                             div()
                                 .absolute()
-                                .left(px(3.0))
-                                .top(px(12.0))
-                                .bottom(px(12.0))
+                                .left(px(4.0))
+                                .top(px(10.0))
+                                .bottom(px(10.0))
                                 .w(px(3.0))
                                 .rounded_full()
                                 .bg(theme.accent),
@@ -4302,6 +4396,9 @@ impl AppsView {
             .p(px(10.0))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .when(!theme.is_dark, |s| s.shadow_xs())
             .flex()
             .flex_col()
             .child(body)
@@ -4317,16 +4414,18 @@ impl AppsView {
             .min_w_0()
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_primary)
+            .text_right()
             .truncate();
         if use_mono {
             val_div = val_div.font_family(mono_font_family());
         }
         div()
+            .min_h(px(20.0))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(10.0))
+            .gap(px(12.0))
             .text_size(px(12.5))
             .child(
                 div()
@@ -4353,6 +4452,9 @@ impl AppsView {
             .p(px(16.0))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .when(!theme.is_dark, |s| s.shadow_xs())
             .flex()
             .flex_col()
             .gap(px(12.0));
@@ -4820,26 +4922,21 @@ impl AppsView {
             div()
                 .flex_shrink_0()
                 .w_full()
+                .h(px(40.0))
                 .px(px(16.0))
-                .py(px(10.0))
                 .rounded_full()
+                .border_1()
+                .border_color(theme.border_subtle)
                 .bg(theme.surface_high)
                 .flex()
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(px(7.0))
                 .text_size(px(12.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(14.0))
-                        .child(IconName::Shield),
-                )
+                .child(Self::render_icon(IconName::Shield, 14.0, theme.text_muted))
                 .child(t(lang, "系统核心组件受保护", "Protected System Component"))
                 .into_any_element()
         } else {
@@ -4850,8 +4947,8 @@ impl AppsView {
                 .id("apps-uninstall-cta")
                 .flex_shrink_0()
                 .w_full()
+                .h(px(40.0))
                 .px(px(16.0))
-                .py(px(10.0))
                 .rounded_full()
                 .border_1()
                 .border_color(theme.border_subtle)
@@ -4862,7 +4959,7 @@ impl AppsView {
                 .flex_row()
                 .items_center()
                 .justify_center()
-                .gap(px(6.0))
+                .gap(px(7.0))
                 .text_size(px(13.0))
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(theme.danger)
@@ -4896,12 +4993,7 @@ impl AppsView {
         let modal_w = (vw - 48.0).clamp(320.0_f32.min(max_modal_w), 540.0_f32.min(max_modal_w));
         let max_modal_h = (vh - 40.0).max(220.0);
         let modal_max_h = (vh - 64.0).clamp(240.0_f32.min(max_modal_h), 640.0_f32.min(max_modal_h));
-        let is_dark = theme.surface_high.l < 0.5;
-        let backdrop_bg = if is_dark {
-            hsla(0.0, 0.0, 0.0, 0.62)
-        } else {
-            hsla(0.0, 0.0, 0.0, 0.42)
-        };
+        let backdrop_bg = theme.scrim;
         let remove_residuals = self.remove_residuals;
         let cmd_preview = preview_uninstall_command(app, remove_residuals);
         let (badge_label, badge_fg, badge_bg) = Self::source_badge_spec(app.source, theme);
@@ -5041,7 +5133,7 @@ impl AppsView {
             .w(px(modal_w))
             .max_h(px(modal_max_h))
             .rounded(px(SHAPE_XL))
-            .bg(theme.surface_high)
+            .bg(theme.elevated_surface)
             .border_1()
             .border_color(theme.border_strong)
             .shadow_lg()

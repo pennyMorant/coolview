@@ -193,11 +193,12 @@ impl SystemInfoView {
         theme: &ThemePalette,
     ) -> impl IntoElement {
         div()
+            .min_h(px(21.0))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(12.0))
             .text_size(px(12.5))
             .child(
                 div()
@@ -210,9 +211,10 @@ impl SystemInfoView {
                 div()
                     .min_w_0()
                     .font_family(mono_font_family())
-                    .text_size(px(13.0))
+                    .text_size(px(12.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
+                    .text_right()
                     .truncate()
                     .child(SharedString::from(value)),
             )
@@ -239,14 +241,16 @@ impl SystemInfoView {
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(8.0))
+                    .gap(px(9.0))
                     .min_w_0()
                     .child(
                         div()
-                            .w(px(24.0))
-                            .h(px(24.0))
+                            .w(px(26.0))
+                            .h(px(26.0))
                             .rounded(px(SHAPE_SM))
                             .bg(accent_bg)
+                            .border_1()
+                            .border_color(accent_color.opacity(0.22))
                             .flex()
                             .items_center()
                             .justify_center()
@@ -440,6 +444,8 @@ impl SystemInfoView {
                     .gap(px(6.0))
                     .child(
                         div()
+                            .min_w_0()
+                            .w_full()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
@@ -482,14 +488,24 @@ impl SystemInfoView {
                 .flex_wrap()
                 .items_center()
                 .gap(px(5.0));
-            for label in &static_info.cpu_ccd_labels {
+            for (ccd_idx, label) in static_info.cpu_ccd_labels.iter().enumerate() {
+                let ccd_cores = static_info
+                    .cpu_physical_core_map
+                    .iter()
+                    .filter(|m| m.ccd_index == ccd_idx)
+                    .count();
+                let chip_text = if ccd_cores > 0 {
+                    format!("{label} · {ccd_cores}C")
+                } else {
+                    label.clone()
+                };
                 let is_vcache = label.contains("3D V-Cache") || label.contains("V-Cache");
-                let (fg, bg) = if is_vcache {
+                let (fg, bg) = if is_vcache || ccd_idx == 0 {
                     (theme.cpu_blue, theme.cpu_blue_fill)
                 } else {
-                    (theme.text_secondary, theme.stage_bg)
+                    (theme.mem_violet, theme.mem_violet_fill)
                 };
-                ccd_chips = ccd_chips.child(Self::render_mono_chip(label.clone(), fg, bg));
+                ccd_chips = ccd_chips.child(Self::render_mono_chip(chip_text, fg, bg));
             }
             card = card.child(
                 div()
@@ -541,6 +557,10 @@ impl SystemInfoView {
                     )
                     .child(isa_chips),
             );
+        }
+
+        if !theme.is_dark {
+            card = card.shadow_xs();
         }
 
         card
@@ -681,6 +701,8 @@ impl SystemInfoView {
                     .gap(px(6.0))
                     .child(
                         div()
+                            .min_w_0()
+                            .w_full()
                             .text_size(px(13.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
@@ -817,6 +839,8 @@ impl SystemInfoView {
                     if !meta_line.is_empty() {
                         content = content.child(
                             div()
+                                .min_w_0()
+                                .w_full()
                                 .font_family(mono_font_family())
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::NORMAL)
@@ -828,10 +852,12 @@ impl SystemInfoView {
 
                     let row = div()
                         .px(px(9.0))
-                        .py(px(6.0))
+                        .py(px(6.5))
                         .rounded(px(SHAPE_SM))
                         .bg(theme.stage_bg)
-                        .hover(|s| s.bg(theme.surface_high))
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
                         .flex()
                         .flex_row()
                         .items_stretch()
@@ -850,9 +876,11 @@ impl SystemInfoView {
                 } else {
                     let row = div()
                         .px(px(9.0))
-                        .py(px(5.0))
+                        .py(px(5.5))
                         .rounded(px(SHAPE_SM))
                         .bg(theme.surface_low)
+                        .border_1()
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -910,6 +938,10 @@ impl SystemInfoView {
                     )
                     .child(dimm_list),
             );
+        }
+
+        if !theme.is_dark {
+            card = card.shadow_xs();
         }
 
         card
@@ -1080,9 +1112,12 @@ impl SystemInfoView {
                         .child(chips)
                         .child(
                             div()
+                                .min_w_0()
+                                .w_full()
                                 .font_family(mono_font_family())
                                 .text_size(px(11.5))
                                 .text_color(theme.text_muted)
+                                .truncate()
                                 .child(vram_str),
                         )
                         .children(vram_ratio.map(|ratio| {
@@ -1096,6 +1131,10 @@ impl SystemInfoView {
                 );
             }
             card = card.child(gpu_list);
+        }
+
+        if !theme.is_dark {
+            card = card.shadow_xs();
         }
 
         card
@@ -1126,9 +1165,22 @@ impl SystemInfoView {
         list = list.child(
             div()
                 .px(px(2.0))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_muted)
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .text_color(theme.disk_amber)
+                        .child(IconName::HardDrive),
+                )
                 .child(t(lang, "块设备 (Storage)", "Block Devices")),
         );
 
@@ -1281,6 +1333,8 @@ impl SystemInfoView {
                 if !spec_parts.is_empty() {
                     disk_card = disk_card.child(
                         div()
+                            .min_w_0()
+                            .w_full()
                             .font_family(mono_font_family())
                             .text_size(px(11.5))
                             .font_weight(FontWeight::NORMAL)
@@ -1313,6 +1367,8 @@ impl SystemInfoView {
                         .collect();
                     disk_card = disk_card.child(
                         div()
+                            .min_w_0()
+                            .w_full()
                             .mt(px(2.0))
                             .pt(px(6.0))
                             .border_t_1()
@@ -1345,9 +1401,22 @@ impl SystemInfoView {
                     .px(px(2.0))
                     .border_t_1()
                     .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
                     .text_size(px(11.5))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_muted)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(12.0))
+                            .text_color(theme.net_cyan)
+                            .child(IconName::Network),
+                    )
                     .child(t(lang, "网络适配器 (Network)", "Network Adapters")),
             );
         }
@@ -1447,7 +1516,7 @@ impl SystemInfoView {
                                     .text_color(theme.net_cyan)
                                     .flex_shrink_0()
                                     .child(format!(
-                                        "↓ {} · ↑ {}",
+                                        "RX {} · TX {}",
                                         format_bps(nic.rx_bps),
                                         format_bps(nic.tx_bps)
                                     )),
@@ -1512,6 +1581,9 @@ impl SystemInfoView {
             ))
             .child(list);
 
+        if !theme.is_dark {
+            panel = panel.shadow_xs();
+        }
         if fill_height {
             panel = panel.h_full();
         }
@@ -1774,6 +1846,9 @@ impl SystemInfoView {
             ))
             .child(list);
 
+        if !theme.is_dark {
+            panel = panel.shadow_xs();
+        }
         if fill_height {
             panel = panel.h_full();
         }
@@ -1790,9 +1865,9 @@ impl Render for SystemInfoView {
         let card_pad = density.card_pad();
         let section_gap = density.section_gap();
         let hero_title_size = match density {
-            UiDensity::Compact => 18.0,
-            UiDensity::Standard => 19.0,
-            UiDensity::Spacious => 20.0,
+            UiDensity::Compact => 18.5,
+            UiDensity::Standard => 20.0,
+            UiDensity::Spacious => 21.5,
         };
         let fill_bottom = vw >= 1040.0 && vh >= 660.0;
 
@@ -1818,16 +1893,21 @@ impl Render for SystemInfoView {
 
         // Build OS / Kernel / Arch / Motherboard / BIOS platform subtitle row with mono Kernel/BIOS styling
         let mut platform_subtitle = div()
+            .min_w_0()
+            .w_full()
             .flex()
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(7.0))
             .font_weight(FontWeight::NORMAL)
             .child(
                 div()
+                    .min_w_0()
                     .text_size(px(12.5))
-                    .text_color(theme.text_secondary)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_primary)
+                    .truncate()
                     .child(SharedString::from(format!(
                         "{} ({})",
                         static_info.os_name,
@@ -1837,14 +1917,17 @@ impl Render for SystemInfoView {
             .child(
                 div()
                     .text_size(px(12.0))
-                    .text_color(theme.text_muted)
+                    .text_color(theme.text_muted.opacity(0.65))
                     .child("·"),
             )
             .child(
                 div()
+                    .min_w_0()
                     .font_family(mono_font_family())
                     .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_secondary)
+                    .truncate()
                     .child(SharedString::from(format!(
                         "Kernel {}",
                         static_info.kernel_version
@@ -1858,13 +1941,16 @@ impl Render for SystemInfoView {
                 .child(
                     div()
                         .text_size(px(12.0))
-                        .text_color(theme.text_muted)
+                        .text_color(theme.text_muted.opacity(0.65))
                         .child("·"),
                 )
                 .child(
                     div()
+                        .min_w_0()
+                        .max_w(px(320.0))
                         .text_size(px(12.5))
                         .text_color(theme.text_secondary)
+                        .truncate()
                         .child(SharedString::from(board.trim().to_string())),
                 );
 
@@ -1879,9 +1965,11 @@ impl Render for SystemInfoView {
             if let Some(bios) = bios_text {
                 platform_subtitle = platform_subtitle.child(
                     div()
+                        .min_w_0()
                         .font_family(mono_font_family())
-                        .text_size(px(12.0))
+                        .text_size(px(11.5))
                         .text_color(theme.text_muted)
+                        .truncate()
                         .child(SharedString::from(format!("({bios})"))),
                 );
             }
@@ -1961,7 +2049,7 @@ impl Render for SystemInfoView {
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(8.0))
+            .gap(px(9.0))
             .child(
                 div()
                     .min_w_0()
@@ -2001,46 +2089,57 @@ impl Render for SystemInfoView {
             .flex()
             .flex_row()
             .items_center()
-            .gap(px(14.0))
-            .child(div().flex_shrink_0().child(brand_logo(34.0)))
+            .gap(px(16.0))
+            .child(div().flex_shrink_0().child(brand_logo(42.0)))
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .gap(px(6.0))
+                    .gap(px(7.0))
                     .child(title_row)
                     .child(platform_subtitle),
             );
 
+        let accent_bar = div()
+            .absolute()
+            .left(px(6.0))
+            .top(px(13.0))
+            .bottom(px(13.0))
+            .w(px(3.5))
+            .rounded_full()
+            .bg(theme.accent);
+
+        let mut host_banner = div()
+            .relative()
+            .flex_shrink_0()
+            .px(px(card_pad + 2.0))
+            .py(px(card_pad))
+            .pl(px(card_pad + 8.0))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .gap(px(section_gap))
+            .child(accent_bar);
+
+        if !theme.is_dark {
+            host_banner = host_banner.shadow_xs();
+        }
+
         let host_banner = if vw >= 880.0 {
-            div()
-                .flex_shrink_0()
-                .p(px(card_pad))
-                .rounded(px(SHAPE_LG))
-                .bg(theme.surface_container)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .flex()
+            host_banner
                 .flex_row()
                 .items_center()
                 .justify_between()
-                .gap(px(section_gap))
                 .child(hero_left.flex_1())
                 .child(copy_btn)
         } else {
-            div()
-                .flex_shrink_0()
-                .p(px(card_pad))
-                .rounded(px(SHAPE_LG))
-                .bg(theme.surface_container)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .flex()
+            host_banner
                 .flex_col()
                 .items_start()
-                .gap(px(section_gap))
                 .child(hero_left.w_full())
                 .child(copy_btn)
         };

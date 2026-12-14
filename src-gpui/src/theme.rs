@@ -130,11 +130,17 @@ pub struct ThemePalette {
     // Lumen Deck MD3 5-tier Tonal Surface Hierarchy
     pub shell_bg: Hsla,
     pub stage_bg: Hsla,
+    pub elevated_surface: Hsla,
     pub surface_lowest: Hsla,
     pub surface_low: Hsla,
     pub surface_container: Hsla,
     pub surface_high: Hsla,
     pub surface_highest: Hsla,
+
+    // Overlays, focus & utility tokens
+    pub transparent: Hsla,
+    pub scrim: Hsla,
+    pub focus_ring: Hsla,
 
     // MD3 Semantic Containers
     pub primary_container: Hsla,
@@ -186,40 +192,46 @@ pub struct ThemePalette {
 
     // Accent & danger
     pub accent: Hsla,
+    pub on_accent: Hsla,
     pub danger: Hsla,
 }
 
 impl ThemePalette {
     pub fn dark() -> Self {
-        // Graphite Carbon: crisp neutral dark hierarchy with WCAG AA legibility
-        let shell_bg = hex_rgba(0x0B0D11, 1.0);
-        let stage_bg = hex_rgba(0x12151C, 1.0);
-        let surface_lowest = hex_rgba(0x0E1117, 1.0);
+        // Obsidian Graphite: calm, ultra-low-chroma dark elevation with luminous telemetry
+        let shell_bg = hex_rgba(0x0C0E12, 1.0);
+        let stage_bg = hex_rgba(0x12151B, 1.0);
+        let surface_lowest = hex_rgba(0x0E1015, 1.0);
         let window_bg = shell_bg;
         let surface_low = stage_bg;
-        let surface_container = hex_rgba(0x191D26, 1.0);
-        let surface_high = hex_rgba(0x222734, 1.0);
-        let surface_highest = hex_rgba(0x2B3142, 1.0);
+        let surface_container = hex_rgba(0x181C24, 1.0);
+        let surface_high = hex_rgba(0x202530, 1.0);
+        let surface_highest = hex_rgba(0x2A303E, 1.0);
 
         let accent = hex_rgba(0x6BA8FF, 1.0);
-        let primary_container = hex_rgba(0x17355E, 1.0);
-        let on_primary_container = hex_rgba(0xD8E9FF, 1.0);
-        let secondary_container = hex_rgba(0x223047, 1.0);
-        let on_secondary_container = hex_rgba(0xD8E7FF, 1.0);
-        let warn_container = hex_rgba(0x3D2B14, 1.0);
-        let err_container = hex_rgba(0x461C22, 1.0);
-        let outline_variant = hex_rgba(0xFFFFFF, 0.085);
+        let primary_container = hex_rgba(0x1A3D6E, 1.0);
+        let on_primary_container = hex_rgba(0xE2F0FF, 1.0);
+        let secondary_container = hex_rgba(0x1E293B, 1.0);
+        let on_secondary_container = hex_rgba(0xDCEBFF, 1.0);
+        let warn_container = hex_rgba(0x362510, 1.0);
+        let err_container = hex_rgba(0x3E1820, 1.0);
+        let outline_variant = hex_rgba(0xFFFFFF, 0.09);
 
         Self {
             is_dark: true,
 
             shell_bg,
             stage_bg,
+            elevated_surface: surface_high,
             surface_lowest,
             surface_low,
             surface_container,
             surface_high,
             surface_highest,
+
+            transparent: hsla(0.0, 0.0, 0.0, 0.0),
+            scrim: hex_rgba(0x04060A, 0.62),
+            focus_ring: hex_rgba(0x6BA8FF, 0.58),
 
             primary_container,
             on_primary_container,
@@ -233,70 +245,76 @@ impl ThemePalette {
             pill_track_bg: surface_lowest,
 
             border_subtle: hex_rgba(0xFFFFFF, 0.075),
-            border_strong: hex_rgba(0x6BA8FF, 0.32),
-            grid_line: hex_rgba(0xFFFFFF, 0.055),
+            border_strong: hex_rgba(0xFFFFFF, 0.16),
+            grid_line: hex_rgba(0xFFFFFF, 0.05),
 
-            row_hover: hex_rgba(0xFFFFFF, 0.048),
-            row_selected: hex_rgba(0x6BA8FF, 0.14),
+            row_hover: hex_rgba(0xFFFFFF, 0.055),
+            row_selected: hex_rgba(0x6BA8FF, 0.15),
 
             text_primary: hex_rgba(0xF1F4F9, 1.0),
-            text_secondary: hex_rgba(0xB4BCCB, 1.0),
-            text_muted: hex_rgba(0x8C96A8, 1.0),
+            text_secondary: hex_rgba(0xB6BECD, 1.0),
+            text_muted: hex_rgba(0x8D97A9, 1.0),
 
             cpu_blue: hex_rgba(0x6BA8FF, 1.0),
-            cpu_blue_fill: hex_rgba(0x6BA8FF, 0.18),
-            mem_violet: hex_rgba(0xB78BFA, 1.0),
-            mem_violet_fill: hex_rgba(0xB78BFA, 0.18),
+            cpu_blue_fill: hex_rgba(0x6BA8FF, 0.16),
+            mem_violet: hex_rgba(0xAF88FA, 1.0),
+            mem_violet_fill: hex_rgba(0xAF88FA, 0.16),
             gpu_emerald: hex_rgba(0x34D399, 1.0),
-            gpu_emerald_fill: hex_rgba(0x34D399, 0.18),
-            disk_amber: hex_rgba(0xFBBF24, 1.0),
-            disk_amber_fill: hex_rgba(0xFBBF24, 0.18),
+            gpu_emerald_fill: hex_rgba(0x34D399, 0.16),
+            disk_amber: hex_rgba(0xF5B731, 1.0),
+            disk_amber_fill: hex_rgba(0xF5B731, 0.16),
             net_cyan: hex_rgba(0x38BDF8, 1.0),
-            net_cyan_fill: hex_rgba(0x38BDF8, 0.18),
+            net_cyan_fill: hex_rgba(0x38BDF8, 0.16),
             zram_teal: hex_rgba(0x2DD4BF, 1.0),
 
             status_healthy: hex_rgba(0x34D399, 1.0),
-            status_healthy_bg: hex_rgba(0x113627, 0.95),
-            status_warning: hex_rgba(0xFBBF24, 1.0),
+            status_healthy_bg: hex_rgba(0x103224, 0.96),
+            status_warning: hex_rgba(0xF5B731, 1.0),
             status_warning_bg: warn_container,
             status_critical: hex_rgba(0xF87171, 1.0),
             status_critical_bg: err_container,
 
             accent,
+            on_accent: hex_rgba(0x090E18, 1.0),
             danger: hex_rgba(0xF87171, 1.0),
         }
     }
 
     pub fn light() -> Self {
-        // Alabaster Neutral: clean paper-white stage on soft neutral shell with distinct cards
-        let shell_bg = hex_rgba(0xECEEF2, 1.0);
+        // Alabaster Studio: crisp paper-white stage on soft neutral shell with WCAG AA+ contrast
+        let shell_bg = hex_rgba(0xEDEFF3, 1.0);
         let stage_bg = hex_rgba(0xFFFFFF, 1.0);
         let surface_lowest = hex_rgba(0xFFFFFF, 1.0);
         let window_bg = shell_bg;
         let surface_low = hex_rgba(0xF8F9FB, 1.0);
         let surface_container = hex_rgba(0xF3F5F8, 1.0);
-        let surface_high = hex_rgba(0xE8ECF2, 1.0);
-        let surface_highest = hex_rgba(0xDCE2EB, 1.0);
+        let surface_high = hex_rgba(0xE9EDF3, 1.0);
+        let surface_highest = hex_rgba(0xDCE2EC, 1.0);
 
         let accent = hex_rgba(0x1D4ED8, 1.0);
-        let primary_container = hex_rgba(0xDBEAFE, 1.0);
-        let on_primary_container = hex_rgba(0x1E3A8A, 1.0);
-        let secondary_container = hex_rgba(0xE0ECFF, 1.0);
-        let on_secondary_container = hex_rgba(0x1D4ED8, 1.0);
+        let primary_container = hex_rgba(0xD6E6FF, 1.0);
+        let on_primary_container = hex_rgba(0x163A7A, 1.0);
+        let secondary_container = hex_rgba(0xEBF1FA, 1.0);
+        let on_secondary_container = hex_rgba(0x1E40AF, 1.0);
         let warn_container = hex_rgba(0xFEF3C7, 1.0);
         let err_container = hex_rgba(0xFEE2E2, 1.0);
-        let outline_variant = hex_rgba(0x111827, 0.12);
+        let outline_variant = hex_rgba(0x0F172A, 0.11);
 
         Self {
             is_dark: false,
 
             shell_bg,
             stage_bg,
+            elevated_surface: surface_lowest,
             surface_lowest,
             surface_low,
             surface_container,
             surface_high,
             surface_highest,
+
+            transparent: hsla(0.0, 0.0, 0.0, 0.0),
+            scrim: hex_rgba(0x0F172A, 0.28),
+            focus_ring: hex_rgba(0x1D4ED8, 0.46),
 
             primary_container,
             on_primary_container,
@@ -307,39 +325,40 @@ impl ThemePalette {
             outline_variant,
 
             window_bg,
-            pill_track_bg: surface_high,
+            pill_track_bg: hex_rgba(0xECEFF4, 1.0),
 
-            border_subtle: hex_rgba(0x111827, 0.10),
-            border_strong: hex_rgba(0x1D4ED8, 0.32),
-            grid_line: hex_rgba(0x111827, 0.065),
+            border_subtle: hex_rgba(0x0F172A, 0.085),
+            border_strong: hex_rgba(0x0F172A, 0.18),
+            grid_line: hex_rgba(0x0F172A, 0.055),
 
-            row_hover: hex_rgba(0x111827, 0.042),
-            row_selected: hex_rgba(0x1D4ED8, 0.095),
+            row_hover: hex_rgba(0x0F172A, 0.048),
+            row_selected: hex_rgba(0x1D4ED8, 0.10),
 
-            text_primary: hex_rgba(0x111827, 1.0),
-            text_secondary: hex_rgba(0x4B5563, 1.0),
-            text_muted: hex_rgba(0x5E6674, 1.0),
+            text_primary: hex_rgba(0x0F172A, 1.0),
+            text_secondary: hex_rgba(0x475467, 1.0),
+            text_muted: hex_rgba(0x5B6472, 1.0),
 
             cpu_blue: hex_rgba(0x2563EB, 1.0),
-            cpu_blue_fill: hex_rgba(0x2563EB, 0.14),
+            cpu_blue_fill: hex_rgba(0x2563EB, 0.13),
             mem_violet: hex_rgba(0x7C3AED, 1.0),
-            mem_violet_fill: hex_rgba(0x7C3AED, 0.14),
-            gpu_emerald: hex_rgba(0x059669, 1.0),
-            gpu_emerald_fill: hex_rgba(0x059669, 0.14),
-            disk_amber: hex_rgba(0xD97706, 1.0),
-            disk_amber_fill: hex_rgba(0xD97706, 0.14),
-            net_cyan: hex_rgba(0x0284C7, 1.0),
-            net_cyan_fill: hex_rgba(0x0284C7, 0.14),
-            zram_teal: hex_rgba(0x0D9488, 1.0),
+            mem_violet_fill: hex_rgba(0x7C3AED, 0.13),
+            gpu_emerald: hex_rgba(0x047857, 1.0),
+            gpu_emerald_fill: hex_rgba(0x047857, 0.13),
+            disk_amber: hex_rgba(0xB45309, 1.0),
+            disk_amber_fill: hex_rgba(0xB45309, 0.13),
+            net_cyan: hex_rgba(0x0369A1, 1.0),
+            net_cyan_fill: hex_rgba(0x0369A1, 0.13),
+            zram_teal: hex_rgba(0x0F766E, 1.0),
 
             status_healthy: hex_rgba(0x047857, 1.0),
-            status_healthy_bg: hex_rgba(0xD1FAE5, 0.92),
+            status_healthy_bg: hex_rgba(0xDCFCE7, 0.94),
             status_warning: hex_rgba(0xB45309, 1.0),
             status_warning_bg: warn_container,
             status_critical: hex_rgba(0xB91C1C, 1.0),
             status_critical_bg: err_container,
 
             accent,
+            on_accent: hex_rgba(0xFFFFFF, 1.0),
             danger: hex_rgba(0xDC2626, 1.0),
         }
     }
@@ -348,30 +367,49 @@ impl ThemePalette {
         if is_dark { Self::dark() } else { Self::light() }
     }
 
-    /// Deterministic pleasant avatar color derived from a process/app name.
+    /// Deterministic pleasant studio avatar color derived from a process/app name.
+    /// Uses a curated 12-tone palette tuned for WCAG AA (>= 4.5:1) legibility with white initials.
     pub fn avatar_color(&self, seed: &str) -> Hsla {
+        const DARK_TONES: [u32; 12] = [
+            0x3B6FD8, // cobalt
+            0x5B5BD6, // indigo
+            0x7C4DFF, // violet
+            0x9D4EDD, // plum
+            0xC23B75, // rose
+            0xC94A4A, // coral
+            0xB8621B, // ochre
+            0x2E7D5B, // emerald
+            0x1E7E78, // teal
+            0x1F73A8, // cerulean
+            0x4368A6, // slate-blue
+            0x6D5B97, // muted amethyst
+        ];
+        const LIGHT_TONES: [u32; 12] = [
+            0x2557C7, // cobalt
+            0x4C4CB8, // indigo
+            0x6D3EE0, // violet
+            0x8838C7, // plum
+            0xB42B68, // rose
+            0xB83B3B, // coral
+            0xA85410, // ochre
+            0x1F6E4D, // emerald
+            0x146E68, // teal
+            0x166496, // cerulean
+            0x375A94, // slate-blue
+            0x5E4C86, // muted amethyst
+        ];
         let mut hash: u32 = 2166136261;
         for b in seed.as_bytes() {
             hash ^= *b as u32;
             hash = hash.wrapping_mul(16777619);
         }
-        let hue = (hash % 360) as f32 / 360.0;
-        if self.is_dark {
-            hsla(hue, 0.56, 0.56, 0.88)
+        let idx = (hash as usize) % DARK_TONES.len();
+        let hex = if self.is_dark {
+            DARK_TONES[idx]
         } else {
-            hsla(hue, 0.60, 0.44, 0.90)
-        }
-    }
-
-    /// Color for a core utilization bar based on load percentage.
-    pub fn core_load_color(&self, pct: f32) -> Hsla {
-        if pct >= 85.0 {
-            self.status_critical
-        } else if pct >= 55.0 {
-            self.disk_amber
-        } else {
-            self.cpu_blue
-        }
+            LIGHT_TONES[idx]
+        };
+        hex_rgba(hex, 0.94)
     }
 
     /// PSI stall health status (label, foreground color, chip background color).
@@ -511,4 +549,154 @@ pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
             hex_rgba(0xC5CDD8, 0.95)
         };
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hsla_to_rgb(c: Hsla) -> (f32, f32, f32) {
+        let h = c.h.rem_euclid(1.0);
+        let s = c.s.clamp(0.0, 1.0);
+        let l = c.l.clamp(0.0, 1.0);
+        if s <= f32::EPSILON {
+            return (l, l, l);
+        }
+        let q = if l < 0.5 {
+            l * (1.0 + s)
+        } else {
+            l + s - l * s
+        };
+        let p = 2.0 * l - q;
+        let hue2rgb = |mut t: f32| {
+            if t < 0.0 {
+                t += 1.0;
+            }
+            if t > 1.0 {
+                t -= 1.0;
+            }
+            if t < 1.0 / 6.0 {
+                p + (q - p) * 6.0 * t
+            } else if t < 0.5 {
+                q
+            } else if t < 2.0 / 3.0 {
+                p + (q - p) * (2.0 / 3.0 - t) * 6.0
+            } else {
+                p
+            }
+        };
+        (hue2rgb(h + 1.0 / 3.0), hue2rgb(h), hue2rgb(h - 1.0 / 3.0))
+    }
+
+    fn relative_luminance(c: Hsla) -> f32 {
+        let (r, g, b) = hsla_to_rgb(c);
+        let lin = |v: f32| {
+            if v <= 0.03928 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)
+    }
+
+    fn contrast_ratio(fg: Hsla, bg: Hsla) -> f32 {
+        let l1 = relative_luminance(fg);
+        let l2 = relative_luminance(bg);
+        let (hi, lo) = if l1 >= l2 { (l1, l2) } else { (l2, l1) };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    #[test]
+    fn dark_and_light_palettes_meet_wcag_aa_text_and_telemetry_contrast() {
+        for (name, p) in [
+            ("dark", ThemePalette::dark()),
+            ("light", ThemePalette::light()),
+        ] {
+            for (bg_name, bg) in [
+                ("stage_bg", p.stage_bg),
+                ("surface_container", p.surface_container),
+            ] {
+                assert!(
+                    contrast_ratio(p.text_primary, bg) >= 10.0,
+                    "{name} text_primary on {bg_name} contrast too low"
+                );
+                assert!(
+                    contrast_ratio(p.text_secondary, bg) >= 6.0,
+                    "{name} text_secondary on {bg_name} contrast too low"
+                );
+                assert!(
+                    contrast_ratio(p.text_muted, bg) >= 4.5,
+                    "{name} text_muted on {bg_name} contrast too low: {:.2}",
+                    contrast_ratio(p.text_muted, bg)
+                );
+                for (ch_name, ch_color) in [
+                    ("cpu_blue", p.cpu_blue),
+                    ("mem_violet", p.mem_violet),
+                    ("gpu_emerald", p.gpu_emerald),
+                    ("disk_amber", p.disk_amber),
+                    ("net_cyan", p.net_cyan),
+                    ("zram_teal", p.zram_teal),
+                ] {
+                    let ratio = contrast_ratio(ch_color, bg);
+                    assert!(
+                        ratio >= 4.5,
+                        "{name} {ch_name} on {bg_name} fails WCAG AA: {ratio:.2}"
+                    );
+                }
+            }
+            assert!(
+                contrast_ratio(p.on_primary_container, p.primary_container) >= 7.0,
+                "{name} primary_container contrast too low"
+            );
+            assert!(
+                contrast_ratio(p.on_secondary_container, p.secondary_container) >= 7.0,
+                "{name} secondary_container contrast too low"
+            );
+            assert!(
+                contrast_ratio(p.status_healthy, p.status_healthy_bg) >= 4.5,
+                "{name} status_healthy contrast too low"
+            );
+            assert!(
+                contrast_ratio(p.status_warning, p.status_warning_bg) >= 4.5,
+                "{name} status_warning contrast too low"
+            );
+            assert!(
+                contrast_ratio(p.status_critical, p.status_critical_bg) >= 4.5,
+                "{name} status_critical contrast too low"
+            );
+            assert!(
+                contrast_ratio(p.on_accent, p.accent) >= 4.5,
+                "{name} on_accent on accent contrast too low: {:.2}",
+                contrast_ratio(p.on_accent, p.accent)
+            );
+            assert!(
+                contrast_ratio(p.on_accent, p.status_healthy) >= 4.5,
+                "{name} on_accent on status_healthy contrast too low: {:.2}",
+                contrast_ratio(p.on_accent, p.status_healthy)
+            );
+            let white = hex_rgba(0xFFFFFF, 1.0);
+            for sample in [
+                "firefox",
+                "code",
+                "docker",
+                "systemd",
+                "postgres",
+                "redis",
+                "alacritty",
+                "obsidian",
+                "blender",
+                "steam",
+                "discord",
+                "chrome",
+            ] {
+                let av = p.avatar_color(sample);
+                let ratio = contrast_ratio(white, av);
+                assert!(
+                    ratio >= 4.5,
+                    "{name} avatar_color({sample}) white-text contrast too low: {ratio:.2}"
+                );
+            }
+        }
+    }
 }

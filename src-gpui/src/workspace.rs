@@ -413,6 +413,26 @@ impl WorkspaceView {
         }
     }
 
+    fn render_kbd_chip(label: &'static str, bg: Hsla, theme: &ThemePalette) -> impl IntoElement {
+        div()
+            .flex_shrink_0()
+            .h(px(18.0))
+            .min_w(px(18.0))
+            .px(px(5.5))
+            .rounded(px(SHAPE_XS))
+            .bg(bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .items_center()
+            .justify_center()
+            .font_family(mono_font_family())
+            .text_size(px(10.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_muted)
+            .child(label)
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_pulse_row(
         id: &'static str,
@@ -424,15 +444,23 @@ impl WorkspaceView {
         on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static,
     ) -> impl IntoElement {
         let hover_bg = theme.row_hover;
+        let border_subtle = theme.border_subtle;
         let text_primary = theme.text_primary;
+        let transparent = theme.transparent;
         div()
             .id(id)
-            .h(px(25.0))
+            .h(px(26.0))
             .px(px(6.0))
             .mx(px(-6.0))
             .rounded(px(SHAPE_SM))
+            .border_1()
+            .border_color(transparent)
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+            .hover(move |s| {
+                s.bg(hover_bg)
+                    .border_color(border_subtle)
+                    .text_color(text_primary)
+            })
             .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
             .flex()
             .flex_row()
@@ -452,6 +480,7 @@ impl WorkspaceView {
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
+                            .whitespace_nowrap()
                             .child(label),
                     ),
             )
@@ -459,14 +488,20 @@ impl WorkspaceView {
                 div()
                     .flex_1()
                     .min_w_0()
+                    .overflow_hidden()
                     .flex()
                     .justify_end()
-                    .font_family(mono_font_family())
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .truncate()
-                    .child(SharedString::from(value)),
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .whitespace_nowrap()
+                            .font_family(mono_font_family())
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(SharedString::from(value)),
+                    ),
             )
     }
 
@@ -593,25 +628,112 @@ impl WorkspaceView {
 
         let hover_bg = theme.row_hover;
         let text_primary = theme.text_primary;
-        let text_secondary = theme.text_secondary;
         let surface_high = theme.surface_high;
+        let border_subtle = theme.border_subtle;
         let border_strong = theme.border_strong;
-        let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
+        let transparent = theme.transparent;
 
         if collapsed {
+            let render_collapsed_nav =
+                |(idx, (page, icon, _label, _count)): (
+                    usize,
+                    (ActivePage, IconName, &'static str, Option<usize>),
+                ),
+                 cx: &mut Context<Self>| {
+                    let active = active_page == page;
+                    div()
+                        .id(("spine-nav-collapsed", idx))
+                        .w(px(46.0))
+                        .h(px(40.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(if active {
+                            theme.border_subtle
+                        } else {
+                            transparent
+                        })
+                        .cursor_pointer()
+                        .bg(if active {
+                            theme.secondary_container
+                        } else {
+                            transparent
+                        })
+                        .hover(move |s| {
+                            if active {
+                                s
+                            } else {
+                                s.bg(hover_bg).text_color(text_primary)
+                            }
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(16.0))
+                        .text_color(if active {
+                            theme.on_secondary_container
+                        } else {
+                            theme.text_secondary
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.telemetry
+                                .update(cx, |s, cx| s.set_active_page(page, cx));
+                        }))
+                        .child(icon)
+                };
+
+            let collapsed_trigger = {
+                let mut trigger = div()
+                    .id("spine-cmd-trigger-collapsed")
+                    .w(px(46.0))
+                    .h(px(36.0))
+                    .rounded_full()
+                    .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(15.0))
+                    .text_color(theme.text_muted)
+                    .hover(move |s| {
+                        s.bg(surface_high)
+                            .text_color(text_primary)
+                            .border_color(border_strong)
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.open_command_palette(window, cx);
+                    }))
+                    .child(IconName::Search);
+                if !theme.is_dark {
+                    trigger = trigger.shadow_xs();
+                }
+                trigger
+            };
+
+            let mut nav_iter = nav_items.into_iter().enumerate();
+            let monitor_icons: Vec<_> = nav_iter
+                .by_ref()
+                .take(3)
+                .map(|entry| render_collapsed_nav(entry, cx))
+                .collect();
+            let system_icons: Vec<_> = nav_iter
+                .map(|entry| render_collapsed_nav(entry, cx))
+                .collect();
+
             return div()
                 .w(px(68.0))
                 .flex_shrink_0()
                 .h_full()
                 .px(px(8.0))
                 .pt(px(2.0))
-                .pb(px(2.0))
+                .pb(px(0.0))
                 .flex()
                 .flex_col()
                 .items_center()
                 .justify_between()
                 .gap(px(12.0))
-                // Top: compact command trigger + 6 icon pills
+                // Top: compact command trigger + grouped 3+3 icon pills
                 .child(
                     div()
                         .w_full()
@@ -619,31 +741,7 @@ impl WorkspaceView {
                         .flex_col()
                         .items_center()
                         .gap(px(10.0))
-                        .child(
-                            div()
-                                .id("spine-cmd-trigger-collapsed")
-                                .w(px(38.0))
-                                .h(px(32.0))
-                                .rounded_full()
-                                .bg(theme.surface_container)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .cursor_pointer()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .text_size(px(15.0))
-                                .text_color(theme.text_muted)
-                                .hover(move |s| {
-                                    s.bg(surface_high)
-                                        .text_color(text_secondary)
-                                        .border_color(border_strong)
-                                })
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.open_command_palette(window, cx);
-                                }))
-                                .child(IconName::Search),
-                        )
+                        .child(collapsed_trigger)
                         .child(
                             div()
                                 .w_full()
@@ -651,49 +749,21 @@ impl WorkspaceView {
                                 .flex_col()
                                 .items_center()
                                 .gap(px(4.0))
-                                .children(nav_items.into_iter().enumerate().map(
-                                    |(idx, (page, icon, _label, _count))| {
-                                        let active = active_page == page;
-                                        div()
-                                            .id(("spine-nav-collapsed", idx))
-                                            .w(px(46.0))
-                                            .h(px(40.0))
-                                            .rounded_full()
-                                            .cursor_pointer()
-                                            .bg(if active {
-                                                theme.secondary_container
-                                            } else {
-                                                transparent
-                                            })
-                                            .hover(move |s| {
-                                                if active {
-                                                    s
-                                                } else {
-                                                    s.bg(hover_bg).text_color(text_primary)
-                                                }
-                                            })
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(16.0))
-                                            .text_color(if active {
-                                                theme.on_secondary_container
-                                            } else {
-                                                theme.text_secondary
-                                            })
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.telemetry.update(cx, |s, cx| {
-                                                    s.set_active_page(page, cx)
-                                                });
-                                            }))
-                                            .child(icon)
-                                    },
-                                )),
+                                .children(monitor_icons)
+                                .child(
+                                    div()
+                                        .w(px(28.0))
+                                        .h(px(1.0))
+                                        .my(px(6.0))
+                                        .bg(theme.border_subtle),
+                                )
+                                .children(system_icons),
                         ),
                 )
                 // Bottom compact vertical stack: live pulse chip, ●/⏸ circle, ☀/☾, ⚙
                 .child(
                     div()
+                        .w_full()
                         .flex()
                         .flex_col()
                         .items_center()
@@ -701,17 +771,20 @@ impl WorkspaceView {
                         .child(
                             div()
                                 .id("spine-pulse-dot-chip")
-                                .h(px(22.0))
+                                .h(px(24.0))
+                                .max_w(px(52.0))
                                 .px(px(6.0))
                                 .rounded(px(SHAPE_SM))
                                 .bg(psi_bg)
                                 .border_1()
                                 .border_color(theme.border_subtle)
+                                .overflow_hidden()
                                 .cursor_pointer()
                                 .hover(move |s| s.border_color(border_strong).opacity(0.90))
                                 .flex()
                                 .flex_row()
                                 .items_center()
+                                .justify_center()
                                 .gap(px(4.0))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if psi_stalled {
@@ -724,9 +797,19 @@ impl WorkspaceView {
                                         });
                                     }
                                 }))
-                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(psi_fg))
                                 .child(
                                     div()
+                                        .flex_shrink_0()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(psi_fg),
+                                )
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .whitespace_nowrap()
                                         .font_family(mono_font_family())
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::SEMIBOLD)
@@ -773,13 +856,19 @@ impl WorkspaceView {
                                 .w(px(32.0))
                                 .h(px(32.0))
                                 .rounded_full()
+                                .border_1()
+                                .border_color(transparent)
                                 .cursor_pointer()
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(16.0))
+                                .text_size(px(15.5))
                                 .text_color(theme.text_secondary)
-                                .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                                .hover(move |s| {
+                                    s.bg(hover_bg)
+                                        .border_color(border_subtle)
+                                        .text_color(text_primary)
+                                })
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| s.toggle_theme(cx));
                                 }))
@@ -795,6 +884,12 @@ impl WorkspaceView {
                                 .w(px(32.0))
                                 .h(px(32.0))
                                 .rounded_full()
+                                .border_1()
+                                .border_color(if settings_active {
+                                    border_subtle
+                                } else {
+                                    transparent
+                                })
                                 .cursor_pointer()
                                 .bg(if settings_active {
                                     theme.secondary_container
@@ -804,7 +899,7 @@ impl WorkspaceView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(16.0))
+                                .text_size(px(15.5))
                                 .text_color(if settings_active {
                                     theme.on_secondary_container
                                 } else {
@@ -814,7 +909,9 @@ impl WorkspaceView {
                                     if settings_active {
                                         s
                                     } else {
-                                        s.bg(hover_bg).text_color(text_primary)
+                                        s.bg(hover_bg)
+                                            .border_color(border_subtle)
+                                            .text_color(text_primary)
                                     }
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| {
@@ -846,6 +943,188 @@ impl WorkspaceView {
             format!("PSI Stall {max_psi:.1}% · Inspect")
         };
 
+        let expanded_trigger = {
+            let mut trigger = div()
+                .id("spine-cmd-trigger")
+                .h(px(36.0))
+                .w_full()
+                .px(px(12.0))
+                .rounded_full()
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .cursor_pointer()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(6.0))
+                .text_size(px(12.5))
+                .text_color(theme.text_muted)
+                .hover(move |s| {
+                    s.bg(surface_high)
+                        .text_color(text_primary)
+                        .border_color(border_strong)
+                })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.open_command_palette(window, cx);
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(14.0))
+                                .child(IconName::Search),
+                        )
+                        .child(div().flex_1().min_w_0().truncate().child(t(
+                            lang,
+                            "快速指令与检索…",
+                            "Quick commands…",
+                        ))),
+                )
+                .child(Self::render_kbd_chip("Ctrl K", theme.shell_bg, theme));
+            if !theme.is_dark {
+                trigger = trigger.shadow_xs();
+            }
+            trigger
+        };
+
+        let render_expanded_nav = |(idx, (page, icon, label, count)): (
+            usize,
+            (ActivePage, IconName, &'static str, Option<usize>),
+        ),
+                                   cx: &mut Context<Self>| {
+            let active = active_page == page;
+            let badge_bg = if active {
+                theme.row_hover
+            } else {
+                theme.surface_container
+            };
+            div()
+                .id(("spine-nav-item", idx))
+                .relative()
+                .h(px(40.0))
+                .px(px(14.0))
+                .rounded_full()
+                .border_1()
+                .border_color(if active {
+                    theme.border_subtle
+                } else {
+                    transparent
+                })
+                .cursor_pointer()
+                .bg(if active {
+                    theme.secondary_container
+                } else {
+                    transparent
+                })
+                .hover(move |s| {
+                    if active {
+                        s
+                    } else {
+                        s.bg(hover_bg).text_color(text_primary)
+                    }
+                })
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .text_color(if active {
+                    theme.on_secondary_container
+                } else {
+                    theme.text_secondary
+                })
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.telemetry
+                        .update(cx, |s, cx| s.set_active_page(page, cx));
+                }))
+                .children(active.then(|| {
+                    div()
+                        .absolute()
+                        .left(px(5.0))
+                        .top(px(10.0))
+                        .bottom(px(10.0))
+                        .w(px(3.0))
+                        .rounded_full()
+                        .bg(theme.accent)
+                }))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(
+                            div()
+                                .w(px(18.0))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(16.0))
+                                .child(icon),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_size(px(13.5))
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::NORMAL
+                                })
+                                .child(label),
+                        ),
+                )
+                .children(count.map(|n| {
+                    div()
+                        .flex_shrink_0()
+                        .h(px(20.0))
+                        .min_w(px(24.0))
+                        .px(px(6.5))
+                        .rounded(px(SHAPE_SM))
+                        .bg(badge_bg)
+                        .border_1()
+                        .border_color(if active {
+                            transparent
+                        } else {
+                            theme.border_subtle
+                        })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .font_family(mono_font_family())
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(n.to_string())
+                }))
+        };
+
+        let mut expanded_nav_iter = nav_items.into_iter().enumerate();
+        let monitor_nav_pills: Vec<_> = expanded_nav_iter
+            .by_ref()
+            .take(3)
+            .map(|entry| render_expanded_nav(entry, cx))
+            .collect();
+        let system_nav_pills: Vec<_> = expanded_nav_iter
+            .map(|entry| render_expanded_nav(entry, cx))
+            .collect();
+
         // Expanded 216px Inset Control Spine
         div()
             .w(px(216.0))
@@ -853,12 +1132,12 @@ impl WorkspaceView {
             .h_full()
             .px(px(12.0))
             .pt(px(2.0))
-            .pb(px(2.0))
+            .pb(px(0.0))
             .flex()
             .flex_col()
             .justify_between()
             .gap(px(12.0))
-            // Top section: Raycast Quick Command Trigger + 6 MD3 Full-Stadium Nav Pills
+            // Top section: Raycast Quick Command Trigger + Grouped MD3 Full-Stadium Nav Pills
             .child(
                 div()
                     .w_full()
@@ -866,180 +1145,48 @@ impl WorkspaceView {
                     .flex_col()
                     .gap(px(10.0))
                     // Raycast-style Quick Command Trigger pill
+                    .child(expanded_trigger)
+                    // Grouped Navigation Sections: Core Monitoring (3) + System Management (3)
                     .child(
                         div()
-                            .id("spine-cmd-trigger")
-                            .h(px(36.0))
                             .w_full()
-                            .px(px(12.0))
-                            .rounded_full()
-                            .bg(theme.surface_container)
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .cursor_pointer()
                             .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(6.0))
-                            .text_size(px(12.5))
-                            .text_color(theme.text_muted)
-                            .hover(move |s| {
-                                s.bg(surface_high)
-                                    .text_color(text_secondary)
-                                    .border_color(border_strong)
-                            })
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_command_palette(window, cx);
-                            }))
+                            .flex_col()
+                            .gap(px(4.0))
                             .child(
                                 div()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(6.0))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(14.0))
-                                            .child(IconName::Search),
-                                    )
-                                    .child(div().flex_1().min_w_0().truncate().child(t(
-                                        lang,
-                                        "快速指令与检索…",
-                                        "Quick commands…",
-                                    ))),
+                                    .px(px(14.0))
+                                    .pt(px(2.0))
+                                    .pb(px(3.0))
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "核心监控", "MONITOR")),
+                            )
+                            .children(monitor_nav_pills)
+                            .child(
+                                div()
+                                    .w_full()
+                                    .px(px(14.0))
+                                    .py(px(6.0))
+                                    .child(div().w_full().h(px(1.0)).bg(theme.border_subtle)),
                             )
                             .child(
                                 div()
-                                    .flex_shrink_0()
-                                    .px(px(6.0))
-                                    .py(px(1.5))
-                                    .rounded(px(SHAPE_XS))
-                                    .bg(theme.shell_bg)
-                                    .border_1()
-                                    .border_color(theme.border_subtle)
-                                    .font_family(mono_font_family())
-                                    .text_size(px(11.0))
-                                    .text_color(theme.text_muted)
-                                    .child("Ctrl K"),
-                            ),
-                    )
-                    // 6 MD3 Full-Stadium Navigation Pills
-                    .child(div().w_full().flex().flex_col().gap(px(4.0)).children(
-                        nav_items.into_iter().enumerate().map(
-                            |(idx, (page, icon, label, count))| {
-                                let active = active_page == page;
-                                let badge_bg = if active {
-                                    theme.row_hover
-                                } else {
-                                    theme.surface_container
-                                };
-                                div()
-                                    .id(("spine-nav-item", idx))
-                                    .relative()
-                                    .h(px(40.0))
                                     .px(px(14.0))
-                                    .pl(px(if active { 16.0 } else { 14.0 }))
-                                    .rounded_full()
-                                    .cursor_pointer()
-                                    .bg(if active {
-                                        theme.secondary_container
-                                    } else {
-                                        transparent
-                                    })
-                                    .hover(move |s| {
-                                        if active {
-                                            s
-                                        } else {
-                                            s.bg(hover_bg).text_color(text_primary)
-                                        }
-                                    })
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(8.0))
-                                    .text_color(if active {
-                                        theme.on_secondary_container
-                                    } else {
-                                        theme.text_secondary
-                                    })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.telemetry
-                                            .update(cx, |s, cx| s.set_active_page(page, cx));
-                                    }))
-                                    .children(active.then(|| {
-                                        div()
-                                            .absolute()
-                                            .left(px(5.0))
-                                            .top(px(10.0))
-                                            .bottom(px(10.0))
-                                            .w(px(3.0))
-                                            .rounded_full()
-                                            .bg(theme.accent)
-                                    }))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(10.0))
-                                            .child(
-                                                div()
-                                                    .w(px(18.0))
-                                                    .flex_shrink_0()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_size(px(16.0))
-                                                    .child(icon),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(px(13.5))
-                                                    .font_weight(if active {
-                                                        FontWeight::SEMIBOLD
-                                                    } else {
-                                                        FontWeight::NORMAL
-                                                    })
-                                                    .child(label),
-                                            ),
-                                    )
-                                    .children(count.map(|n| {
-                                        div()
-                                            .flex_shrink_0()
-                                            .px(px(7.0))
-                                            .py(px(1.5))
-                                            .rounded(px(SHAPE_SM))
-                                            .bg(badge_bg)
-                                            .border_1()
-                                            .border_color(if active {
-                                                transparent
-                                            } else {
-                                                theme.border_subtle
-                                            })
-                                            .font_family(mono_font_family())
-                                            .text_size(px(11.5))
-                                            .child(n.to_string())
-                                    }))
-                            },
-                        ),
-                    )),
+                                    .pt(px(2.0))
+                                    .pb(px(3.0))
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "系统管理", "SYSTEM")),
+                            )
+                            .children(system_nav_pills),
+                    ),
             )
             // Bottom: Coolview Signature "Live Health Pulse" Capsule + Silent PSI Guard
-            .child(
-                div()
+            .child({
+                let mut pulse_card = div()
                     .w_full()
                     .bg(theme.surface_container)
                     .rounded(px(SHAPE_LG))
@@ -1048,7 +1195,11 @@ impl WorkspaceView {
                     .p(px(12.0))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(px(9.0));
+                if !theme.is_dark {
+                    pulse_card = pulse_card.shadow_xs();
+                }
+                pulse_card
                     // Capsule Header
                     .child(
                         div()
@@ -1059,6 +1210,10 @@ impl WorkspaceView {
                             .gap(px(6.0))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .whitespace_nowrap()
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_secondary)
@@ -1066,17 +1221,21 @@ impl WorkspaceView {
                             )
                             .child(
                                 div()
-                                    .h(px(21.0))
+                                    .flex_shrink_0()
+                                    .h(px(20.0))
                                     .px(px(7.0))
                                     .rounded(px(SHAPE_SM))
                                     .bg(psi_bg)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .font_family(mono_font_family())
-                                    .text_size(px(11.5))
+                                    .text_size(px(11.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(psi_fg)
+                                    .whitespace_nowrap()
                                     .child(psi_label),
                             ),
                     )
@@ -1085,7 +1244,7 @@ impl WorkspaceView {
                         div()
                             .flex()
                             .flex_col()
-                            .gap(px(2.0))
+                            .gap(px(3.0))
                             .child(Self::render_pulse_row(
                                 "pulse-row-cpu",
                                 "CPU",
@@ -1164,10 +1323,10 @@ impl WorkspaceView {
                             )
                             .child(div().truncate().child(SharedString::from(psi_alert_text)))
                     }))
-                    // Bottom controls row: pace_pill + ☀/☾ + ⚙
+                    // Bottom controls row: pace_pill + theme + settings
                     .child(
                         div()
-                            .pt(px(6.0))
+                            .pt(px(9.0))
                             .border_t_1()
                             .border_color(theme.border_subtle)
                             .flex()
@@ -1181,8 +1340,9 @@ impl WorkspaceView {
                                     .flex_1()
                                     .min_w_0()
                                     .h(px(30.0))
-                                    .px(px(10.0))
+                                    .px(px(8.0))
                                     .rounded_full()
+                                    .overflow_hidden()
                                     .cursor_pointer()
                                     .bg(if is_frozen {
                                         theme.status_warning_bg
@@ -1224,7 +1384,13 @@ impl WorkspaceView {
                                             .rounded_full()
                                             .bg(theme.status_healthy)
                                     })
-                                    .child(div().truncate().child(SharedString::from(pace_label))),
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .whitespace_nowrap()
+                                            .child(SharedString::from(pace_label)),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1233,13 +1399,19 @@ impl WorkspaceView {
                                     .w(px(30.0))
                                     .h(px(30.0))
                                     .rounded_full()
+                                    .border_1()
+                                    .border_color(transparent)
                                     .cursor_pointer()
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(16.0))
+                                    .text_size(px(15.5))
                                     .text_color(theme.text_secondary)
-                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                                    .hover(move |s| {
+                                        s.bg(hover_bg)
+                                            .border_color(border_subtle)
+                                            .text_color(text_primary)
+                                    })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.telemetry.update(cx, |s, cx| s.toggle_theme(cx));
                                     }))
@@ -1256,6 +1428,12 @@ impl WorkspaceView {
                                     .w(px(30.0))
                                     .h(px(30.0))
                                     .rounded_full()
+                                    .border_1()
+                                    .border_color(if settings_active {
+                                        border_subtle
+                                    } else {
+                                        transparent
+                                    })
                                     .cursor_pointer()
                                     .bg(if settings_active {
                                         theme.secondary_container
@@ -1265,7 +1443,7 @@ impl WorkspaceView {
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_size(px(16.0))
+                                    .text_size(px(15.5))
                                     .text_color(if settings_active {
                                         theme.on_secondary_container
                                     } else {
@@ -1275,7 +1453,9 @@ impl WorkspaceView {
                                         if settings_active {
                                             s
                                         } else {
-                                            s.bg(hover_bg).text_color(text_primary)
+                                            s.bg(hover_bg)
+                                                .border_color(border_subtle)
+                                                .text_color(text_primary)
                                         }
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -1288,8 +1468,8 @@ impl WorkspaceView {
                                     }))
                                     .child(IconName::Settings),
                             ),
-                    ),
-            )
+                    )
+            })
     }
 
     fn render_window_topbar(
@@ -1305,14 +1485,23 @@ impl WorkspaceView {
         let update_status = state.update_status.clone();
         let collapsed = self.spine_collapsed || vw < 900.0;
 
-        let page_title = match active_page {
-            ActivePage::Processes => t(lang, "进程矩阵", "Processes"),
-            ActivePage::Performance => t(lang, "硬件透视", "Hardware Lens"),
-            ActivePage::SystemInfo => t(lang, "整机拓扑与温控", "System & Thermals"),
-            ActivePage::Apps => t(lang, "应用中心", "App Center"),
-            ActivePage::Services => t(lang, "服务与自启", "Services & Autostart"),
-            ActivePage::Diagnostics => t(lang, "端口与文件锁", "Ports & File Locks"),
-            ActivePage::Settings => t(lang, "偏好设置", "Settings"),
+        let (page_icon, page_title) = match active_page {
+            ActivePage::Processes => (IconName::Layers, t(lang, "进程矩阵", "Processes")),
+            ActivePage::Performance => (IconName::Activity, t(lang, "硬件透视", "Hardware Lens")),
+            ActivePage::SystemInfo => (
+                IconName::Cpu,
+                t(lang, "整机拓扑与温控", "System & Thermals"),
+            ),
+            ActivePage::Apps => (IconName::Package, t(lang, "应用中心", "App Center")),
+            ActivePage::Services => (
+                IconName::ServerCog,
+                t(lang, "服务与自启", "Services & Autostart"),
+            ),
+            ActivePage::Diagnostics => (
+                IconName::Network,
+                t(lang, "端口与文件锁", "Ports & File Locks"),
+            ),
+            ActivePage::Settings => (IconName::Settings, t(lang, "偏好设置", "Settings")),
         };
 
         let show_search = matches!(
@@ -1333,6 +1522,8 @@ impl WorkspaceView {
 
         let hover_bg = theme.row_hover;
         let text_primary = theme.text_primary;
+        let border_subtle = theme.border_subtle;
+        let transparent = theme.transparent;
         let danger_bg = theme.err_container;
         let danger_fg = theme.danger;
 
@@ -1351,9 +1542,14 @@ impl WorkspaceView {
                     div()
                         .id("topbar-brand-collapsed")
                         .flex_shrink_0()
-                        .rounded(px(8.0))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(SHAPE_SM))
                         .cursor_pointer()
-                        .hover(|s| s.opacity(0.85))
+                        .hover(|s| s.opacity(0.90))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spine_collapsed = !this.spine_collapsed;
                             cx.notify();
@@ -1367,13 +1563,19 @@ impl WorkspaceView {
                         .w(px(24.0))
                         .h(px(24.0))
                         .rounded_full()
+                        .border_1()
+                        .border_color(transparent)
                         .cursor_pointer()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(16.0))
+                        .text_size(px(15.0))
                         .text_color(theme.text_secondary)
-                        .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                        .hover(move |s| {
+                            s.bg(hover_bg)
+                                .border_color(border_subtle)
+                                .text_color(text_primary)
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spine_collapsed = false;
                             cx.notify();
@@ -1385,7 +1587,7 @@ impl WorkspaceView {
                 .w(px(216.0))
                 .flex_shrink_0()
                 .h_full()
-                .pl(px(16.0))
+                .pl(px(14.0))
                 .pr(px(12.0))
                 .flex()
                 .flex_row()
@@ -1405,13 +1607,22 @@ impl WorkspaceView {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(8.0))
-                        .child(div().flex_shrink_0().child(brand_logo(24.0)))
+                        .gap(px(9.0))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .child(brand_logo(26.0)),
+                        )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .text_size(px(15.0))
+                                .flex()
+                                .items_center()
+                                .text_size(px(15.5))
                                 .font_weight(FontWeight::BOLD)
                                 .text_color(theme.text_primary)
                                 .truncate()
@@ -1425,13 +1636,19 @@ impl WorkspaceView {
                         .w(px(28.0))
                         .h(px(28.0))
                         .rounded_full()
+                        .border_1()
+                        .border_color(transparent)
                         .cursor_pointer()
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(16.0))
+                        .text_size(px(15.5))
                         .text_color(theme.text_secondary)
-                        .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                        .hover(move |s| {
+                            s.bg(hover_bg)
+                                .border_color(border_subtle)
+                                .text_color(text_primary)
+                        })
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.spine_collapsed = true;
                             cx.notify();
@@ -1465,11 +1682,37 @@ impl WorkspaceView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .text_size(px(15.5))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .whitespace_nowrap()
-                            .child(page_title),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(9.0))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.primary_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(14.0))
+                                    .text_color(theme.on_primary_container)
+                                    .child(page_icon),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(15.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text_primary)
+                                    .whitespace_nowrap()
+                                    .child(page_title),
+                            ),
                     )
                     .child(
                         div()
@@ -1499,21 +1742,23 @@ impl WorkspaceView {
                         let border_subtle = theme.border_subtle;
                         let border_strong = theme.border_strong;
                         let accent = theme.accent;
+                        let focus_ring = theme.focus_ring;
                         let surface_high = theme.surface_high;
-                        div()
+                        let focused_bg = theme.elevated_surface;
+                        let mut search_pill = div()
                             .id("stage-search-pill")
                             .h(px(30.0))
                             .w(px(search_w))
                             .px(px(12.0))
                             .rounded_full()
                             .bg(if search_focused {
-                                surface_high
+                                focused_bg
                             } else {
                                 theme.surface_container
                             })
                             .border_1()
                             .border_color(if search_focused {
-                                accent
+                                focus_ring
                             } else {
                                 border_subtle
                             })
@@ -1525,6 +1770,7 @@ impl WorkspaceView {
                                 }
                             })
                             .text_size(px(12.5))
+                            .text_color(theme.text_primary)
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1555,6 +1801,8 @@ impl WorkspaceView {
                                 div()
                                     .flex_1()
                                     .min_w_0()
+                                    .flex()
+                                    .items_center()
                                     .child(Input::new(&self.search_input).appearance(false)),
                             )
                             .children(has_query.then(|| {
@@ -1581,20 +1829,14 @@ impl WorkspaceView {
                                     }))
                                     .child(IconName::X)
                             }))
-                            .children((!has_query && !search_focused && vw >= 1100.0).then(|| {
-                                div()
-                                    .flex_shrink_0()
-                                    .px(px(5.0))
-                                    .py(px(1.0))
-                                    .rounded(px(SHAPE_XS))
-                                    .bg(theme.shell_bg)
-                                    .border_1()
-                                    .border_color(theme.border_subtle)
-                                    .font_family(mono_font_family())
-                                    .text_size(px(11.0))
-                                    .text_color(theme.text_muted)
-                                    .child("/")
-                            }))
+                            .children(
+                                (!has_query && !search_focused && vw >= 1100.0)
+                                    .then(|| Self::render_kbd_chip("/", theme.shell_bg, theme)),
+                            );
+                        if search_focused && !theme.is_dark {
+                            search_pill = search_pill.shadow_xs();
+                        }
+                        search_pill
                     }))
                     // Optional Auto-Update Notification Pill
                     .children({
@@ -1646,7 +1888,7 @@ impl WorkspaceView {
                             let border_strong = theme.border_strong;
                             div()
                                 .id("stage-update-pill")
-                                .h(px(28.0))
+                                .h(px(30.0))
                                 .px(px(11.0))
                                 .rounded_full()
                                 .cursor_pointer()
@@ -1680,7 +1922,7 @@ impl WorkspaceView {
                                 .child(SharedString::from(label))
                         })
                     })
-                    // Flush Top-Right Linux CSD Window Controls (Minimize ─, Maximize □, Close ✕)
+                    // Flush Top-Right Linux CSD Window Controls (Minimize, Maximize, Close)
                     .child(
                         div()
                             .flex()
@@ -1690,6 +1932,7 @@ impl WorkspaceView {
                             .child(
                                 div()
                                     .id("csd-minimize")
+                                    .group("csd-min")
                                     .w(px(30.0))
                                     .h(px(30.0))
                                     .rounded_full()
@@ -1697,17 +1940,23 @@ impl WorkspaceView {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .text_size(px(12.5))
-                                    .text_color(theme.text_secondary)
-                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                                    .hover(move |s| s.bg(hover_bg))
                                     .on_click(|_, window, _| {
                                         window.minimize_window();
                                     })
-                                    .child("─"),
+                                    .child(
+                                        div()
+                                            .w(px(10.0))
+                                            .h(px(1.5))
+                                            .rounded_full()
+                                            .bg(theme.text_secondary)
+                                            .group_hover("csd-min", move |s| s.bg(text_primary)),
+                                    ),
                             )
                             .child(
                                 div()
                                     .id("csd-maximize")
+                                    .group("csd-max")
                                     .w(px(30.0))
                                     .h(px(30.0))
                                     .rounded_full()
@@ -1715,13 +1964,21 @@ impl WorkspaceView {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .text_size(px(12.5))
-                                    .text_color(theme.text_secondary)
-                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                                    .hover(move |s| s.bg(hover_bg))
                                     .on_click(|_, window, _| {
                                         window.zoom_window();
                                     })
-                                    .child("□"),
+                                    .child(
+                                        div()
+                                            .w(px(9.0))
+                                            .h(px(9.0))
+                                            .rounded(px(2.0))
+                                            .border_1()
+                                            .border_color(theme.text_secondary)
+                                            .group_hover("csd-max", move |s| {
+                                                s.border_color(text_primary)
+                                            }),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1733,7 +1990,7 @@ impl WorkspaceView {
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .text_size(px(12.5))
+                                    .text_size(px(14.0))
                                     .text_color(theme.text_secondary)
                                     .hover(move |s| s.bg(danger_bg).text_color(danger_fg))
                                     .on_click(cx.listener(|this, _, window, cx| {
@@ -1745,7 +2002,7 @@ impl WorkspaceView {
                                             window.remove_window();
                                         }
                                     }))
-                                    .child("✕"),
+                                    .child(IconName::X),
                             ),
                     ),
             )
@@ -1818,9 +2075,9 @@ impl Render for WorkspaceView {
                     .pb(px(8.0))
                     // Left Inset Control Spine (216px -> 68px)
                     .child(self.render_spine(vw, &theme, cx))
-                    // Right Recessed Elevated Main Stage Sheet (SHAPE_SHEET = 18px)
-                    .child(
-                        div()
+                    // Right Recessed Elevated Main Stage Sheet
+                    .child({
+                        let mut stage = div()
                             .flex_1()
                             .min_w_0()
                             .h_full()
@@ -1829,8 +2086,12 @@ impl Render for WorkspaceView {
                             .border_1()
                             .border_color(theme.border_subtle)
                             .overflow_hidden()
-                            .child(page_body),
-                    ),
+                            .child(page_body);
+                        if !theme.is_dark {
+                            stage = stage.shadow_xs();
+                        }
+                        stage
+                    }),
             );
 
         if self.update_popover_open {

@@ -9,7 +9,7 @@ use gpui_kit::{
     StatefulInteractiveElement, Styled, Subscription, Task, Window,
     assets::IconName,
     component::input::{Input, InputEvent, InputState},
-    div, hsla, px,
+    div, px,
 };
 
 use crate::i18n::t;
@@ -101,12 +101,24 @@ fn primary_button_hover(theme: ThemePalette) -> Hsla {
 }
 
 fn card_hover_border(theme: ThemePalette) -> Hsla {
-    hsla(
-        theme.accent.h,
-        theme.accent.s,
-        theme.accent.l,
-        if theme.is_dark { 0.24 } else { 0.22 },
-    )
+    theme
+        .accent
+        .opacity(if theme.is_dark { 0.24 } else { 0.22 })
+}
+
+fn settings_card(card_pad: f32, card_hover: Hsla, theme: ThemePalette) -> gpui_kit::Div {
+    let card = div()
+        .p(px(card_pad))
+        .rounded(px(SHAPE_LG))
+        .bg(theme.surface_container)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .hover(move |s| s.border_color(card_hover));
+    if theme.is_dark {
+        card
+    } else {
+        card.shadow_xs()
+    }
 }
 
 fn render_status_dot(color: Hsla, filled: bool) -> impl IntoElement {
@@ -138,16 +150,14 @@ where
         theme.border_strong
     };
     let hover_track_bg = if enabled {
-        hsla(
-            theme.accent.h,
-            theme.accent.s,
-            if theme.is_dark {
+        Hsla {
+            l: if theme.is_dark {
                 (theme.accent.l + 0.05).min(1.0)
             } else {
                 (theme.accent.l - 0.05).max(0.0)
             },
-            theme.accent.a,
-        )
+            ..theme.accent
+        }
     } else {
         theme.surface_high
     };
@@ -157,14 +167,18 @@ where
         theme.accent
     };
 
-    let switch = div()
-        .id(id)
-        .flex_shrink_0()
-        .w(px(42.0))
+    let thumb_border = theme.scrim.opacity(if theme.is_dark { 0.28 } else { 0.16 });
+    let thumb_bg = if theme.is_dark {
+        theme.text_primary
+    } else {
+        theme.on_accent
+    };
+
+    let track = div()
+        .w(px(44.0))
         .h(px(24.0))
         .p(px(2.0))
         .rounded_full()
-        .cursor_pointer()
         .bg(track_bg)
         .border_1()
         .border_color(track_border)
@@ -172,20 +186,34 @@ where
         .flex()
         .flex_row()
         .items_center()
-        .on_click(move |_ev, window, cx| on_toggle(window, cx))
         .child(
             div()
                 .w(px(18.0))
                 .h(px(18.0))
                 .rounded_full()
-                .bg(hsla(0.0, 0.0, 1.0, 0.98)),
+                .bg(thumb_bg)
+                .border_1()
+                .border_color(thumb_border)
+                .shadow_xs(),
         );
 
-    if enabled {
-        switch.justify_end()
+    let track = if enabled {
+        track.justify_end()
     } else {
-        switch.justify_start()
-    }
+        track.justify_start()
+    };
+
+    div()
+        .id(id)
+        .flex_shrink_0()
+        .px(px(3.0))
+        .py(px(6.0))
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(move |_ev, window, cx| on_toggle(window, cx))
+        .child(track)
 }
 
 /// Full-page MD3 Lumen Deck dual-pane Preferences view (`ActivePage::Settings`).
@@ -342,9 +370,9 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hover_bg = theme.row_hover;
-        let hover_border = theme.border_strong;
+        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
-        let transparent = hsla(0.0, 0.0, 0.0, 0.0);
+        let transparent = theme.transparent;
 
         let rail_w = match density {
             UiDensity::Compact => 204.0,
@@ -368,7 +396,10 @@ impl SettingsView {
                 .child(
                     div()
                         .px(px(12.0))
-                        .pb(px(8.0))
+                        .pb(px(10.0))
+                        .mb(px(4.0))
+                        .border_b_1()
+                        .border_color(theme.border_subtle)
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.text_muted)
@@ -380,13 +411,13 @@ impl SettingsView {
                         .enumerate()
                         .map(|(idx, section)| {
                             let active = self.active_section == section;
-                            div()
+                            let mut item = div()
                                 .id(("settings-rail-item", idx))
                                 .relative()
                                 .h(px(40.0))
-                                .px(px(12.0))
-                                .pl(px(if active { 14.0 } else { 12.0 }))
-                                .rounded_full()
+                                .pl(px(14.0))
+                                .pr(px(12.0))
+                                .rounded(px(SHAPE_MD))
                                 .cursor_pointer()
                                 .bg(if active {
                                     theme.secondary_container
@@ -408,7 +439,9 @@ impl SettingsView {
                                     if active {
                                         s
                                     } else {
-                                        s.bg(hover_bg).text_color(text_primary)
+                                        s.bg(hover_bg)
+                                            .border_color(hover_border)
+                                            .text_color(text_primary)
                                     }
                                 })
                                 .flex()
@@ -423,8 +456,8 @@ impl SettingsView {
                                     div()
                                         .absolute()
                                         .left(px(4.0))
-                                        .top(px(10.0))
-                                        .bottom(px(10.0))
+                                        .top(px(9.0))
+                                        .bottom(px(9.0))
                                         .w(px(3.0))
                                         .rounded_full()
                                         .bg(theme.accent)
@@ -451,7 +484,11 @@ impl SettingsView {
                                             FontWeight::NORMAL
                                         })
                                         .child(section.label(lang)),
-                                )
+                                );
+                            if active && !theme.is_dark {
+                                item = item.shadow_xs();
+                            }
+                            item
                         }),
                 )
         } else {
@@ -474,7 +511,7 @@ impl SettingsView {
                         .enumerate()
                         .map(|(idx, section)| {
                             let active = self.active_section == section;
-                            div()
+                            let mut pill = div()
                                 .id(("settings-rail-pill", idx))
                                 .h(px(34.0))
                                 .px(px(12.0))
@@ -483,13 +520,13 @@ impl SettingsView {
                                 .bg(if active {
                                     theme.secondary_container
                                 } else {
-                                    theme.surface_container
+                                    transparent
                                 })
                                 .border_1()
                                 .border_color(if active {
-                                    transparent
-                                } else {
                                     theme.border_subtle
+                                } else {
+                                    transparent
                                 })
                                 .text_color(if active {
                                     theme.on_secondary_container
@@ -531,7 +568,11 @@ impl SettingsView {
                                             FontWeight::NORMAL
                                         })
                                         .child(section.label(lang)),
-                                )
+                                );
+                            if active && !theme.is_dark {
+                                pill = pill.shadow_xs();
+                            }
+                            pill
                         }),
                 )
         }
@@ -550,7 +591,7 @@ impl SettingsView {
         let hover_bg = theme.row_hover;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
-        let transparent = hsla(0.0, 0.0, 0.0, 0.0);
+        let transparent = theme.transparent;
 
         let appearance_options: [(bool, IconName, &'static str); 2] = [
             (true, IconName::Moon, t(lang, "深色", "Dark")),
@@ -568,13 +609,7 @@ impl SettingsView {
             .gap(px(14.0))
             // Card 1: Theme
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -616,16 +651,22 @@ impl SettingsView {
                             .rounded_full()
                             .bg(theme.surface_low)
                             .border_1()
-                            .border_color(theme.outline_variant)
+                            .border_color(theme.border_subtle)
                             .children(appearance_options.into_iter().enumerate().map(
                                 |(idx, (is_dark_opt, icon, label))| {
                                     let active = dark_mode == is_dark_opt;
                                     let pill_text = label.to_string();
-                                    div()
+                                    let mut pill = div()
                                         .id(("settings-theme-pill", idx))
+                                        .h(px(30.0))
                                         .px(px(12.0))
-                                        .py(px(5.0))
                                         .rounded_full()
+                                        .border_1()
+                                        .border_color(if active {
+                                            theme.border_subtle
+                                        } else {
+                                            transparent
+                                        })
                                         .cursor_pointer()
                                         .flex()
                                         .flex_row()
@@ -662,26 +703,26 @@ impl SettingsView {
                                         }))
                                         .child(
                                             div()
+                                                .w(px(14.0))
+                                                .h(px(14.0))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
                                                 .text_size(px(13.0))
                                                 .child(icon),
                                         )
-                                        .child(SharedString::from(pill_text))
+                                        .child(SharedString::from(pill_text));
+                                    if active && !theme.is_dark {
+                                        pill = pill.shadow_xs();
+                                    }
+                                    pill
                                 },
                             )),
                     ),
             )
             // Card 2: Language
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -723,17 +764,26 @@ impl SettingsView {
                             .rounded_full()
                             .bg(theme.surface_low)
                             .border_1()
-                            .border_color(theme.outline_variant)
+                            .border_color(theme.border_subtle)
                             .children(language_options.into_iter().enumerate().map(
                                 |(idx, (lang_opt, label))| {
                                     let active = language == lang_opt;
                                     let pill_text = label.to_string();
-                                    div()
+                                    let mut pill = div()
                                         .id(("settings-lang-pill", idx))
+                                        .h(px(30.0))
                                         .px(px(12.0))
-                                        .py(px(5.0))
                                         .rounded_full()
+                                        .border_1()
+                                        .border_color(if active {
+                                            theme.border_subtle
+                                        } else {
+                                            transparent
+                                        })
                                         .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .text_size(px(12.5))
                                         .whitespace_nowrap()
                                         .font_weight(if active {
@@ -763,7 +813,11 @@ impl SettingsView {
                                                 s.set_language(lang_opt, cx)
                                             });
                                         }))
-                                        .child(SharedString::from(pill_text))
+                                        .child(SharedString::from(pill_text));
+                                    if active && !theme.is_dark {
+                                        pill = pill.shadow_xs();
+                                    }
+                                    pill
                                 },
                             )),
                     ),
@@ -783,7 +837,7 @@ impl SettingsView {
         let hover_bg = theme.row_hover;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
-        let transparent = hsla(0.0, 0.0, 0.0, 0.0);
+        let transparent = theme.transparent;
 
         let interval_options: [(u64, &'static str); 4] =
             [(500, "500ms"), (1000, "1s"), (2000, "2s"), (5000, "5s")];
@@ -812,13 +866,7 @@ impl SettingsView {
             .gap(px(14.0))
             // Card 1: Sampling Interval
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_row()
                     .flex_wrap()
@@ -860,17 +908,26 @@ impl SettingsView {
                             .rounded_full()
                             .bg(theme.surface_low)
                             .border_1()
-                            .border_color(theme.outline_variant)
+                            .border_color(theme.border_subtle)
                             .children(interval_options.into_iter().enumerate().map(
                                 |(idx, (ms, label))| {
                                     let active = current_interval == ms;
                                     let pill_text = label.to_string();
-                                    div()
+                                    let mut pill = div()
                                         .id(("settings-interval-pill", idx))
+                                        .h(px(30.0))
                                         .px(px(12.0))
-                                        .py(px(5.0))
                                         .rounded_full()
+                                        .border_1()
+                                        .border_color(if active {
+                                            theme.border_subtle
+                                        } else {
+                                            transparent
+                                        })
                                         .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
                                         .font_family(mono_font_family())
                                         .text_size(px(12.5))
                                         .whitespace_nowrap()
@@ -901,25 +958,24 @@ impl SettingsView {
                                                 s.set_sample_interval_ms(ms, cx)
                                             });
                                         }))
-                                        .child(SharedString::from(pill_text))
+                                        .child(SharedString::from(pill_text));
+                                    if active && !theme.is_dark {
+                                        pill = pill.shadow_xs();
+                                    }
+                                    pill
                                 },
                             )),
                     ),
             )
             // Card 2: Chart Refresh Mode
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
                     .child(
                         div()
+                            .min_w_0()
                             .flex()
                             .flex_col()
                             .gap(px(4.0))
@@ -947,20 +1003,26 @@ impl SettingsView {
                             .flex_row()
                             .flex_wrap()
                             .items_center()
-                            .gap(px(4.0))
-                            .p(px(4.0))
+                            .gap(px(2.0))
+                            .p(px(3.0))
                             .rounded_full()
                             .bg(theme.surface_low)
                             .border_1()
-                            .border_color(theme.outline_variant)
+                            .border_color(theme.border_subtle)
                             .children(refresh_mode_options.into_iter().enumerate().map(
                                 |(idx, (mode_opt, icon, label))| {
                                     let active = chart_refresh_mode == mode_opt;
-                                    div()
+                                    let mut pill = div()
                                         .id(("settings-refresh-mode-pill", idx))
+                                        .h(px(30.0))
                                         .px(px(12.0))
-                                        .py(px(6.0))
                                         .rounded_full()
+                                        .border_1()
+                                        .border_color(if active {
+                                            theme.border_subtle
+                                        } else {
+                                            transparent
+                                        })
                                         .cursor_pointer()
                                         .flex()
                                         .flex_row()
@@ -997,13 +1059,19 @@ impl SettingsView {
                                         }))
                                         .child(
                                             div()
+                                                .w(px(14.0))
+                                                .h(px(14.0))
                                                 .flex()
                                                 .items_center()
                                                 .justify_center()
                                                 .text_size(px(13.0))
                                                 .child(icon),
                                         )
-                                        .child(label)
+                                        .child(label);
+                                    if active && !theme.is_dark {
+                                        pill = pill.shadow_xs();
+                                    }
+                                    pill
                                 },
                             )),
                     ),
@@ -1065,13 +1133,7 @@ impl SettingsView {
             .flex_col()
             .gap(px(14.0))
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
@@ -1086,6 +1148,8 @@ impl SettingsView {
                             .gap(px(8.0))
                             .child(
                                 div()
+                                    .flex_1()
+                                    .min_w(px(220.0))
                                     .flex()
                                     .flex_col()
                                     .gap(px(4.0))
@@ -1398,13 +1462,7 @@ impl SettingsView {
             .gap(px(14.0))
             // Card 1: Close to Tray
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
@@ -1418,6 +1476,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .gap(px(4.0))
@@ -1484,13 +1543,7 @@ impl SettingsView {
             )
             // Card 2: AI Diagnostics Interface (Read-Only MCP Server)
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
                     .gap(px(12.0))
@@ -1504,6 +1557,7 @@ impl SettingsView {
                             .child(
                                 div()
                                     .flex_1()
+                                    .min_w_0()
                                     .flex()
                                     .flex_col()
                                     .gap(px(4.0))
@@ -1737,7 +1791,7 @@ impl SettingsView {
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let primary_hover = primary_button_hover(theme);
-        let transparent = hsla(0.0, 0.0, 0.0, 0.0);
+        let transparent = theme.transparent;
 
         let channel_options: [(UpdateChannel, &'static str); 2] = [
             (UpdateChannel::Stable, t(lang, "Stable 正式版", "Stable")),
@@ -1892,13 +1946,7 @@ impl SettingsView {
             .gap(px(14.0))
             // Card 1: Release Channel + Auto-Check + Live Update Status
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
                     .gap(px(14.0))
@@ -1949,17 +1997,26 @@ impl SettingsView {
                                     .rounded_full()
                                     .bg(theme.surface_low)
                                     .border_1()
-                                    .border_color(theme.outline_variant)
+                                    .border_color(theme.border_subtle)
                                     .children(channel_options.into_iter().enumerate().map(
                                         |(idx, (ch_opt, label))| {
                                             let active = update_channel == ch_opt;
                                             let pill_text = label.to_string();
-                                            div()
+                                            let mut pill = div()
                                                 .id(("settings-channel-pill", idx))
+                                                .h(px(30.0))
                                                 .px(px(12.0))
-                                                .py(px(5.0))
                                                 .rounded_full()
+                                                .border_1()
+                                                .border_color(if active {
+                                                    theme.border_subtle
+                                                } else {
+                                                    transparent
+                                                })
                                                 .cursor_pointer()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .text_size(px(12.5))
                                                 .whitespace_nowrap()
                                                 .font_weight(if active {
@@ -1989,42 +2046,65 @@ impl SettingsView {
                                                         s.set_update_channel(ch_opt, cx)
                                                     });
                                                 }))
-                                                .child(SharedString::from(pill_text))
+                                                .child(SharedString::from(pill_text));
+                                            if active && !theme.is_dark {
+                                                pill = pill.shadow_xs();
+                                            }
+                                            pill
                                         },
                                     )),
                             ),
                     )
-                    .child(
+                    .child({
+                        let telemetry_auto_row = self.telemetry.clone();
                         div()
+                            .id("settings-auto-update-row")
                             .pt(px(10.0))
                             .border_t_1()
                             .border_color(theme.border_subtle)
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(12.0))
                             .child(
                                 div()
-                                    .text_size(px(13.0))
-                                    .text_color(theme.text_secondary)
-                                    .child(t(
-                                        lang,
-                                        "启动后及后台每 6 小时静默检查新版本",
-                                        "Silently check for updates on launch and every 6 hours",
+                                    .id("settings-auto-update-row-hit")
+                                    .px(px(8.0))
+                                    .mx(px(-8.0))
+                                    .py(px(2.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg))
+                                    .on_click(move |_ev, _window, cx| {
+                                        telemetry_auto_row.update(cx, |s, cx| {
+                                            s.set_auto_check_updates(!auto_check_updates, cx);
+                                        });
+                                    })
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(12.0))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .text_size(px(13.0))
+                                            .text_color(theme.text_secondary)
+                                            .child(t(
+                                                lang,
+                                                "启动后及后台每 6 小时静默检查新版本",
+                                                "Silently check for updates on launch and every 6 hours",
+                                            )),
+                                    )
+                                    .child(render_toggle_switch(
+                                        "settings-toggle-auto-update",
+                                        auto_check_updates,
+                                        theme,
+                                        move |_window, cx| {
+                                            telemetry_auto.update(cx, |s, cx| {
+                                                s.set_auto_check_updates(!auto_check_updates, cx);
+                                            });
+                                        },
                                     )),
                             )
-                            .child(render_toggle_switch(
-                                "settings-toggle-auto-update",
-                                auto_check_updates,
-                                theme,
-                                move |_window, cx| {
-                                    telemetry_auto.update(cx, |s, cx| {
-                                        s.set_auto_check_updates(!auto_check_updates, cx);
-                                    });
-                                },
-                            )),
-                    )
+                    })
                     // Live UpdateStatus banner
                     .child(
                         div()
@@ -2059,7 +2139,11 @@ impl SettingsView {
                                             .text_size(px(14.0))
                                             .child(update_icon),
                                     )
-                                    .child(SharedString::from(update_summary))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .child(SharedString::from(update_summary)),
+                                    )
                                     .children(update_mono_detail.map(|detail| {
                                         div()
                                             .px(px(8.0))
@@ -2116,22 +2200,73 @@ impl SettingsView {
             )
             // Card 2: Build & About Info
             .child(
-                div()
-                    .p(px(card_pad))
-                    .rounded(px(SHAPE_LG))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.border_color(card_hover))
+                settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
-                    .gap(px(10.0))
+                    .gap(px(12.0))
                     .child(
                         div()
-                            .text_size(px(15.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .child(t(lang, "关于 Coolview", "About Coolview")),
+                            .pb(px(12.0))
+                            .border_b_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .child(crate::widgets::brand_logo::brand_logo(34.0)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(16.0))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(theme.text_primary)
+                                                    .child("Coolview"),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px(px(7.0))
+                                                    .py(px(1.5))
+                                                    .rounded(px(SHAPE_SM))
+                                                    .bg(theme.primary_container)
+                                                    .border_1()
+                                                    .border_color(theme.border_subtle)
+                                                    .font_family(mono_font_family())
+                                                    .text_size(px(11.5))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.on_primary_container)
+                                                    .child(SharedString::from(
+                                                        version_badge.clone(),
+                                                    )),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .text_color(theme.text_muted)
+                                            .child(t(
+                                                lang,
+                                                "GPU 加速 Linux 系统监控与应用管理中心",
+                                                "GPU-Accelerated Linux System Monitor & App Center",
+                                            )),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
@@ -2155,12 +2290,93 @@ impl SettingsView {
                                 true,
                                 theme,
                             ))
-                            .child(Self::render_meta_row(
-                                t(lang, "渲染字体", "Font Stack"),
-                                format!("{} · {}", ui_font_family(), mono_font_family()),
-                                false,
-                                theme,
-                            )),
+                            .child(Self::render_font_stack_row(lang, theme)),
+                    ),
+            )
+    }
+
+    fn render_font_stack_row(lang: AppLanguage, theme: ThemePalette) -> impl IntoElement {
+        let ui_font = ui_font_family();
+        let mono_font = mono_font_family();
+
+        div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .py(px(8.0))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_size(px(12.5))
+                    .text_color(theme.text_muted)
+                    .child(t(lang, "渲染字体", "Font Stack")),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_end()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.5))
+                            .rounded(px(SHAPE_SM))
+                            .bg(theme.surface_low)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "界面", "UI")),
+                            )
+                            .child(
+                                div()
+                                    .font_family(ui_font)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .child(ui_font),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.5))
+                            .rounded(px(SHAPE_SM))
+                            .bg(theme.surface_low)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "等宽", "Mono")),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono_font)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .child(mono_font),
+                            ),
                     ),
             )
     }
@@ -2192,13 +2408,18 @@ impl SettingsView {
             div()
                 .flex_1()
                 .min_w_0()
+                .overflow_hidden()
                 .flex()
                 .justify_end()
-                .font_family(mono_font_family())
-                .text_size(px(12.5))
-                .text_color(theme.text_secondary)
-                .truncate()
-                .child(SharedString::from(value)),
+                .child(
+                    div()
+                        .min_w_0()
+                        .font_family(mono_font_family())
+                        .text_size(px(12.5))
+                        .text_color(theme.text_secondary)
+                        .truncate()
+                        .child(SharedString::from(value)),
+                ),
         )
     }
 }
@@ -2289,8 +2510,8 @@ impl Render for SettingsView {
                         .flex_row()
                         .items_center()
                         .gap(px(12.0))
-                        .child(
-                            div()
+                        .child({
+                            let mut badge = div()
                                 .flex_shrink_0()
                                 .w(px(36.0))
                                 .h(px(36.0))
@@ -2303,8 +2524,12 @@ impl Render for SettingsView {
                                 .justify_center()
                                 .text_size(px(17.0))
                                 .text_color(theme.on_secondary_container)
-                                .child(active.icon()),
-                        )
+                                .child(active.icon());
+                            if !theme.is_dark {
+                                badge = badge.shadow_xs();
+                            }
+                            badge
+                        })
                         .child(
                             div()
                                 .flex_1()

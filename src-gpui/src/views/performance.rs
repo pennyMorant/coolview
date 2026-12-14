@@ -50,12 +50,20 @@ enum CpuMatrixMode {
     AllThreads,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CpuMatrixStyle {
+    SpectrumEq,
+    WaferDie,
+}
+
 /// Hardware Perspective ("硬件透视") — Horizontal Lens Deck + Asymmetric Dual-Canvas Cockpit.
 pub struct PerformanceView {
     telemetry: TelemetryEntity,
     metric: MetricKind,
     range: TimeRange,
     cpu_matrix_mode: CpuMatrixMode,
+    cpu_matrix_style: CpuMatrixStyle,
+    hovered_core_key: Option<usize>,
     hover_ratio: Option<f32>,
     chart_bounds: ChartBoundsHandle,
 
@@ -70,6 +78,7 @@ pub struct PerformanceView {
     smoothed_max_value: Option<f32>,
     last_anim_frame: Instant,
     damped_bars: HashMap<String, f32>,
+    peak_hold_bars: HashMap<String, f32>,
     last_snapshot_ts: u64,
     snapshot_changed_at: Option<Instant>,
     cached_series_key: Option<(u64, MetricKind, TimeRange)>,
@@ -84,6 +93,8 @@ impl PerformanceView {
             metric: MetricKind::Cpu,
             range: TimeRange::Live60s,
             cpu_matrix_mode: CpuMatrixMode::PhysicalCores,
+            cpu_matrix_style: CpuMatrixStyle::SpectrumEq,
+            hovered_core_key: None,
             hover_ratio: None,
             chart_bounds: new_chart_bounds_handle(),
             last_rendered_normalized: Vec::new(),
@@ -94,6 +105,7 @@ impl PerformanceView {
             smoothed_max_value: None,
             last_anim_frame: Instant::now(),
             damped_bars: HashMap::new(),
+            peak_hold_bars: HashMap::new(),
             last_snapshot_ts: 0,
             snapshot_changed_at: None,
             cached_series_key: None,
@@ -109,8 +121,10 @@ impl PerformanceView {
             self.metric = metric;
             self.smoothed_max_value = None;
             self.hover_ratio = None;
+            self.hovered_core_key = None;
             self.cached_series_key = None;
             self.damped_bars.clear();
+            self.peak_hold_bars.clear();
             cx.notify();
         } else if self.hover_ratio.is_some() {
             self.hover_ratio = None;
@@ -253,11 +267,12 @@ impl PerformanceView {
         theme: &ThemePalette,
     ) -> impl IntoElement {
         div()
+            .min_h(px(20.0))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(12.0))
             .text_size(px(12.5))
             .child(
                 div()
@@ -272,6 +287,7 @@ impl PerformanceView {
                     .font_family(mono_font_family())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
+                    .text_right()
                     .truncate()
                     .child(SharedString::from(value)),
             )
@@ -288,14 +304,14 @@ impl PerformanceView {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.0))
+            .gap(px(4.5))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap(px(8.0))
+                    .gap(px(10.0))
                     .text_size(px(12.0))
                     .child(
                         div()
@@ -310,6 +326,7 @@ impl PerformanceView {
                             .font_family(mono_font_family())
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.text_primary)
+                            .text_right()
                             .child(SharedString::from(value_text)),
                     ),
             )
@@ -430,6 +447,7 @@ impl PerformanceView {
             .into_any_element()
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_lens_card(
         &self,
         idx: usize,
@@ -437,47 +455,40 @@ impl PerformanceView {
         theme: &ThemePalette,
         density: UiDensity,
         fixed_height: Option<f32>,
+        has_right_divider: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.metric == card.metric;
         let metric = card.metric;
         let is_wide = fixed_height.is_none();
-        let (pad_x, pad_y) = if is_wide && density != UiDensity::Compact {
-            (14.0, 9.0)
-        } else {
-            (12.0, 7.5)
-        };
+        let pad_x = if is_wide { 15.0 } else { 13.0 };
+        let pad_y = if is_wide { 11.0 } else { 9.5 };
         let value_size = if is_wide {
-            density.top_card_value_size()
+            density.top_card_value_size().max(20.0)
         } else {
-            17.0
+            17.5
         };
         let spark_h = if is_wide {
-            density.top_spark_height()
+            density.top_spark_height().min(36.0)
         } else {
             24.0
         };
 
         let is_placeholder_badge = card.top_right_badge == "—";
         let mono_font = mono_font_family();
+        let active_bg = card
+            .stroke
+            .opacity(if theme.is_dark { 0.09 } else { 0.065 });
+        let hover_bg = card
+            .stroke
+            .opacity(if theme.is_dark { 0.055 } else { 0.04 });
 
         let mut el = div()
             .id(("hw-lens-card", idx))
             .relative()
             .flex_1()
             .min_w(px(0.0))
-            .rounded(px(14.0))
-            .bg(if active {
-                theme.secondary_container
-            } else {
-                theme.surface_container
-            })
-            .border_1()
-            .border_color(if active {
-                hsla(card.stroke.h, card.stroke.s, card.stroke.l, 0.35)
-            } else {
-                theme.border_subtle
-            })
+            .bg(if active { active_bg } else { theme.transparent })
             .px(px(pad_x))
             .py(px(pad_y))
             .cursor_pointer()
@@ -485,12 +496,12 @@ impl PerformanceView {
             .flex()
             .flex_col()
             .justify_between()
-            .gap(px(if is_wide { 4.0 } else { 3.0 }))
-            .hover(|s| {
+            .gap(px(if is_wide { 6.0 } else { 4.0 }))
+            .hover(move |s| {
                 if active {
-                    s.border_color(hsla(card.stroke.h, card.stroke.s, card.stroke.l, 0.55))
+                    s.bg(active_bg)
                 } else {
-                    s.bg(theme.surface_high).border_color(theme.border_strong)
+                    s.bg(hover_bg)
                 }
             })
             .on_click(cx.listener(move |this, _, _, cx| {
@@ -499,13 +510,50 @@ impl PerformanceView {
                 this.set_metric(metric, cx);
             }));
 
+        if has_right_divider {
+            el = el.border_r_1().border_color(theme.border_subtle);
+        }
+
         el = match fixed_height {
             Some(h) => el.h(px(h)),
             None => el.h_full(),
         };
 
+        let spark_stroke = card.stroke.opacity(if active { 0.65 } else { 0.34 });
+        let spark_fill = if active {
+            card.fill
+        } else {
+            card.stroke.opacity(0.06)
+        };
+
         el.child(
             div()
+                .absolute()
+                .left(px(0.0))
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .h(px(spark_h))
+                .child(mini_sparkline(
+                    card.spark_values,
+                    card.spark_max,
+                    spark_stroke,
+                    spark_fill,
+                    spark_h,
+                )),
+        )
+        .children(active.then(|| {
+            div()
+                .absolute()
+                .left(px(pad_x))
+                .right(px(pad_x))
+                .bottom(px(0.0))
+                .h(px(2.5))
+                .rounded_t_full()
+                .bg(card.stroke)
+        }))
+        .child(
+            div()
+                .relative()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -516,22 +564,22 @@ impl PerformanceView {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(5.0))
+                        .gap(px(6.0))
                         .min_w_0()
-                        .children(active.then(|| {
+                        .child(
                             div()
                                 .w(px(6.0))
                                 .h(px(6.0))
-                                .rounded_full()
                                 .flex_shrink_0()
-                                .bg(card.stroke)
-                        }))
+                                .rounded_full()
+                                .bg(card.stroke),
+                        )
                         .child(
                             div()
-                                .text_size(px(12.0))
+                                .text_size(px(11.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(if active {
-                                    theme.on_secondary_container
+                                    theme.text_primary
                                 } else {
                                     theme.text_secondary
                                 })
@@ -539,42 +587,35 @@ impl PerformanceView {
                                 .child(card.title),
                         ),
                 )
-                .child(
+                .children((!is_placeholder_badge).then(|| {
                     div()
-                        .px(px(if is_placeholder_badge { 0.0 } else { 6.0 }))
-                        .py(px(if is_placeholder_badge { 0.0 } else { 1.5 }))
-                        .rounded_full()
-                        .bg(if is_placeholder_badge {
-                            hsla(0.0, 0.0, 0.0, 0.0)
-                        } else {
-                            card.fill
-                        })
                         .font_family(mono_font)
-                        .text_size(px(11.0))
+                        .text_size(px(10.5))
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(if is_placeholder_badge {
-                            theme.text_muted
-                        } else {
+                        .text_color(if active {
                             card.stroke
+                        } else {
+                            theme.text_muted
                         })
                         .flex_shrink_0()
                         .whitespace_nowrap()
-                        .child(SharedString::from(card.top_right_badge)),
-                ),
+                        .child(SharedString::from(card.top_right_badge))
+                })),
         )
         .child(
             div()
+                .relative()
                 .flex()
                 .flex_row()
                 .items_baseline()
                 .justify_between()
-                .gap(px(6.0))
+                .gap(px(8.0))
                 .child(
                     div()
                         .font_family(mono_font)
                         .text_size(px(value_size))
                         .font_weight(FontWeight::BOLD)
-                        .text_color(card.stroke)
+                        .text_color(theme.text_primary)
                         .flex_shrink_0()
                         .whitespace_nowrap()
                         .child(SharedString::from(card.primary_value)),
@@ -582,30 +623,14 @@ impl PerformanceView {
                 .child(
                     div()
                         .min_w_0()
-                        .text_size(px(11.5))
+                        .text_size(px(11.0))
                         .font_weight(FontWeight::NORMAL)
                         .text_color(theme.text_muted)
+                        .text_right()
                         .truncate()
                         .child(SharedString::from(card.model_sub)),
                 ),
         )
-        .child(mini_sparkline(
-            card.spark_values,
-            card.spark_max,
-            card.stroke,
-            card.fill,
-            spark_h,
-        ))
-        .children(active.then(|| {
-            div()
-                .absolute()
-                .left(px(14.0))
-                .right(px(14.0))
-                .bottom(px(0.0))
-                .h(px(2.5))
-                .rounded_t_full()
-                .bg(card.stroke)
-        }))
         .into_any_element()
     }
 
@@ -653,7 +678,7 @@ impl PerformanceView {
                     .bg(if active {
                         theme.secondary_container
                     } else {
-                        hsla(0.0, 0.0, 0.0, 0.0)
+                        theme.transparent
                     })
                     .text_color(if active {
                         theme.on_secondary_container
@@ -899,27 +924,39 @@ impl PerformanceView {
             )
     }
 
-    fn core_thermal_bg(usage_pct: f32, theme: &ThemePalette) -> Hsla {
+    /// Calibrated 5-tier thermal load ramp returning `(background, border, usage_text_fg)`
+    /// with guaranteed contrast in both Light and Dark themes.
+    fn core_thermal_style(usage_pct: f32, theme: &ThemePalette) -> (Hsla, Hsla, Hsla) {
         if usage_pct >= 90.0 {
-            theme.err_container
+            let c = theme.status_critical;
+            (
+                hsla(c.h, c.s, c.l, if theme.is_dark { 0.22 } else { 0.13 }),
+                hsla(c.h, c.s, c.l, if theme.is_dark { 0.46 } else { 0.36 }),
+                c,
+            )
         } else if usage_pct >= 75.0 {
-            theme.warn_container
+            let c = theme.status_warning;
+            (
+                hsla(c.h, c.s, c.l, if theme.is_dark { 0.20 } else { 0.13 }),
+                hsla(c.h, c.s, c.l, if theme.is_dark { 0.42 } else { 0.34 }),
+                c,
+            )
         } else if usage_pct >= 40.0 {
-            hsla(
-                theme.cpu_blue.h,
-                theme.cpu_blue.s,
-                theme.cpu_blue.l,
-                if theme.is_dark { 0.22 } else { 0.16 },
+            let c = theme.cpu_blue;
+            (
+                hsla(c.h, c.s, c.l, if theme.is_dark { 0.20 } else { 0.13 }),
+                hsla(c.h, c.s, c.l, if theme.is_dark { 0.34 } else { 0.26 }),
+                c,
             )
         } else if usage_pct >= 5.0 {
-            hsla(
-                theme.cpu_blue.h,
-                theme.cpu_blue.s,
-                theme.cpu_blue.l,
-                if theme.is_dark { 0.10 } else { 0.08 },
+            let c = theme.cpu_blue;
+            (
+                hsla(c.h, c.s, c.l, if theme.is_dark { 0.09 } else { 0.06 }),
+                theme.border_subtle,
+                theme.text_primary,
             )
         } else {
-            theme.stage_bg
+            (theme.stage_bg, theme.border_subtle, theme.text_secondary)
         }
     }
 
@@ -968,7 +1005,7 @@ impl PerformanceView {
                     .bg(if active {
                         theme.secondary_container
                     } else {
-                        hsla(0.0, 0.0, 0.0, 0.0)
+                        theme.transparent
                     })
                     .text_color(if active {
                         theme.on_secondary_container
@@ -1017,281 +1054,335 @@ impl PerformanceView {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render_physical_core_card(
-        &mut self,
-        phys_index: usize,
-        t0_index: usize,
-        t0_usage: f32,
-        t1: Option<(usize, f32)>,
-        peak_freq_mhz: u32,
-        theme: &ThemePalette,
-        dt: f32,
-        animate_bars: bool,
-    ) -> AnyElement {
-        let combined_pct = match t1 {
-            Some((_, t1_usage)) => ((t0_usage + t1_usage) * 0.5).clamp(0.0, 100.0),
-            None => t0_usage.clamp(0.0, 100.0),
-        };
-        let damped_t0 = self.damp_bar(
-            &format!("cpu:core:{t0_index}"),
-            t0_usage / 100.0,
-            dt,
-            animate_bars,
-        );
-        let bar_color_t0 = theme.core_load_color(t0_usage);
-        let t1_bar_data = t1.map(|(t1_index, t1_usage)| {
-            let damped_t1 = self.damp_bar(
-                &format!("cpu:core:{t1_index}"),
-                t1_usage / 100.0,
-                dt,
-                animate_bars,
-            );
-            (damped_t1, theme.core_load_color(t1_usage))
-        });
-        let cell_bg = Self::core_thermal_bg(combined_pct, theme);
-        let cell_border = if combined_pct >= 75.0 {
-            let hot = theme.core_load_color(combined_pct);
-            hsla(hot.h, hot.s, hot.l, 0.35)
+    fn update_peak_hold(&mut self, key: &str, current: f32, dt: f32) -> f32 {
+        let clamped = current.clamp(0.0, 1.0);
+        let entry = self
+            .peak_hold_bars
+            .entry(key.to_string())
+            .or_insert(clamped);
+        if clamped >= *entry {
+            *entry = clamped;
         } else {
-            theme.border_subtle
-        };
-        let hover_bg = if combined_pct >= 75.0 {
-            cell_bg
-        } else {
-            theme.surface_high
-        };
-        let hover_border = if combined_pct >= 75.0 {
-            theme.core_load_color(combined_pct)
-        } else {
-            theme.border_strong
-        };
-        let usage_color = if combined_pct >= 75.0 {
-            theme.core_load_color(combined_pct)
-        } else {
-            theme.text_primary
-        };
-        let mono_font = mono_font_family();
+            let decay = 0.28 * dt.clamp(0.0, 0.25);
+            *entry = (*entry - decay).max(clamped);
+        }
+        *entry
+    }
 
-        let mut bars_col = div()
-            .flex_1()
-            .min_w_0()
+    fn render_cpu_style_toggle(
+        &self,
+        theme: &ThemePalette,
+        lang: AppLanguage,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let styles = [
+            (CpuMatrixStyle::SpectrumEq, t(lang, "频谱", "EQ")),
+            (CpuMatrixStyle::WaferDie, t(lang, "晶格", "Die")),
+        ];
+        let active_style = self.cpu_matrix_style;
+
+        div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(2.0))
+            .p(px(2.5))
+            .rounded_full()
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex_shrink_0()
+            .children(styles.into_iter().enumerate().map(|(idx, (style, label))| {
+                let active = active_style == style;
+                div()
+                    .id(("cpu-matrix-style-pill", idx))
+                    .px(px(9.0))
+                    .py(px(3.0))
+                    .flex_shrink_0()
+                    .rounded_full()
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .whitespace_nowrap()
+                    .font_weight(if active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .bg(if active {
+                        theme.primary_container
+                    } else {
+                        theme.transparent
+                    })
+                    .text_color(if active {
+                        theme.on_primary_container
+                    } else {
+                        theme.text_secondary
+                    })
+                    .hover(|s| {
+                        if active {
+                            s.opacity(0.92)
+                        } else {
+                            s.bg(theme.surface_high).text_color(theme.text_primary)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.cpu_matrix_style != style {
+                            this.cpu_matrix_style = style;
+                            this.hovered_core_key = None;
+                            cx.notify();
+                        }
+                    }))
+                    .child(label)
+            }))
+    }
+
+    fn spectrum_bar_color(usage_pct: f32, ccd_accent: Hsla, theme: &ThemePalette) -> Hsla {
+        if usage_pct >= 88.0 {
+            theme.status_critical
+        } else if usage_pct >= 65.0 {
+            theme.status_warning
+        } else if usage_pct >= 8.0 {
+            ccd_accent
+        } else {
+            ccd_accent.opacity(if theme.is_dark { 0.42 } else { 0.36 })
+        }
+    }
+
+    /// Renders a single vertical track (height `bar_h` px) with bottom-aligned fill + Peak-Hold cap.
+    fn render_vertical_eq_track(
+        ratio: f32,
+        peak_ratio: f32,
+        bar_color: Hsla,
+        bar_w: f32,
+        bar_h: f32,
+        theme: &ThemePalette,
+    ) -> AnyElement {
+        let clamped = ratio.clamp(0.0, 1.0);
+        let fill_px = (clamped * bar_h).round().max(2.0);
+        let peak_clamped = peak_ratio.clamp(0.0, 1.0);
+        let show_peak = peak_clamped > clamped + 0.04 && peak_clamped > 0.08;
+        let peak_bottom_px = ((peak_clamped * bar_h).round() - 2.0).clamp(3.0, bar_h - 2.0);
+        let track_bg = if theme.is_dark {
+            theme.surface_highest.opacity(0.45)
+        } else {
+            theme.pill_track_bg.opacity(0.75)
+        };
+
+        let mut rail = div()
+            .relative()
+            .w(px(bar_w))
+            .h(px(bar_h))
+            .rounded(px(2.5))
+            .bg(track_bg)
+            .overflow_hidden()
             .flex()
             .flex_col()
-            .gap(px(2.5))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(3.0))
-                    .child(
-                        div()
-                            .font_family(mono_font)
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(theme.text_muted)
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child("T0"),
-                    )
-                    .child(div().flex_1().min_w_0().child(full_width_bar(
-                        damped_t0,
-                        bar_color_t0,
-                        theme.surface_highest,
-                        4.0,
-                    ))),
-            );
+            .justify_end()
+            .child(div().w_full().h(px(fill_px)).rounded(px(2.5)).bg(bar_color));
 
-        if let Some((damped_t1, bar_color_t1)) = t1_bar_data {
-            bars_col = bars_col.child(
+        if show_peak {
+            let cap_color = if theme.is_dark {
+                bar_color.opacity(0.95)
+            } else {
+                bar_color
+            };
+            rail = rail.child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(3.0))
-                    .child(
-                        div()
-                            .font_family(mono_font)
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(theme.text_muted)
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child("T1"),
-                    )
-                    .child(div().flex_1().min_w_0().child(full_width_bar(
-                        damped_t1,
-                        bar_color_t1,
-                        theme.surface_highest,
-                        4.0,
-                    ))),
+                    .absolute()
+                    .left(px(0.0))
+                    .right(px(0.0))
+                    .bottom(px(peak_bottom_px))
+                    .h(px(2.0))
+                    .rounded(px(1.0))
+                    .bg(cap_color),
             );
         }
 
-        div()
-            .flex_1()
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .px(px(7.5))
-            .py(px(6.0))
-            .rounded(px(SHAPE_SM))
-            .bg(cell_bg)
-            .border_1()
-            .border_color(cell_border)
-            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
-            .flex()
-            .flex_col()
-            .justify_between()
-            .gap(px(4.0))
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .justify_between()
-                    .gap(px(3.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family(mono_font)
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_secondary)
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child(format!("C{phys_index:02}")),
-                    )
-                    .child(
-                        div()
-                            .min_w_0()
-                            .font_family(mono_font)
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(theme.text_muted)
-                            .truncate()
-                            .child(compact_freq_ghz(peak_freq_mhz)),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(5.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family(mono_font)
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(usage_color)
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child(format!("{combined_pct:.0}%")),
-                    )
-                    .child(bars_col),
-            )
-            .into_any_element()
+        rail.into_any_element()
     }
 
+    /// Core Spectrum EQ column — dual-track (`T0`/`T1`) in Physical Core mode, or single-track in Thread mode.
     #[allow(clippy::too_many_arguments)]
-    fn render_core_tile(
+    fn render_spectrum_column(
         &mut self,
-        core_index: usize,
-        usage_pct: f32,
-        freq_mhz: u32,
-        compact_matrix: bool,
+        id_prefix: &'static str,
+        hover_key: usize,
+        label_idx: usize,
+        t0_tid: usize,
+        t0_usage: f32,
+        t1: Option<(usize, f32)>,
+        ccd_accent: Hsla,
+        bar_h: f32,
+        show_label: bool,
         theme: &ThemePalette,
         dt: f32,
         animate_bars: bool,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
-        let key = format!("cpu:core:{core_index}");
-        let damped = self.damp_bar(&key, usage_pct / 100.0, dt, animate_bars);
-        let bar_color = theme.core_load_color(usage_pct);
-        let cell_bg = Self::core_thermal_bg(usage_pct, theme);
-        let cell_border = if usage_pct >= 75.0 {
-            hsla(bar_color.h, bar_color.s, bar_color.l, 0.35)
+        let k0 = format!("cpu:core:{t0_tid}");
+        let r0 = self.damp_bar(&k0, t0_usage / 100.0, dt, animate_bars);
+        let p0 = self.update_peak_hold(&k0, r0, dt);
+        let c0 = Self::spectrum_bar_color(t0_usage, ccd_accent, theme);
+
+        let t1_track = t1.map(|(t1_tid, t1_usage)| {
+            let k1 = format!("cpu:core:{t1_tid}");
+            let r1 = self.damp_bar(&k1, t1_usage / 100.0, dt, animate_bars);
+            let p1 = self.update_peak_hold(&k1, r1, dt);
+            let c1 = Self::spectrum_bar_color(t1_usage, ccd_accent, theme);
+            (r1, p1, c1)
+        });
+
+        let is_hovered = self.hovered_core_key == Some(hover_key);
+        let bar_w = if t1_track.is_some() { 5.0 } else { 6.0 };
+
+        let mut tracks = div()
+            .flex()
+            .flex_row()
+            .items_end()
+            .justify_center()
+            .gap(px(2.0))
+            .child(Self::render_vertical_eq_track(
+                r0, p0, c0, bar_w, bar_h, theme,
+            ));
+
+        if let Some((r1, p1, c1)) = t1_track {
+            tracks = tracks.child(Self::render_vertical_eq_track(
+                r1, p1, c1, bar_w, bar_h, theme,
+            ));
+        }
+
+        let hover_bg = if theme.is_dark {
+            ccd_accent.opacity(0.10)
         } else {
-            theme.border_subtle
+            ccd_accent.opacity(0.08)
         };
-        let hover_bg = if usage_pct >= 75.0 {
-            cell_bg
-        } else {
-            theme.surface_high
-        };
-        let hover_border = if usage_pct >= 75.0 {
-            bar_color
-        } else {
-            theme.border_strong
-        };
-        let mono_font = mono_font_family();
 
         div()
+            .id((id_prefix, hover_key))
             .flex_1()
             .min_w(px(0.0))
-            .overflow_hidden()
-            .px(px(7.5))
-            .py(px(if compact_matrix { 5.0 } else { 6.0 }))
-            .rounded(px(SHAPE_SM))
-            .bg(cell_bg)
-            .border_1()
-            .border_color(cell_border)
-            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+            .py(px(3.0))
+            .px(px(1.5))
+            .rounded(px(5.0))
+            .bg(if is_hovered {
+                hover_bg
+            } else {
+                theme.transparent
+            })
+            .cursor_pointer()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    if this.hovered_core_key != Some(hover_key) {
+                        this.hovered_core_key = Some(hover_key);
+                        cx.notify();
+                    }
+                } else if this.hovered_core_key == Some(hover_key) {
+                    this.hovered_core_key = None;
+                    cx.notify();
+                }
+            }))
             .flex()
             .flex_col()
-            .justify_between()
-            .gap(px(3.0))
-            .child(
+            .items_center()
+            .gap(px(4.0))
+            .child(tracks)
+            .children(show_label.then(|| {
                 div()
-                    .flex()
-                    .flex_row()
-                    .items_baseline()
-                    .justify_between()
-                    .gap(px(3.0))
-                    .min_w_0()
-                    .child(
-                        div()
-                            .font_family(mono_font)
-                            .text_size(px(11.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_muted)
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child(format!("#{core_index:02}")),
-                    )
-                    .child(
-                        div()
-                            .font_family(mono_font)
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(theme.text_primary)
-                            .flex_shrink_0()
-                            .whitespace_nowrap()
-                            .child(format!("{usage_pct:.0}%")),
-                    ),
-            )
-            .children((!compact_matrix).then(|| {
-                div()
-                    .min_w_0()
-                    .font_family(mono_font)
-                    .text_size(px(11.0))
-                    .font_weight(FontWeight::NORMAL)
-                    .text_color(theme.text_muted)
-                    .truncate()
-                    .child(compact_freq_ghz(freq_mhz))
+                    .font_family(mono_font_family())
+                    .text_size(px(10.5))
+                    .font_weight(if is_hovered {
+                        FontWeight::BOLD
+                    } else {
+                        FontWeight::NORMAL
+                    })
+                    .text_color(if is_hovered {
+                        ccd_accent
+                    } else {
+                        theme.text_muted
+                    })
+                    .whitespace_nowrap()
+                    .child(format!("{label_idx:02}"))
             }))
-            .child(full_width_bar(
-                damped,
-                bar_color,
-                theme.surface_highest,
-                if compact_matrix { 4.0 } else { 5.0 },
-            ))
             .into_any_element()
     }
 
-    /// Embedded CPU Core Thermal Matrix inside `#performance-spline-surface` (`osc_well`).
+    /// Wafer Die Heatmap cell — compact borderless luminescent silicon tile.
+    #[allow(clippy::too_many_arguments)]
+    fn render_wafer_die_cell(
+        &mut self,
+        id_prefix: &'static str,
+        hover_key: usize,
+        tid: usize,
+        usage_pct: f32,
+        ccd_accent: Hsla,
+        theme: &ThemePalette,
+        dt: f32,
+        animate_bars: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let key = format!("cpu:core:{tid}");
+        let _damped = self.damp_bar(&key, usage_pct / 100.0, dt, animate_bars);
+        let (cell_bg, cell_border, usage_fg) = Self::core_thermal_style(usage_pct, theme);
+        let is_hovered = self.hovered_core_key == Some(hover_key);
+        let active_bg = if usage_pct < 12.0 {
+            if theme.is_dark {
+                theme.surface_high.opacity(0.65)
+            } else {
+                theme.pill_track_bg.opacity(0.65)
+            }
+        } else if usage_pct < 40.0 {
+            ccd_accent.opacity(if theme.is_dark { 0.24 } else { 0.16 })
+        } else {
+            cell_bg
+        };
+        let border_col = if is_hovered {
+            ccd_accent
+        } else if usage_pct >= 40.0 {
+            cell_border
+        } else {
+            theme.transparent
+        };
+
+        div()
+            .id((id_prefix, tid))
+            .flex_1()
+            .min_w(px(0.0))
+            .h(px(20.0))
+            .rounded(px(4.5))
+            .bg(active_bg)
+            .border_1()
+            .border_color(border_col)
+            .cursor_pointer()
+            .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                if *hovered {
+                    if this.hovered_core_key != Some(hover_key) {
+                        this.hovered_core_key = Some(hover_key);
+                        cx.notify();
+                    }
+                } else if this.hovered_core_key == Some(hover_key) {
+                    this.hovered_core_key = None;
+                    cx.notify();
+                }
+            }))
+            .flex()
+            .items_center()
+            .justify_center()
+            .children((usage_pct >= 18.0 || is_hovered).then(|| {
+                div()
+                    .font_family(mono_font_family())
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if is_hovered { ccd_accent } else { usage_fg })
+                    .whitespace_nowrap()
+                    .child(format!("{usage_pct:.0}"))
+            }))
+            .into_any_element()
+    }
+
+    /// Embedded CPU Core Spectrum EQ / Wafer Die Heatmap inside `#performance-spline-surface` (`osc_well`).
     #[allow(clippy::too_many_arguments)]
     fn render_embedded_cpu_matrix(
         &mut self,
@@ -1317,58 +1408,16 @@ impl PerformanceView {
             core_count
         };
         let is_smt = static_info.physical_cores > 0 && core_count > static_info.physical_cores;
-        let show_physical_cards = is_smt && self.cpu_matrix_mode == CpuMatrixMode::PhysicalCores;
+        let show_physical = is_smt && self.cpu_matrix_mode == CpuMatrixMode::PhysicalCores;
+        let style = self.cpu_matrix_style;
 
-        let mut left_header = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(t(lang, "核心热力矩阵", "Core Thermal Matrix")),
-            )
-            .child(Self::render_chip(
-                format!("{physical_cores}C / {logical_cores}T"),
-                theme.on_primary_container,
-                theme.primary_container,
-            ));
-
-        if static_info.cpu_ccd_labels.len() >= 2 {
-            for (ccd_idx, ccd_label) in static_info.cpu_ccd_labels.iter().enumerate() {
-                let (fg, bg) = if ccd_idx == 0 {
-                    (theme.cpu_blue, theme.cpu_blue_fill)
-                } else {
-                    (theme.text_secondary, theme.surface_high)
-                };
-                left_header = left_header.child(Self::render_chip(ccd_label.clone(), fg, bg));
-            }
-        }
-
-        let header = div()
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(6.0))
-            .child(left_header)
-            .children(is_smt.then(|| self.render_cpu_mode_toggle(theme, lang, cx)));
-
-        let base_cols: usize = if vw >= 1220.0 { 8 } else { 4 };
-        let mut grid = div().flex().flex_col().gap(px(5.0));
-
-        if show_physical_cards {
-            let entries: Vec<(usize, Vec<usize>)> = if !static_info.cpu_physical_core_map.is_empty()
-            {
+        // Build unified physical-core entries `(core_index, ccd_index, threads)`
+        let physical_entries: Vec<(usize, usize, Vec<usize>)> =
+            if !static_info.cpu_physical_core_map.is_empty() {
                 static_info
                     .cpu_physical_core_map
                     .iter()
-                    .map(|m| (m.core_index, m.threads.clone()))
+                    .map(|m| (m.core_index, m.ccd_index, m.threads.clone()))
                     .collect()
             } else {
                 (0..physical_cores)
@@ -1378,65 +1427,475 @@ impl PerformanceView {
                         } else {
                             vec![i]
                         };
-                        (i, threads)
+                        (i, 0, threads)
                     })
                     .collect()
             };
 
-            let cols = base_cols.min(entries.len().max(1));
-            for chunk in entries.chunks(cols) {
-                let mut row = div().flex().flex_row().gap(px(5.0));
-                for (phys_idx, threads) in chunk {
-                    let t0_tid = threads.first().copied().unwrap_or(*phys_idx);
-                    let t0_metric = Self::find_core_metric(cores, t0_tid);
-                    let t0_usage = t0_metric.map(|c| c.usage_pct).unwrap_or(0.0);
-                    let mut peak_freq = t0_metric.map(|c| c.freq_mhz).unwrap_or(0);
+        let max_ccd = physical_entries
+            .iter()
+            .map(|(_, ccd, _)| *ccd)
+            .max()
+            .unwrap_or(0);
+        let ccd_count = (max_ccd + 1).max(static_info.cpu_ccd_labels.len()).max(1);
+        let has_multi_ccd = ccd_count >= 2 && !physical_entries.is_empty();
 
-                    let t1_data = threads.get(1).copied().and_then(|t1_tid| {
-                        let m = Self::find_core_metric(cores, t1_tid)?;
-                        peak_freq = peak_freq.max(m.freq_mhz);
-                        Some((m.index, m.usage_pct))
-                    });
-
-                    row = row.child(self.render_physical_core_card(
-                        *phys_idx,
-                        t0_metric.map(|c| c.index).unwrap_or(t0_tid),
-                        t0_usage,
-                        t1_data,
-                        peak_freq,
-                        theme,
-                        dt,
-                        animate_bars,
-                    ));
-                }
-                let pad = cols.saturating_sub(chunk.len());
-                for _ in 0..pad {
-                    row = row.child(div().flex_1().min_w(px(0.0)));
-                }
-                grid = grid.child(row);
+        // Build live hover precision readout pill when user sweeps over any EQ bar or Die cell
+        let hover_readout: Option<(String, Hsla)> = self.hovered_core_key.and_then(|key| {
+            if show_physical {
+                let (phys_idx, ccd_idx, threads) =
+                    physical_entries.iter().find(|(p, _, _)| *p == key)?;
+                let t0_tid = threads.first().copied().unwrap_or(*phys_idx);
+                let t0 = Self::find_core_metric(cores, t0_tid);
+                let t0_pct = t0.map(|c| c.usage_pct).unwrap_or(0.0);
+                let mut peak_freq = t0.map(|c| c.freq_mhz).unwrap_or(0);
+                let t1_pct = threads.get(1).copied().and_then(|t1_tid| {
+                    let m = Self::find_core_metric(cores, t1_tid)?;
+                    peak_freq = peak_freq.max(m.freq_mhz);
+                    Some(m.usage_pct)
+                });
+                let ccd_tag = if has_multi_ccd {
+                    let lbl = static_info
+                        .cpu_ccd_labels
+                        .get(*ccd_idx)
+                        .cloned()
+                        .unwrap_or_else(|| format!("CCD {ccd_idx}"));
+                    format!(" · {lbl}")
+                } else {
+                    String::new()
+                };
+                let accent = if *ccd_idx == 0 {
+                    theme.cpu_blue
+                } else {
+                    theme.mem_violet
+                };
+                let text = match t1_pct {
+                    Some(p1) => format!(
+                        "C{phys_idx:02}{ccd_tag} · T0 {t0_pct:.0}% / T1 {p1:.0}% · {}",
+                        compact_freq_ghz(peak_freq)
+                    ),
+                    None => format!(
+                        "C{phys_idx:02}{ccd_tag} · {t0_pct:.0}% · {}",
+                        compact_freq_ghz(peak_freq)
+                    ),
+                };
+                Some((text, accent))
+            } else {
+                let m = Self::find_core_metric(cores, key)?;
+                let ccd_idx = physical_entries
+                    .iter()
+                    .find(|(_, _, ts)| ts.contains(&m.index))
+                    .map(|(_, c, _)| *c)
+                    .unwrap_or(0);
+                let accent = if ccd_idx == 0 {
+                    theme.cpu_blue
+                } else {
+                    theme.mem_violet
+                };
+                Some((
+                    format!(
+                        "#{:02} · {:.0}% · {}",
+                        m.index,
+                        m.usage_pct,
+                        compact_freq_ghz(m.freq_mhz)
+                    ),
+                    accent,
+                ))
             }
+        });
+
+        let title_str = match style {
+            CpuMatrixStyle::SpectrumEq => t(lang, "核心频谱", "Core Spectrum"),
+            CpuMatrixStyle::WaferDie => t(lang, "硅片晶格", "Wafer Die"),
+        };
+
+        let mut left_header = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .min_w_0()
+            .child(
+                div()
+                    .text_size(px(12.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child(title_str),
+            )
+            .child(Self::render_chip(
+                format!("{physical_cores}C / {logical_cores}T"),
+                theme.on_primary_container,
+                theme.primary_container,
+            ));
+
+        if let Some((readout, accent)) = hover_readout {
+            left_header = left_header.child(
+                div()
+                    .px(px(8.0))
+                    .py(px(2.0))
+                    .rounded_full()
+                    .bg(accent.opacity(if theme.is_dark { 0.16 } else { 0.12 }))
+                    .border_1()
+                    .border_color(accent.opacity(0.32))
+                    .font_family(mono_font_family())
+                    .text_size(px(11.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(accent)
+                    .whitespace_nowrap()
+                    .child(readout),
+            );
         } else {
-            let cols = base_cols.min(core_count.max(1));
-            for chunk in cores.chunks(cols) {
-                let mut row = div().flex().flex_row().gap(px(5.0));
-                for core in chunk {
-                    row = row.child(self.render_core_tile(
-                        core.index,
-                        core.usage_pct,
-                        core.freq_mhz,
-                        true,
-                        theme,
-                        dt,
-                        animate_bars,
-                    ));
-                }
-                let pad = cols.saturating_sub(chunk.len());
-                for _ in 0..pad {
-                    row = row.child(div().flex_1().min_w(px(0.0)));
-                }
-                grid = grid.child(row);
-            }
+            left_header = left_header.child(
+                div()
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .whitespace_nowrap()
+                    .child(t(
+                        lang,
+                        "悬停查看单核频率与占比",
+                        "Hover for per-core frequency & load",
+                    )),
+            );
         }
+
+        let right_controls = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(6.0))
+            .flex_shrink_0()
+            .child(self.render_cpu_style_toggle(theme, lang, cx))
+            .children(is_smt.then(|| self.render_cpu_mode_toggle(theme, lang, cx)));
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(left_header)
+            .child(right_controls);
+
+        // Group clusters (1 cluster for single-CCD, 2+ clusters for multi-CCD AMD CPUs)
+        let cluster_indices: Vec<usize> = if has_multi_ccd {
+            (0..ccd_count)
+                .filter(|&c| physical_entries.iter().any(|(_, ccd, _)| *ccd == c))
+                .collect()
+        } else {
+            vec![0]
+        };
+
+        let side_by_side_ccds = has_multi_ccd && cluster_indices.len() == 2 && vw >= 880.0;
+        let mut stage_clusters = div().w_full().flex().gap(px(12.0));
+        stage_clusters = if side_by_side_ccds {
+            stage_clusters.flex_row().items_stretch()
+        } else {
+            stage_clusters.flex_col()
+        };
+
+        let mut rendered_clusters = 0_usize;
+        for &ccd_idx in &cluster_indices {
+            let ccd_cores: Vec<(usize, Vec<usize>)> = if has_multi_ccd {
+                physical_entries
+                    .iter()
+                    .filter(|(_, c, _)| *c == ccd_idx)
+                    .map(|(p, _, ts)| (*p, ts.clone()))
+                    .collect()
+            } else {
+                physical_entries
+                    .iter()
+                    .map(|(p, _, ts)| (*p, ts.clone()))
+                    .collect()
+            };
+            if ccd_cores.is_empty() {
+                continue;
+            }
+
+            if side_by_side_ccds && rendered_clusters > 0 {
+                stage_clusters = stage_clusters.child(
+                    div()
+                        .w(px(1.0))
+                        .bg(theme.border_subtle)
+                        .my(px(2.0))
+                        .flex_shrink_0(),
+                );
+            }
+            rendered_clusters += 1;
+
+            let ccd_accent = if ccd_idx == 0 {
+                theme.cpu_blue
+            } else {
+                theme.mem_violet
+            };
+
+            let mut load_sum = 0.0_f32;
+            let mut load_cnt = 0_usize;
+            for (_, threads) in &ccd_cores {
+                for &tid in threads {
+                    if let Some(m) = Self::find_core_metric(cores, tid) {
+                        load_sum += m.usage_pct;
+                        load_cnt += 1;
+                    }
+                }
+            }
+            let ccd_avg = if load_cnt > 0 {
+                (load_sum / load_cnt as f32).clamp(0.0, 100.0)
+            } else {
+                0.0
+            };
+
+            let mut cluster_box = div().flex_1().min_w_0().flex().flex_col().gap(px(6.0));
+
+            if has_multi_ccd {
+                let ccd_label = static_info
+                    .cpu_ccd_labels
+                    .get(ccd_idx)
+                    .cloned()
+                    .unwrap_or_else(|| format!("CCD {ccd_idx}"));
+                cluster_box = cluster_box.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(ccd_accent))
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_secondary)
+                                        .child(ccd_label),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font_family())
+                                        .text_size(px(11.0))
+                                        .text_color(theme.text_muted)
+                                        .child(format!("{}C", ccd_cores.len())),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font_family())
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(ccd_accent)
+                                .child(format_pct(ccd_avg)),
+                        ),
+                );
+            }
+
+            match style {
+                CpuMatrixStyle::SpectrumEq => {
+                    if show_physical {
+                        let bar_h = 62.0_f32;
+                        let show_labels = ccd_cores.len() <= 16;
+                        let mut eq_row = div().w_full().flex().flex_row().items_end().gap(px(2.0));
+                        for (phys_idx, threads) in &ccd_cores {
+                            let t0_tid = threads.first().copied().unwrap_or(*phys_idx);
+                            let t0_usage = Self::find_core_metric(cores, t0_tid)
+                                .map(|c| c.usage_pct)
+                                .unwrap_or(0.0);
+                            let t1 = threads.get(1).copied().map(|t1_tid| {
+                                let u = Self::find_core_metric(cores, t1_tid)
+                                    .map(|c| c.usage_pct)
+                                    .unwrap_or(0.0);
+                                (t1_tid, u)
+                            });
+                            eq_row = eq_row.child(self.render_spectrum_column(
+                                "eq-phys-core",
+                                *phys_idx,
+                                *phys_idx,
+                                t0_tid,
+                                t0_usage,
+                                t1,
+                                ccd_accent,
+                                bar_h,
+                                show_labels,
+                                theme,
+                                dt,
+                                animate_bars,
+                                cx,
+                            ));
+                        }
+                        cluster_box = cluster_box.child(eq_row);
+                    } else {
+                        let mut thread_ids: Vec<usize> = ccd_cores
+                            .iter()
+                            .flat_map(|(_, ts)| ts.iter().copied())
+                            .collect();
+                        thread_ids.sort_unstable();
+                        thread_ids.dedup();
+                        if !has_multi_ccd && thread_ids.len() < core_count {
+                            thread_ids = cores.iter().map(|c| c.index).collect();
+                        }
+                        let bar_h = 54.0_f32;
+                        let show_labels = thread_ids.len() <= 16;
+                        let mut eq_row = div().w_full().flex().flex_row().items_end().gap(px(1.5));
+                        for tid in thread_ids {
+                            let usage = Self::find_core_metric(cores, tid)
+                                .map(|c| c.usage_pct)
+                                .unwrap_or(0.0);
+                            eq_row = eq_row.child(self.render_spectrum_column(
+                                "eq-thread-core",
+                                tid,
+                                tid,
+                                tid,
+                                usage,
+                                None,
+                                ccd_accent,
+                                bar_h,
+                                show_labels,
+                                theme,
+                                dt,
+                                animate_bars,
+                                cx,
+                            ));
+                        }
+                        cluster_box = cluster_box.child(eq_row);
+                    }
+                }
+                CpuMatrixStyle::WaferDie => {
+                    if show_physical {
+                        let mut t0_row = div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .w(px(18.0))
+                                    .flex_shrink_0()
+                                    .font_family(mono_font_family())
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .child("T0"),
+                            );
+                        let has_any_t1 = ccd_cores.iter().any(|(_, ts)| ts.len() > 1);
+                        let mut t1_row = div()
+                            .w_full()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .w(px(18.0))
+                                    .flex_shrink_0()
+                                    .font_family(mono_font_family())
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .child("T1"),
+                            );
+
+                        for (phys_idx, threads) in &ccd_cores {
+                            let t0_tid = threads.first().copied().unwrap_or(*phys_idx);
+                            let t0_usage = Self::find_core_metric(cores, t0_tid)
+                                .map(|c| c.usage_pct)
+                                .unwrap_or(0.0);
+                            t0_row = t0_row.child(self.render_wafer_die_cell(
+                                "die-t0",
+                                *phys_idx,
+                                t0_tid,
+                                t0_usage,
+                                ccd_accent,
+                                theme,
+                                dt,
+                                animate_bars,
+                                cx,
+                            ));
+                            if has_any_t1 {
+                                if let Some(&t1_tid) = threads.get(1) {
+                                    let t1_usage = Self::find_core_metric(cores, t1_tid)
+                                        .map(|c| c.usage_pct)
+                                        .unwrap_or(0.0);
+                                    t1_row = t1_row.child(self.render_wafer_die_cell(
+                                        "die-t1",
+                                        *phys_idx,
+                                        t1_tid,
+                                        t1_usage,
+                                        ccd_accent,
+                                        theme,
+                                        dt,
+                                        animate_bars,
+                                        cx,
+                                    ));
+                                } else {
+                                    t1_row = t1_row.child(div().flex_1().min_w_0());
+                                }
+                            }
+                        }
+
+                        cluster_box = cluster_box
+                            .child(t0_row)
+                            .children(has_any_t1.then_some(t1_row));
+                    } else {
+                        let mut thread_ids: Vec<usize> = ccd_cores
+                            .iter()
+                            .flat_map(|(_, ts)| ts.iter().copied())
+                            .collect();
+                        thread_ids.sort_unstable();
+                        thread_ids.dedup();
+                        if !has_multi_ccd && thread_ids.len() < core_count {
+                            thread_ids = cores.iter().map(|c| c.index).collect();
+                        }
+                        let cols = if thread_ids.len() <= 8 {
+                            thread_ids.len().max(1)
+                        } else if thread_ids.len() <= 16 {
+                            8
+                        } else {
+                            thread_ids.len().div_ceil(2)
+                        };
+                        for chunk in thread_ids.chunks(cols) {
+                            let mut row = div().w_full().flex().flex_row().gap(px(4.0));
+                            for &tid in chunk {
+                                let usage = Self::find_core_metric(cores, tid)
+                                    .map(|c| c.usage_pct)
+                                    .unwrap_or(0.0);
+                                row = row.child(self.render_wafer_die_cell(
+                                    "die-thread",
+                                    tid,
+                                    tid,
+                                    usage,
+                                    ccd_accent,
+                                    theme,
+                                    dt,
+                                    animate_bars,
+                                    cx,
+                                ));
+                            }
+                            let pad = cols.saturating_sub(chunk.len());
+                            for _ in 0..pad {
+                                row = row.child(div().flex_1().min_w_0());
+                            }
+                            cluster_box = cluster_box.child(row);
+                        }
+                    }
+                }
+            }
+
+            stage_clusters = stage_clusters.child(cluster_box);
+        }
+
+        let spectrum_stage = div()
+            .w_full()
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .child(stage_clusters);
 
         div()
             .flex_shrink_0()
@@ -1448,8 +1907,1074 @@ impl PerformanceView {
             .flex_col()
             .gap(px(8.0))
             .child(header)
-            .child(grid)
+            .child(spectrum_stage)
             .into_any_element()
+    }
+
+    /// Embedded Memory Instrument — Segmented Memory Ribbon (Active / Cache / ZRAM / Free) + Physical DIMM Slots.
+    fn render_embedded_memory_instrument(
+        &self,
+        snapshot: &SystemSnapshot,
+        static_info: &HostStaticInfo,
+        theme: &ThemePalette,
+        lang: AppLanguage,
+    ) -> AnyElement {
+        let mem = &snapshot.memory;
+        let total = mem.total_bytes.max(1) as f64;
+        let zram_used = mem
+            .zram
+            .as_ref()
+            .map(|z| z.mem_used_total_bytes)
+            .unwrap_or(0);
+        let zram_ratio = mem
+            .zram
+            .as_ref()
+            .filter(|z| z.compr_data_bytes > 0)
+            .map(|z| z.compression_ratio());
+        let cache_bytes = mem.cached_bytes.saturating_add(mem.buffers_bytes);
+        let active_bytes = mem.used_bytes.saturating_sub(zram_used);
+        let avail_bytes = mem.available_bytes;
+
+        let active_pct = ((active_bytes as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
+        let cache_pct = ((cache_bytes as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
+        let zram_pct = ((zram_used as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
+        let free_pct = (100.0 - active_pct - cache_pct - zram_pct).max(0.0);
+
+        let mono_font = mono_font_family();
+        let mut segments: Vec<(String, u64, f32, Hsla, bool)> = vec![
+            (
+                t(lang, "活跃应用", "Active").to_string(),
+                active_bytes,
+                active_pct,
+                theme.mem_violet,
+                false,
+            ),
+            (
+                t(lang, "页面缓存", "Page Cache").to_string(),
+                cache_bytes,
+                cache_pct,
+                theme.cpu_blue,
+                false,
+            ),
+        ];
+        if zram_used > 0 {
+            let zram_lbl = match zram_ratio {
+                Some(r) => format!("ZRAM ({r:.1}x)"),
+                None => "ZRAM".to_string(),
+            };
+            segments.push((zram_lbl, zram_used, zram_pct, theme.net_cyan, false));
+        }
+        segments.push((
+            t(lang, "可用内存", "Available").to_string(),
+            avail_bytes,
+            free_pct,
+            theme.pill_track_bg,
+            true,
+        ));
+
+        let mut ribbon = div()
+            .w_full()
+            .h(px(24.0))
+            .flex()
+            .flex_row()
+            .gap(px(2.5))
+            .rounded(px(6.0))
+            .overflow_hidden();
+
+        for (_, bytes, pct, color, is_free) in &segments {
+            if *pct < 0.8 {
+                continue;
+            }
+            let flex_weight = (*pct).max(2.0);
+            ribbon = ribbon.child(
+                div()
+                    .h_full()
+                    .rounded(px(4.5))
+                    .bg(*color)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .overflow_hidden()
+                    .flex_grow(flex_weight)
+                    .flex_basis(px(0.0))
+                    .children((*pct >= 12.0).then(|| {
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if *is_free {
+                                theme.text_secondary
+                            } else {
+                                theme.on_accent
+                            })
+                            .whitespace_nowrap()
+                            .child(format_bytes(*bytes))
+                    })),
+            );
+        }
+
+        let mut legend = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.0));
+        for (name, bytes, _, color, is_free) in &segments {
+            legend = legend.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if *is_free {
+                        theme.border_strong
+                    } else {
+                        *color
+                    }))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .text_color(theme.text_secondary)
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(format_bytes(*bytes)),
+                    ),
+            );
+        }
+
+        let mut stage = div()
+            .w_full()
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(ribbon)
+            .child(legend);
+
+        // Physical DIMM Slot Strip when firmware exposes DIMM modules
+        if !static_info.memory_dimms.is_empty() {
+            let mut dimm_row = div().w_full().flex().flex_row().gap(px(8.0));
+            for dimm in static_info.memory_dimms.iter().take(4) {
+                let populated = dimm.size_bytes > 0;
+                let spec_str = if populated {
+                    let size_s = format_bytes(dimm.size_bytes);
+                    match dimm.mem_type.as_deref() {
+                        Some(ty) if !ty.is_empty() => format!("{size_s} {ty}"),
+                        _ => size_s,
+                    }
+                } else {
+                    t(lang, "空插槽", "Empty").to_string()
+                };
+                let sub_str = if populated {
+                    let mut parts = Vec::new();
+                    if let Some(spd) = dimm.speed_mts.filter(|&s| s > 0) {
+                        parts.push(format!("{spd} MT/s"));
+                    }
+                    if let Some(mfr) = dimm.manufacturer.as_deref().filter(|s| !s.is_empty()) {
+                        parts.push(mfr.to_string());
+                    }
+                    if parts.is_empty() {
+                        t(lang, "已安装", "Installed").to_string()
+                    } else {
+                        parts.join(" · ")
+                    }
+                } else {
+                    "—".to_string()
+                };
+
+                let mut slot = div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(if populated {
+                        theme.surface_container
+                    } else {
+                        theme.transparent
+                    })
+                    .border_1()
+                    .border_color(if populated {
+                        theme.mem_violet.opacity(0.32)
+                    } else {
+                        theme.border_subtle
+                    })
+                    .flex()
+                    .flex_col()
+                    .gap(px(2.0));
+
+                if populated {
+                    slot = slot.child(
+                        div()
+                            .absolute()
+                            .left(px(0.0))
+                            .top(px(7.0))
+                            .bottom(px(7.0))
+                            .w(px(3.0))
+                            .rounded_r_full()
+                            .bg(theme.mem_violet),
+                    );
+                }
+
+                slot = slot
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(dimm.slot.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.5))
+                            .font_weight(if populated {
+                                FontWeight::BOLD
+                            } else {
+                                FontWeight::NORMAL
+                            })
+                            .text_color(if populated {
+                                theme.text_primary
+                            } else {
+                                theme.text_muted
+                            })
+                            .truncate()
+                            .child(spec_str),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(10.5))
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(sub_str),
+                    );
+
+                dimm_row = dimm_row.child(slot);
+            }
+            stage = stage.child(dimm_row);
+        }
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(t(lang, "物理内存切片与槽位", "Memory Ribbon & DIMMs")),
+                    )
+                    .child(Self::render_chip(
+                        format_bytes(mem.total_bytes),
+                        theme.mem_violet,
+                        theme.mem_violet_fill,
+                    )),
+            )
+            .children(static_info.memory_spec.as_ref().map(|spec| {
+                div()
+                    .font_family(mono_font)
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(spec.clone())
+            }));
+
+        div()
+            .flex_shrink_0()
+            .border_t_1()
+            .border_color(theme.border_subtle)
+            .pt(px(10.0))
+            .mt(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(header)
+            .child(stage)
+            .into_any_element()
+    }
+
+    /// Precision 16-segment LED gauge card used by the embedded GPU Telemetry instrument.
+    #[allow(clippy::too_many_arguments)]
+    fn render_led_segment_gauge(
+        label: String,
+        value: String,
+        ratio: f32,
+        sub_left: String,
+        sub_right: String,
+        accent: Hsla,
+        theme: &ThemePalette,
+    ) -> AnyElement {
+        let mono_font = mono_font_family();
+        let lit = (ratio.clamp(0.0, 1.0) * 16.0).round() as usize;
+        let track_off = if theme.is_dark {
+            theme.surface_highest.opacity(0.45)
+        } else {
+            theme.pill_track_bg.opacity(0.75)
+        };
+
+        let mut bar = div().w_full().h(px(12.0)).flex().flex_row().gap(px(2.5));
+        for i in 0..16_usize {
+            let seg_color = if i >= lit {
+                track_off
+            } else if i >= 14 {
+                theme.status_critical
+            } else if i >= 11 {
+                theme.status_warning
+            } else {
+                accent
+            };
+            bar = bar.child(div().flex_1().h_full().rounded(px(2.0)).bg(seg_color));
+        }
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .px(px(10.0))
+            .py(px(8.5))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(6.5))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .truncate()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(theme.text_primary)
+                            .whitespace_nowrap()
+                            .child(value),
+                    ),
+            )
+            .child(bar)
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(4.0))
+                    .font_family(mono_font)
+                    .text_size(px(10.5))
+                    .text_color(theme.text_muted)
+                    .child(div().truncate().child(sub_left))
+                    .child(div().flex_shrink_0().whitespace_nowrap().child(sub_right)),
+            )
+            .into_any_element()
+    }
+
+    /// Embedded GPU Instrument — 4-Unit Segmented LED Telemetry Gauges.
+    fn render_embedded_gpu_instrument(
+        &self,
+        snapshot: &SystemSnapshot,
+        vw: f32,
+        theme: &ThemePalette,
+        lang: AppLanguage,
+    ) -> Option<AnyElement> {
+        let gpu = snapshot
+            .gpus
+            .iter()
+            .find(|g| g.is_discrete == Some(true))
+            .or_else(|| snapshot.gpus.first())?;
+        let mono_font = mono_font_family();
+
+        let vram_ratio = if gpu.vram_total_bytes > 0 {
+            (gpu.vram_used_bytes as f64 / gpu.vram_total_bytes as f64) as f32
+        } else {
+            0.0
+        };
+        let vram_card = Self::render_led_segment_gauge(
+            t(lang, "VRAM 显存栈", "VRAM Stack").to_string(),
+            if gpu.vram_total_bytes > 0 {
+                format_bytes(gpu.vram_used_bytes)
+            } else {
+                "—".to_string()
+            },
+            vram_ratio,
+            if gpu.vram_total_bytes > 0 {
+                format!("/ {}", format_bytes(gpu.vram_total_bytes))
+            } else {
+                t(lang, "共享显存", "Shared").to_string()
+            },
+            format!("{:.0}%", vram_ratio * 100.0),
+            theme.gpu_emerald,
+            theme,
+        );
+
+        let power_w = gpu.power_watts.unwrap_or(0.0);
+        let power_ceiling = if power_w > 350.0 {
+            450.0
+        } else if power_w > 220.0 {
+            350.0
+        } else {
+            250.0
+        };
+        let power_card = Self::render_led_segment_gauge(
+            t(lang, "功耗包络", "Power Draw").to_string(),
+            gpu.power_watts
+                .map(|w| format!("{w:.0} W"))
+                .unwrap_or_else(|| "—".to_string()),
+            (power_w / power_ceiling).clamp(0.0, 1.0),
+            gpu.pcie_link.clone().unwrap_or_else(|| gpu.driver.clone()),
+            format!("~{power_ceiling:.0}W"),
+            theme.disk_amber,
+            theme,
+        );
+
+        let temp_c = gpu.temp_celsius.unwrap_or(0.0);
+        let temp_card = Self::render_led_segment_gauge(
+            t(lang, "核心温控", "Thermal").to_string(),
+            gpu.temp_celsius
+                .map(|c| format!("{c:.0}°C"))
+                .unwrap_or_else(|| "—".to_string()),
+            (temp_c / 95.0).clamp(0.0, 1.0),
+            gpu.fan_rpm
+                .map(|r| format!("{r} RPM"))
+                .unwrap_or_else(|| t(lang, "温控正常", "Nominal").to_string()),
+            "95°C".to_string(),
+            theme.cpu_blue,
+            theme,
+        );
+
+        let load_card = Self::render_led_segment_gauge(
+            t(lang, "渲染引擎", "Render Load").to_string(),
+            format_pct(gpu.busy_pct),
+            (gpu.busy_pct / 100.0).clamp(0.0, 1.0),
+            gpu.vendor.clone(),
+            gpu.driver.clone(),
+            theme.mem_violet,
+            theme,
+        );
+
+        let gauges = if vw >= 980.0 {
+            div()
+                .w_full()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .child(vram_card)
+                .child(power_card)
+                .child(temp_card)
+                .child(load_card)
+                .into_any_element()
+        } else {
+            div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(vram_card)
+                        .child(power_card),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .gap(px(8.0))
+                        .child(temp_card)
+                        .child(load_card),
+                )
+                .into_any_element()
+        };
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(t(lang, "显卡精密刻度仪", "GPU LED Telemetry Gauges")),
+                    )
+                    .child(Self::render_chip(
+                        compact_gpu_model(&gpu.name),
+                        theme.gpu_emerald,
+                        theme.gpu_emerald_fill,
+                    )),
+            )
+            .children(gpu.pcie_link.as_ref().map(|link| {
+                div()
+                    .font_family(mono_font)
+                    .text_size(px(11.0))
+                    .text_color(theme.text_muted)
+                    .child(link.clone())
+            }));
+
+        let stage = div()
+            .w_full()
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .child(gauges);
+
+        Some(
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border_subtle)
+                .pt(px(10.0))
+                .mt(px(8.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(header)
+                .child(stage)
+                .into_any_element(),
+        )
+    }
+
+    /// Embedded Disk Instrument — Bidirectional Read (left, amber) / Write (right, cyan) Mirror Bars.
+    fn render_embedded_disk_instrument(
+        &mut self,
+        snapshot: &SystemSnapshot,
+        theme: &ThemePalette,
+        lang: AppLanguage,
+        dt: f32,
+        animate_bars: bool,
+    ) -> Option<AnyElement> {
+        if snapshot.disks.is_empty() {
+            return None;
+        }
+        let mono_font = mono_font_family();
+        let track_bg = if theme.is_dark {
+            theme.surface_highest.opacity(0.45)
+        } else {
+            theme.pill_track_bg.opacity(0.75)
+        };
+
+        let mut rows = div().w_full().flex().flex_col().gap(px(8.0));
+        for disk in snapshot.disks.iter().take(4) {
+            let r_ratio = self.damp_bar(
+                &format!("disk:mirror:r:{}", disk.name),
+                perceptual_throughput_ratio(disk.read_bps, 512.0 * 1024.0 * 1024.0),
+                dt,
+                animate_bars,
+            );
+            let w_ratio = self.damp_bar(
+                &format!("disk:mirror:w:{}", disk.name),
+                perceptual_throughput_ratio(disk.write_bps, 512.0 * 1024.0 * 1024.0),
+                dt,
+                animate_bars,
+            );
+            let model_short = if disk.model.trim().is_empty() {
+                disk.kind.clone()
+            } else {
+                compact_disk_model(&disk.model, &disk.name)
+            };
+
+            rows = rows.child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(7.5))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .w(px(138.0))
+                            .flex_shrink_0()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .child(
+                                div()
+                                    .font_family(mono_font)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(disk.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(10.5))
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(model_short),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(7.0))
+                            .child(
+                                div()
+                                    .w(px(68.0))
+                                    .flex_shrink_0()
+                                    .text_right()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.disk_amber)
+                                    .whitespace_nowrap()
+                                    .child(format_bps(disk.read_bps)),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(9.0))
+                                    .rounded(px(4.5))
+                                    .bg(track_bg)
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_row()
+                                    .justify_end()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui_kit::relative(r_ratio.clamp(0.0, 1.0)))
+                                            .rounded(px(4.5))
+                                            .bg(theme.disk_amber),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(2.0))
+                                    .h(px(16.0))
+                                    .rounded(px(1.0))
+                                    .bg(theme.border_strong)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .h(px(9.0))
+                                    .rounded(px(4.5))
+                                    .bg(track_bg)
+                                    .overflow_hidden()
+                                    .flex()
+                                    .flex_row()
+                                    .justify_start()
+                                    .child(
+                                        div()
+                                            .h_full()
+                                            .w(gpui_kit::relative(w_ratio.clamp(0.0, 1.0)))
+                                            .rounded(px(4.5))
+                                            .bg(theme.net_cyan),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .w(px(68.0))
+                                    .flex_shrink_0()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.net_cyan)
+                                    .whitespace_nowrap()
+                                    .child(format_bps(disk.write_bps)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .children(disk.temp_celsius.map(|c| {
+                                div()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_secondary)
+                                    .whitespace_nowrap()
+                                    .child(format!("{c:.0}°C"))
+                            }))
+                            .child(Self::render_chip(
+                                format!("{:.0}%", disk.busy_pct),
+                                theme.text_secondary,
+                                theme.stage_bg,
+                            )),
+                    ),
+            );
+        }
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(t(
+                                lang,
+                                "双向读写镜像仪",
+                                "Bidirectional Read / Write Mirror",
+                            )),
+                    )
+                    .child(Self::render_chip(
+                        t(lang, "左 · 读取", "Left · READ").to_string(),
+                        theme.disk_amber,
+                        theme.disk_amber_fill,
+                    ))
+                    .child(Self::render_chip(
+                        t(lang, "右 · 写入", "Right · WRITE").to_string(),
+                        theme.net_cyan,
+                        theme.net_cyan_fill,
+                    )),
+            );
+
+        let stage = div()
+            .w_full()
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .child(rows);
+
+        Some(
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border_subtle)
+                .pt(px(10.0))
+                .mt(px(8.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(header)
+                .child(stage)
+                .into_any_element(),
+        )
+    }
+
+    /// Embedded Network Instrument — Full-Duplex RX / TX Spectrum with Peak Hold + Active NIC Capsules.
+    fn render_embedded_network_instrument(
+        &mut self,
+        snapshot: &SystemSnapshot,
+        theme: &ThemePalette,
+        lang: AppLanguage,
+        dt: f32,
+        animate_bars: bool,
+    ) -> Option<AnyElement> {
+        if snapshot.networks.is_empty() {
+            return None;
+        }
+        let mono_font = mono_font_family();
+        let total_rx: u64 = snapshot
+            .networks
+            .iter()
+            .filter(|n| !n.is_virtual)
+            .map(|n| n.rx_bps)
+            .sum();
+        let total_tx: u64 = snapshot
+            .networks
+            .iter()
+            .filter(|n| !n.is_virtual)
+            .map(|n| n.tx_bps)
+            .sum();
+
+        let rx_ratio = self.damp_bar(
+            "net:duplex:rx",
+            perceptual_throughput_ratio(total_rx, 125.0 * 1024.0 * 1024.0),
+            dt,
+            animate_bars,
+        );
+        let tx_ratio = self.damp_bar(
+            "net:duplex:tx",
+            perceptual_throughput_ratio(total_tx, 125.0 * 1024.0 * 1024.0),
+            dt,
+            animate_bars,
+        );
+        let rx_peak = self.update_peak_hold("net:duplex:rx", rx_ratio, dt);
+        let tx_peak = self.update_peak_hold("net:duplex:tx", tx_ratio, dt);
+
+        let track_bg = if theme.is_dark {
+            theme.surface_highest.opacity(0.45)
+        } else {
+            theme.pill_track_bg.opacity(0.75)
+        };
+
+        let make_duplex_row =
+            |label: &'static str, val_bps: u64, ratio: f32, peak: f32, color: Hsla| {
+                let show_peak = peak > ratio + 0.03 && peak > 0.06;
+                let mut bar = div()
+                    .relative()
+                    .flex_1()
+                    .h(px(12.0))
+                    .rounded(px(6.0))
+                    .bg(track_bg)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .h_full()
+                            .w(gpui_kit::relative(ratio.clamp(0.0, 1.0)))
+                            .rounded(px(6.0))
+                            .bg(color),
+                    );
+                if show_peak {
+                    bar = bar.child(
+                        div()
+                            .absolute()
+                            .top(px(1.0))
+                            .bottom(px(1.0))
+                            .left(gpui_kit::relative(peak.clamp(0.02, 0.98)))
+                            .w(px(2.5))
+                            .rounded(px(1.5))
+                            .bg(color),
+                    );
+                }
+
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .w(px(72.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(color)
+                                    .whitespace_nowrap()
+                                    .child(label),
+                            ),
+                    )
+                    .child(bar)
+                    .child(
+                        div()
+                            .w(px(82.0))
+                            .flex_shrink_0()
+                            .text_right()
+                            .font_family(mono_font)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(color)
+                            .whitespace_nowrap()
+                            .child(format_bps(val_bps)),
+                    )
+            };
+
+        let mut nic_strip = div()
+            .w_full()
+            .pt(px(8.0))
+            .border_t_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(8.0));
+
+        let physical_nics: Vec<_> = snapshot.networks.iter().filter(|n| !n.is_virtual).collect();
+        let shown_nics = if physical_nics.is_empty() {
+            snapshot.networks.iter().take(4).collect::<Vec<_>>()
+        } else {
+            physical_nics.into_iter().take(4).collect::<Vec<_>>()
+        };
+
+        for nic in shown_nics {
+            let dot_col = if nic.is_up {
+                theme.status_healthy
+            } else {
+                theme.text_muted
+            };
+            let mut detail_parts = Vec::new();
+            if let Some(spd) = nic.link_speed_mbps.filter(|&s| s > 0) {
+                detail_parts.push(Self::format_compact_link_speed(spd));
+            }
+            if let Some(ip) = nic.ipv4.as_deref().filter(|s| !s.is_empty()) {
+                detail_parts.push(ip.to_string());
+            }
+            let detail_txt = if detail_parts.is_empty() {
+                if nic.is_up {
+                    t(lang, "已连接", "UP").to_string()
+                } else {
+                    t(lang, "未连接", "DOWN").to_string()
+                }
+            } else {
+                detail_parts.join(" · ")
+            };
+
+            nic_strip = nic_strip.child(
+                div()
+                    .px(px(9.0))
+                    .py(px(4.5))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(dot_col))
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(nic.interface.clone()),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(10.5))
+                            .text_color(theme.text_muted)
+                            .child(detail_txt),
+                    ),
+            );
+        }
+
+        let header = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(t(lang, "全双工上下行频谱", "Full-Duplex RX / TX Spectrum")),
+                    )
+                    .child(Self::render_chip(
+                        t(lang, "含峰值保持", "Peak Hold").to_string(),
+                        theme.net_cyan,
+                        theme.net_cyan_fill,
+                    )),
+            );
+
+        let stage = div()
+            .w_full()
+            .px(px(12.0))
+            .py(px(10.0))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(make_duplex_row(
+                t(lang, "下行 RX", "RX Down"),
+                total_rx,
+                rx_ratio,
+                rx_peak,
+                theme.net_cyan,
+            ))
+            .child(make_duplex_row(
+                t(lang, "上行 TX", "TX Up"),
+                total_tx,
+                tx_ratio,
+                tx_peak,
+                theme.mem_violet,
+            ))
+            .child(nic_strip);
+
+        Some(
+            div()
+                .flex_shrink_0()
+                .border_t_1()
+                .border_color(theme.border_subtle)
+                .pt(px(10.0))
+                .mt(px(8.0))
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(header)
+                .child(stage)
+                .into_any_element(),
+        )
     }
 
     /// Right Companion Pane — CPU: Hardware Dossier + CCD Load + Scheduler Pressure + Top-6 Active Processes.
@@ -3626,38 +5151,56 @@ impl Render for PerformanceView {
         ];
 
         let lens_deck = if is_wide_lens {
-            div()
-                .h(px(density.top_card_height()))
-                .flex_shrink_0()
-                .flex()
-                .flex_row()
-                .gap(px(density.section_gap()))
-                .children(
-                    lens_items
-                        .into_iter()
-                        .enumerate()
-                        .map(|(i, c)| self.render_lens_card(i, c, &theme, density, None, cx)),
-                )
-                .into_any_element()
+            let mut dock =
+                div()
+                    .h(px(density.top_card_height().min(86.0)))
+                    .flex_shrink_0()
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.surface_container)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .children(lens_items.into_iter().enumerate().map(|(i, c)| {
+                        self.render_lens_card(i, c, &theme, density, None, i < 4, cx)
+                    }));
+            if !theme.is_dark {
+                dock = dock.shadow_xs();
+            }
+            dock.into_any_element()
         } else {
-            let stack_gap = density.section_gap();
             let mut iter = lens_items.into_iter().enumerate();
             let row1: Vec<AnyElement> = iter
                 .by_ref()
                 .take(3)
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(84.0), cx))
+                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(74.0), i < 2, cx))
                 .collect();
             let row2: Vec<AnyElement> = iter
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(84.0), cx))
+                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, Some(74.0), i < 4, cx))
                 .collect();
-            div()
+            let mut dock = div()
                 .flex_shrink_0()
+                .rounded(px(SHAPE_MD))
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .overflow_hidden()
                 .flex()
                 .flex_col()
-                .gap(px(stack_gap))
-                .child(div().flex().flex_row().gap(px(stack_gap)).children(row1))
-                .child(div().flex().flex_row().gap(px(stack_gap)).children(row2))
-                .into_any_element()
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .border_b_1()
+                        .border_color(theme.border_subtle)
+                        .children(row1),
+                )
+                .child(div().flex().flex_row().children(row2));
+            if !theme.is_dark {
+                dock = dock.shadow_xs();
+            }
+            dock.into_any_element()
         };
 
         // Left Pane Header Title & 4 Sculpted KPI Blocks per Metric
@@ -4268,8 +5811,8 @@ impl Render for PerformanceView {
             .child(x_mid_label)
             .child(x_end_label);
 
-        let embedded_cpu_matrix =
-            (self.metric == MetricKind::Cpu && !snapshot.cpu.cores.is_empty()).then(|| {
+        let embedded_instrument: Option<AnyElement> = match self.metric {
+            MetricKind::Cpu => (!snapshot.cpu.cores.is_empty()).then(|| {
                 self.render_embedded_cpu_matrix(
                     &snapshot,
                     &static_info,
@@ -4280,7 +5823,202 @@ impl Render for PerformanceView {
                     animate_bars,
                     cx,
                 )
-            });
+            }),
+            MetricKind::Memory => {
+                Some(self.render_embedded_memory_instrument(&snapshot, &static_info, &theme, lang))
+            }
+            MetricKind::Gpu => self.render_embedded_gpu_instrument(&snapshot, vw, &theme, lang),
+            MetricKind::Disk => {
+                self.render_embedded_disk_instrument(&snapshot, &theme, lang, dt, animate_bars)
+            }
+            MetricKind::Network => {
+                self.render_embedded_network_instrument(&snapshot, &theme, lang, dt, animate_bars)
+            }
+        };
+
+        let window_tag = match self.range {
+            TimeRange::Live60s => "60s",
+            TimeRange::Min15 => "15m",
+            TimeRange::Hour1 => "1h",
+            TimeRange::Hour24 => "24h",
+        };
+        let win_samples = &self.cached_raw_values;
+        let win_current = win_samples.last().copied();
+        let win_peak = win_samples.iter().copied().reduce(f32::max);
+        let win_avg = if win_samples.is_empty() {
+            None
+        } else {
+            Some(win_samples.iter().copied().sum::<f32>() / win_samples.len() as f32)
+        };
+        let format_window_stat = |val: Option<f32>| -> String {
+            match val {
+                Some(v) => match self.metric {
+                    MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => {
+                        format_pct(v.max(0.0))
+                    }
+                    MetricKind::Disk | MetricKind::Network => format_bps(v.max(0.0) as u64),
+                },
+                None => "—".to_string(),
+            }
+        };
+        let cur_str = format_window_stat(win_current);
+        let peak_str = format_window_stat(win_peak);
+        let avg_str = format_window_stat(win_avg);
+
+        let stat_val_w = match self.metric {
+            MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => 48.0_f32,
+            MetricKind::Disk | MetricKind::Network => 76.0_f32,
+        };
+
+        let live_stats_strip = div()
+            .flex_shrink_0()
+            .w_full()
+            .px(px(4.0))
+            .pb(px(8.0))
+            .mb(px(6.0))
+            .border_b_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .px(px(7.0))
+                    .py(px(2.5))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .flex_shrink_0()
+                    .child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .rounded_full()
+                            .bg(stroke_color)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_secondary)
+                            .whitespace_nowrap()
+                            .child(if lang.is_zh() {
+                                format!("窗口 · {window_tag}")
+                            } else {
+                                format!("WINDOW · {window_tag}")
+                            }),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(12.0))
+                    .min_w_0()
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "当前", "Current")),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(stat_val_w))
+                                    .text_right()
+                                    .font_family(mono_font)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(stroke_color)
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(cur_str)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(12.0))
+                            .bg(theme.border_subtle)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "峰值", "Peak")),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(stat_val_w))
+                                    .text_right()
+                                    .font_family(mono_font)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(peak_str)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(1.0))
+                            .h(px(12.0))
+                            .bg(theme.border_subtle)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_baseline()
+                            .gap(px(6.0))
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "均值", "Avg")),
+                            )
+                            .child(
+                                div()
+                                    .min_w(px(stat_val_w))
+                                    .text_right()
+                                    .font_family(mono_font)
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .whitespace_nowrap()
+                                    .child(SharedString::from(avg_str)),
+                            ),
+                    ),
+            );
 
         let mut osc_well = div()
             .id("performance-spline-surface")
@@ -4291,8 +6029,8 @@ impl Render for PerformanceView {
             .bg(theme.surface_lowest)
             .border_1()
             .border_color(theme.border_subtle)
-            .px(px(10.0))
-            .py(px(8.0))
+            .px(px(12.0))
+            .py(px(10.0))
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
                 let x_px: f32 = ev.position.x.into();
                 let next = pointer_x_to_ratio(&bounds_for_move, x_px);
@@ -4301,9 +6039,10 @@ impl Render for PerformanceView {
                     cx.notify();
                 }
             }))
+            .child(live_stats_strip)
             .child(chart_row)
             .child(x_axis_row)
-            .children(embedded_cpu_matrix);
+            .children(embedded_instrument);
 
         if is_desktop_dual {
             osc_well = osc_well.flex_1().min_h(px(180.0));
@@ -4333,6 +6072,8 @@ impl Render for PerformanceView {
 
         let mut left_pane = div()
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
             .rounded(px(SHAPE_LG))
             .p(px(16.0))
             .flex()
@@ -4410,6 +6151,9 @@ impl Render for PerformanceView {
             ));
         }
         left_pane = left_pane.child(kpi_row);
+        if !theme.is_dark {
+            left_pane = left_pane.shadow_xs();
+        }
 
         // Right Companion Pane content per active metric
         let companion_body = match self.metric {
@@ -4462,6 +6206,24 @@ impl Render for PerformanceView {
 
         if is_desktop_dual {
             let right_w = (vw * 0.36).clamp(420.0, 680.0);
+            let mut right_companion = div()
+                .id("perf-right-companion")
+                .w(px(right_w))
+                .flex_shrink_0()
+                .h_full()
+                .overflow_y_scroll()
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .rounded(px(SHAPE_LG))
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(div().pb(px(14.0)).child(companion_body));
+            if !theme.is_dark {
+                right_companion = right_companion.shadow_xs();
+            }
             div()
                 .size_full()
                 .pt(px(14.0))
@@ -4479,24 +6241,23 @@ impl Render for PerformanceView {
                         .flex_row()
                         .gap(px(14.0))
                         .child(left_pane.flex_1().min_w_0().h_full())
-                        .child(
-                            div()
-                                .id("perf-right-companion")
-                                .w(px(right_w))
-                                .flex_shrink_0()
-                                .h_full()
-                                .overflow_y_scroll()
-                                .bg(theme.surface_container)
-                                .rounded(px(SHAPE_LG))
-                                .p(px(16.0))
-                                .flex()
-                                .flex_col()
-                                .gap(px(12.0))
-                                .child(div().pb(px(14.0)).child(companion_body)),
-                        ),
+                        .child(right_companion),
                 )
                 .into_any_element()
         } else {
+            let mut stacked_companion = div()
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .rounded(px(SHAPE_LG))
+                .p(px(16.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(companion_body);
+            if !theme.is_dark {
+                stacked_companion = stacked_companion.shadow_xs();
+            }
             div()
                 .id("perf-scroll")
                 .size_full()
@@ -4509,18 +6270,7 @@ impl Render for PerformanceView {
                 .gap(px(14.0))
                 .child(lens_deck)
                 .child(left_pane)
-                .child(
-                    div().pb(px(14.0)).child(
-                        div()
-                            .bg(theme.surface_container)
-                            .rounded(px(SHAPE_LG))
-                            .p(px(16.0))
-                            .flex()
-                            .flex_col()
-                            .gap(px(12.0))
-                            .child(companion_body),
-                    ),
-                )
+                .child(div().pb(px(14.0)).child(stacked_companion))
                 .into_any_element()
         }
     }

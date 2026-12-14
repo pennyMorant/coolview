@@ -4,7 +4,7 @@ use coolview_app::{AppLanguage, BuildInfo, InstallKind, UpdateChannel, UpdateSta
 use coolview_view_logic::format_bytes;
 use gpui_kit::{
     Animation, AnimationExt, App, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, assets::IconName, div, hsla, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, assets::IconName, div, px,
 };
 
 use crate::i18n::t;
@@ -41,7 +41,9 @@ where
     let close_backdrop = on_close.clone();
     let close_btn = on_close;
     let hover_bg = theme.row_hover;
+    let border_subtle = theme.border_subtle;
     let border_strong = theme.border_strong;
+    let text_primary = theme.text_primary;
 
     let channel_badge = match channel {
         UpdateChannel::Stable => t(lang, "Stable 正式通道", "Stable Channel"),
@@ -146,7 +148,7 @@ where
                     div()
                         .id("btn-update-install-now")
                         .w_full()
-                        .py(px(8.0))
+                        .h(px(34.0))
                         .px(px(14.0))
                         .rounded_full()
                         .cursor_pointer()
@@ -157,21 +159,21 @@ where
                         })
                         .border_1()
                         .border_color(if can_auto {
-                            hsla(0.0, 0.0, 0.0, 0.0)
+                            theme.transparent
                         } else {
                             theme.border_subtle
                         })
                         .hover(move |s| {
                             if can_auto {
-                                s.opacity(0.88)
+                                s.opacity(0.90)
                             } else {
-                                s.opacity(0.88).border_color(border_strong)
+                                s.opacity(0.92).border_color(border_strong)
                             }
                         })
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(if can_auto {
-                            hsla(222.0 / 360.0, 0.45, 0.06, 1.0)
+                            theme.on_accent
                         } else {
                             theme.on_primary_container
                         })
@@ -295,14 +297,15 @@ where
                     div()
                         .id("btn-update-relaunch")
                         .w_full()
-                        .py(px(8.0))
+                        .h(px(34.0))
+                        .px(px(14.0))
                         .rounded_full()
                         .cursor_pointer()
                         .bg(theme.status_healthy)
-                        .hover(|s| s.opacity(0.88))
+                        .hover(|s| s.opacity(0.90))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(hsla(222.0 / 360.0, 0.45, 0.06, 1.0))
+                        .text_color(theme.on_accent)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -406,13 +409,14 @@ where
                     div()
                         .id("btn-update-recheck")
                         .w_full()
-                        .py(px(7.0))
+                        .h(px(34.0))
+                        .px(px(14.0))
                         .rounded_full()
                         .cursor_pointer()
                         .bg(theme.secondary_container)
                         .border_1()
                         .border_color(theme.border_subtle)
-                        .hover(move |s| s.opacity(0.88).border_color(border_strong))
+                        .hover(move |s| s.opacity(0.92).border_color(border_strong))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(theme.on_secondary_container)
@@ -442,13 +446,14 @@ where
                 div()
                     .id("btn-update-idle-check")
                     .w_full()
-                    .py(px(8.0))
+                    .h(px(34.0))
+                    .px(px(14.0))
                     .rounded_full()
                     .cursor_pointer()
                     .bg(theme.primary_container)
                     .border_1()
                     .border_color(theme.border_subtle)
-                    .hover(move |s| s.opacity(0.88).border_color(border_strong))
+                    .hover(move |s| s.opacity(0.92).border_color(border_strong))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.on_primary_container)
@@ -518,13 +523,14 @@ where
                             div()
                                 .id("btn-update-retry")
                                 .flex_1()
-                                .py(px(7.0))
+                                .h(px(34.0))
+                                .px(px(12.0))
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(theme.secondary_container)
                                 .border_1()
                                 .border_color(theme.border_subtle)
-                                .hover(move |s| s.opacity(0.88).border_color(border_strong))
+                                .hover(move |s| s.opacity(0.92).border_color(border_strong))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.on_secondary_container)
@@ -550,14 +556,18 @@ where
                         .child(
                             div()
                                 .id("btn-update-copy-err")
+                                .h(px(34.0))
                                 .px(px(12.0))
-                                .py(px(7.0))
                                 .rounded_full()
                                 .cursor_pointer()
                                 .bg(theme.surface_container)
                                 .border_1()
                                 .border_color(theme.border_subtle)
-                                .hover(move |s| s.bg(surface_high).border_color(border_strong))
+                                .hover(move |s| {
+                                    s.bg(surface_high)
+                                        .border_color(border_strong)
+                                        .text_color(text_primary)
+                                })
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
@@ -594,6 +604,7 @@ where
         .id("update-popover-backdrop")
         .absolute()
         .inset_0()
+        .bg(theme.transparent)
         .on_click(move |_ev, window, cx| close_backdrop(window, cx))
         .child(
             div()
@@ -604,7 +615,7 @@ where
                 .w(px(popover_w))
                 .max_h(px(popover_max_h))
                 .rounded(px(SHAPE_LG))
-                .bg(theme.surface_high)
+                .bg(theme.elevated_surface)
                 .border_1()
                 .border_color(theme.border_strong)
                 .shadow_lg()
@@ -625,53 +636,84 @@ where
                         .justify_between()
                         .child(
                             div()
+                                .flex_1()
+                                .min_w_0()
                                 .flex()
-                                .flex_col()
-                                .gap(px(2.0))
+                                .flex_row()
+                                .items_center()
+                                .gap(px(10.0))
                                 .child(
                                     div()
+                                        .flex_shrink_0()
+                                        .w(px(28.0))
+                                        .h(px(28.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(theme.primary_container)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
                                         .flex()
-                                        .flex_row()
                                         .items_center()
-                                        .gap(px(6.0))
-                                        .child(
-                                            div()
-                                                .text_size(px(14.0))
-                                                .font_weight(FontWeight::BOLD)
-                                                .text_color(theme.text_primary)
-                                                .child(t(lang, "软件更新中心", "Software Updates")),
-                                        )
-                                        .child(
-                                            div()
-                                                .px(px(7.0))
-                                                .py(px(1.5))
-                                                .rounded(px(SHAPE_SM))
-                                                .bg(theme.primary_container)
-                                                .font_family(mono_font_family())
-                                                .text_size(px(11.0))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(theme.on_primary_container)
-                                                .child(channel_badge),
-                                        ),
+                                        .justify_center()
+                                        .text_size(px(15.0))
+                                        .text_color(theme.on_primary_container)
+                                        .child(IconName::CircleArrowUp),
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font_family())
-                                        .text_size(px(11.5))
-                                        .text_color(theme.text_muted)
-                                        .child(if lang.is_zh() {
-                                            format!(
-                                                "当前 {} · {}",
-                                                build_info.display_badge(),
-                                                install_kind.label()
-                                            )
-                                        } else {
-                                            format!(
-                                                "Current {} · {}",
-                                                build_info.display_badge(),
-                                                install_kind.label()
-                                            )
-                                        }),
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(6.0))
+                                                .child(
+                                                    div()
+                                                        .text_size(px(14.0))
+                                                        .font_weight(FontWeight::BOLD)
+                                                        .text_color(theme.text_primary)
+                                                        .child(t(
+                                                            lang,
+                                                            "软件更新中心",
+                                                            "Software Updates",
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .px(px(7.0))
+                                                        .py(px(1.5))
+                                                        .rounded(px(SHAPE_SM))
+                                                        .bg(theme.primary_container)
+                                                        .font_family(mono_font_family())
+                                                        .text_size(px(11.0))
+                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_color(theme.on_primary_container)
+                                                        .child(channel_badge),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(mono_font_family())
+                                                .text_size(px(11.5))
+                                                .text_color(theme.text_muted)
+                                                .child(if lang.is_zh() {
+                                                    format!(
+                                                        "当前 {} · {}",
+                                                        build_info.display_badge(),
+                                                        install_kind.label()
+                                                    )
+                                                } else {
+                                                    format!(
+                                                        "Current {} · {}",
+                                                        build_info.display_badge(),
+                                                        install_kind.label()
+                                                    )
+                                                }),
+                                        ),
                                 ),
                         )
                         .child(
@@ -680,13 +722,19 @@ where
                                 .w(px(26.0))
                                 .h(px(26.0))
                                 .rounded_full()
+                                .border_1()
+                                .border_color(theme.transparent)
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .cursor_pointer()
                                 .text_size(px(13.5))
                                 .text_color(theme.text_secondary)
-                                .hover(move |s| s.bg(hover_bg))
+                                .hover(move |s| {
+                                    s.bg(hover_bg)
+                                        .border_color(border_subtle)
+                                        .text_color(text_primary)
+                                })
                                 .on_click(move |_ev, window, cx| close_btn(window, cx))
                                 .child(IconName::X),
                         ),
@@ -711,23 +759,38 @@ where
                         .flex_row()
                         .items_center()
                         .justify_between()
+                        .gap(px(8.0))
                         .text_size(px(11.5))
                         .text_color(theme.text_muted)
-                        .child(t(
+                        .child(div().flex_1().min_w_0().truncate().child(t(
                             lang,
                             "支持 Stable / Preview 双通道无缝切换",
                             "Switch seamlessly between Stable & Preview",
-                        ))
+                        )))
                         .child(
                             div()
                                 .id("update-popover-open-settings")
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(2.0))
                                 .cursor_pointer()
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.accent)
                                 .hover(|s| s.opacity(0.80))
                                 .on_click(move |_ev, window, cx| {
                                     action_settings(UpdatePopoverAction::OpenSettings, window, cx);
                                 })
-                                .child(t(lang, "通道设置 →", "Channel Settings →")),
+                                .child(t(lang, "通道设置", "Channel Settings"))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(13.0))
+                                        .child(IconName::ChevronRight),
+                                ),
                         ),
                 )
                 .with_animation(

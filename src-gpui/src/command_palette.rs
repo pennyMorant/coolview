@@ -232,17 +232,51 @@ where
     let modal_w = (viewport_w - 48.0).clamp(380.0, 560.0);
     let modal_max_h = (viewport_h - 96.0).max(280.0);
     let top_pad = (viewport_h * 0.12).clamp(28.0, 88.0);
+    let accent_focus_border = theme.focus_ring;
+    let is_empty = items.is_empty();
+
+    let render_kbd = |label: &'static str, bg: gpui_kit::Hsla| {
+        div()
+            .flex_shrink_0()
+            .h(px(20.0))
+            .min_w(px(20.0))
+            .px(px(6.0))
+            .rounded(px(SHAPE_XS))
+            .bg(bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .items_center()
+            .justify_center()
+            .font_family(mono_font_family())
+            .text_size(px(10.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(theme.text_secondary)
+            .child(label)
+    };
+
+    let render_icon_kbd = |icon: IconName, bg: gpui_kit::Hsla| {
+        div()
+            .flex_shrink_0()
+            .w(px(20.0))
+            .h(px(20.0))
+            .rounded(px(SHAPE_XS))
+            .bg(bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.5))
+            .text_color(theme.text_secondary)
+            .child(icon)
+    };
 
     div()
         .id("command-palette-backdrop")
         .absolute()
         .inset_0()
-        .bg(gpui_kit::hsla(
-            0.0,
-            0.0,
-            0.0,
-            if theme.is_dark { 0.54 } else { 0.36 },
-        ))
+        .bg(theme.scrim)
         .flex()
         .items_start()
         .justify_center()
@@ -255,10 +289,10 @@ where
                 .w(px(modal_w))
                 .max_h(px(modal_max_h))
                 .rounded(px(SHAPE_XL))
-                .bg(theme.surface_high)
+                .bg(theme.elevated_surface)
                 .border_1()
                 .border_color(theme.border_strong)
-                .shadow_lg()
+                .shadow_xl()
                 .p(px(16.0))
                 .flex()
                 .flex_col()
@@ -275,7 +309,7 @@ where
                         .rounded_full()
                         .bg(theme.surface_container)
                         .border_1()
-                        .border_color(theme.border_subtle)
+                        .border_color(accent_focus_border)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -288,7 +322,7 @@ where
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(14.5))
-                                .text_color(theme.text_muted)
+                                .text_color(theme.accent)
                                 .child(IconName::Search),
                         )
                         .child(
@@ -297,21 +331,7 @@ where
                                 .min_w_0()
                                 .child(Input::new(palette_input).appearance(false)),
                         )
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .px(px(6.0))
-                                .py(px(2.0))
-                                .rounded(px(SHAPE_XS))
-                                .bg(theme.surface_low)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .font_family(mono_font_family())
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_muted)
-                                .child("ESC"),
-                        ),
+                        .child(render_kbd("ESC", theme.elevated_surface)),
                 )
                 // Scrollable Command list
                 .child(
@@ -320,16 +340,16 @@ where
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .pb(px(6.0))
+                        .pb(px(if is_empty { 0.0 } else { 4.0 }))
                         .flex()
                         .flex_col()
                         .gap(px(4.0))
-                        .children(items.is_empty().then(|| {
+                        .children(is_empty.then(|| {
                             div()
                                 .id("command-palette-empty")
                                 .w_full()
-                                .py(px(28.0))
-                                .px(px(16.0))
+                                .py(px(32.0))
+                                .px(px(20.0))
                                 .flex()
                                 .flex_col()
                                 .items_center()
@@ -337,40 +357,71 @@ where
                                 .gap(px(8.0))
                                 .child(
                                     div()
-                                        .w(px(34.0))
-                                        .h(px(34.0))
-                                        .rounded_full()
+                                        .w(px(38.0))
+                                        .h(px(38.0))
+                                        .rounded(px(SHAPE_MD))
                                         .bg(theme.surface_container)
                                         .border_1()
                                         .border_color(theme.border_subtle)
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .text_size(px(16.0))
+                                        .text_size(px(17.0))
                                         .text_color(theme.text_muted)
                                         .child(IconName::Search),
                                 )
                                 .child(
                                     div()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.text_secondary)
+                                        .text_size(px(13.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_primary)
                                         .child(t(lang, "未找到匹配指令", "No matching commands")),
                                 )
+                                .child(
+                                    div()
+                                        .text_size(px(11.5))
+                                        .text_color(theme.text_muted)
+                                        .child(t(
+                                            lang,
+                                            "尝试输入页面名、命令关键词或 :端口",
+                                            "Try a page name, command keyword, or :port",
+                                        )),
+                                )
                         }))
-                        .children(items.into_iter().map(|item| {
+                        .children(items.into_iter().enumerate().map(|(idx, item)| {
+                            let is_primary_match = idx == 0;
                             let cmd = item.command.clone();
                             let on_select = on_select.clone();
-                            let hover_bg = theme.surface_highest;
+                            let hover_bg = if theme.is_dark {
+                                theme.surface_highest
+                            } else {
+                                theme.surface_container
+                            };
                             let hover_border = theme.border_subtle;
-                            let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
+                            let badge_hover_bg = theme.primary_container;
+                            let badge_hover_fg = theme.on_primary_container;
+                            let badge_hover_border = accent_focus_border;
+                            let accent = theme.accent;
+                            let transparent = theme.transparent;
                             div()
                                 .id(item.id)
+                                .group(item.id)
+                                .relative()
                                 .px(px(12.0))
+                                .pl(px(14.0))
                                 .py(px(9.0))
                                 .rounded(px(SHAPE_MD))
+                                .bg(if is_primary_match {
+                                    theme.row_selected
+                                } else {
+                                    transparent
+                                })
                                 .border_1()
-                                .border_color(transparent)
+                                .border_color(if is_primary_match {
+                                    theme.border_subtle
+                                } else {
+                                    transparent
+                                })
                                 .cursor_pointer()
                                 .hover(move |s| s.bg(hover_bg).border_color(hover_border))
                                 .flex()
@@ -383,18 +434,50 @@ where
                                 })
                                 .child(
                                     div()
+                                        .absolute()
+                                        .left(px(4.0))
+                                        .top(px(10.0))
+                                        .bottom(px(10.0))
+                                        .w(px(2.5))
+                                        .rounded_full()
+                                        .bg(if is_primary_match {
+                                            accent
+                                        } else {
+                                            transparent
+                                        })
+                                        .group_hover(item.id, move |s| s.bg(accent)),
+                                )
+                                .child(
+                                    div()
                                         .flex_shrink_0()
                                         .w(px(26.0))
                                         .h(px(26.0))
                                         .rounded(px(SHAPE_SM))
-                                        .bg(theme.surface_container)
+                                        .bg(if is_primary_match {
+                                            theme.primary_container
+                                        } else {
+                                            theme.surface_container
+                                        })
                                         .border_1()
-                                        .border_color(theme.border_subtle)
+                                        .border_color(if is_primary_match {
+                                            accent_focus_border
+                                        } else {
+                                            theme.border_subtle
+                                        })
+                                        .group_hover(item.id, move |s| {
+                                            s.bg(badge_hover_bg)
+                                                .border_color(badge_hover_border)
+                                                .text_color(badge_hover_fg)
+                                        })
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .text_size(px(14.0))
-                                        .text_color(theme.accent)
+                                        .text_color(if is_primary_match {
+                                            theme.on_primary_container
+                                        } else {
+                                            theme.accent
+                                        })
                                         .child(item.icon),
                                 )
                                 .child(
@@ -420,28 +503,14 @@ where
                                                 .child(item.subtitle),
                                         ),
                                 )
-                                .child(
-                                    div()
-                                        .flex_shrink_0()
-                                        .px(px(7.0))
-                                        .py(px(2.0))
-                                        .rounded(px(SHAPE_XS))
-                                        .bg(theme.surface_container)
-                                        .border_1()
-                                        .border_color(theme.border_subtle)
-                                        .font_family(mono_font_family())
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.text_secondary)
-                                        .child(item.shortcut),
-                                )
+                                .child(render_kbd(item.shortcut, theme.surface_container))
                         })),
                 )
                 // Subtle bottom keyboard-hint footer bar
                 .child(
                     div()
                         .flex_shrink_0()
-                        .pt(px(8.0))
+                        .pt(px(9.0))
                         .border_t_1()
                         .border_color(theme.border_subtle)
                         .flex()
@@ -462,22 +531,18 @@ where
                                         .flex()
                                         .flex_row()
                                         .items_center()
-                                        .gap(px(5.0))
+                                        .gap(px(4.0))
+                                        .child(render_icon_kbd(
+                                            IconName::ChevronUp,
+                                            theme.surface_container,
+                                        ))
+                                        .child(render_icon_kbd(
+                                            IconName::ChevronDown,
+                                            theme.surface_container,
+                                        ))
                                         .child(
-                                            div()
-                                                .px(px(5.5))
-                                                .py(px(1.5))
-                                                .rounded(px(SHAPE_XS))
-                                                .bg(theme.surface_container)
-                                                .border_1()
-                                                .border_color(theme.border_subtle)
-                                                .font_family(mono_font_family())
-                                                .text_size(px(11.0))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(theme.text_secondary)
-                                                .child("Enter"),
-                                        )
-                                        .child(t(lang, "执行选中", "Select")),
+                                            div().pl(px(1.0)).child(t(lang, "切换", "Navigate")),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -485,30 +550,20 @@ where
                                         .flex_row()
                                         .items_center()
                                         .gap(px(5.0))
-                                        .child(
-                                            div()
-                                                .px(px(5.5))
-                                                .py(px(1.5))
-                                                .rounded(px(SHAPE_XS))
-                                                .bg(theme.surface_container)
-                                                .border_1()
-                                                .border_color(theme.border_subtle)
-                                                .font_family(mono_font_family())
-                                                .text_size(px(11.0))
-                                                .font_weight(FontWeight::MEDIUM)
-                                                .text_color(theme.text_secondary)
-                                                .child("ESC"),
-                                        )
-                                        .child(t(lang, "关闭面板", "Close")),
+                                        .child(render_kbd("Enter", theme.surface_container))
+                                        .child(t(lang, "执行", "Select")),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(render_kbd("ESC", theme.surface_container))
+                                        .child(t(lang, "关闭", "Close")),
                                 ),
                         )
-                        .child(
-                            div()
-                                .font_family(mono_font_family())
-                                .text_size(px(11.0))
-                                .text_color(theme.text_muted)
-                                .child("Ctrl+K"),
-                        ),
+                        .child(render_kbd("Ctrl K", theme.surface_container)),
                 )
                 .with_animation(
                     "command-palette-entrance",

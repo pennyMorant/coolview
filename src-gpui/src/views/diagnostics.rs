@@ -78,7 +78,7 @@ impl DiagnosticsView {
             SocketProtocol::Tcp | SocketProtocol::Tcp6 => (theme.cpu_blue, theme.cpu_blue_fill),
             SocketProtocol::Udp | SocketProtocol::Udp6 => (theme.net_cyan, theme.net_cyan_fill),
         };
-        let border = gpui_kit::hsla(fg.h, fg.s, fg.l, if theme.is_dark { 0.26 } else { 0.22 });
+        let border = fg.opacity(if theme.is_dark { 0.18 } else { 0.15 });
         (fg, bg, border)
     }
 
@@ -105,7 +105,7 @@ impl DiagnosticsView {
         let hover_border = theme.border_subtle;
         let hover_border_strong = theme.border_strong;
         let text_primary = theme.text_primary;
-        let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
+        let transparent = theme.transparent;
         let current_proto = self.protocol_filter;
         let proto_chips = [
             (ProtocolFilter::All, t(lang, "全部", "All")),
@@ -167,16 +167,19 @@ impl DiagnosticsView {
                             let active = current_proto == pf;
                             let mut chip = div()
                                 .id(("diag-proto-chip", idx))
+                                .h(px(28.0))
                                 .px(px(10.0))
-                                .py(px(4.0))
                                 .rounded(px(SHAPE_SM))
                                 .border_1()
                                 .border_color(if active {
-                                    transparent
-                                } else {
                                     theme.border_subtle
+                                } else {
+                                    transparent
                                 })
                                 .cursor_pointer()
+                                .flex()
+                                .items_center()
+                                .justify_center()
                                 .text_size(px(12.0))
                                 .whitespace_nowrap()
                                 .font_weight(if active {
@@ -187,7 +190,7 @@ impl DiagnosticsView {
                                 .bg(if active {
                                     theme.secondary_container
                                 } else {
-                                    theme.surface_container
+                                    transparent
                                 })
                                 .text_color(if active {
                                     theme.on_secondary_container
@@ -202,7 +205,7 @@ impl DiagnosticsView {
                             if !active {
                                 chip = chip.hover(move |s| {
                                     s.bg(hover_bg)
-                                        .border_color(hover_border_strong)
+                                        .border_color(hover_border)
                                         .text_color(text_primary)
                                 });
                             }
@@ -216,8 +219,8 @@ impl DiagnosticsView {
         header = header.child(left_header).child(
             div()
                 .id("diag-refresh-sockets")
+                .h(px(28.0))
                 .px(px(12.0))
-                .py(px(5.0))
                 .rounded_full()
                 .bg(theme.secondary_container)
                 .border_1()
@@ -286,21 +289,21 @@ impl DiagnosticsView {
         col_header = col_header
             .child(
                 div()
-                    .w(px(84.0))
+                    .w(px(116.0))
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .child(t(lang, "状态", "State")),
             )
             .child(
                 div()
-                    .w(px(156.0))
+                    .w(px(172.0))
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .child(t(lang, "归属进程", "Process")),
             );
 
         let list_el = if sockets.is_empty() {
-            div()
+            let mut empty = div()
                 .id("sockets-scroll")
                 .flex_1()
                 .min_h_0()
@@ -339,7 +342,11 @@ impl DiagnosticsView {
                             "没有匹配的活跃网络套接字",
                             "No matching active network sockets",
                         )),
-                )
+                );
+            if !theme.is_dark {
+                empty = empty.shadow_xs();
+            }
+            empty
         } else {
             div()
                 .id("sockets-scroll")
@@ -352,14 +359,38 @@ impl DiagnosticsView {
                 .gap(px(2.0))
                 .children(sockets.into_iter().map(|sock| {
                     let is_listen = sock.state.eq_ignore_ascii_case("LISTEN");
-                    let (st_fg, st_bg) = if is_listen {
-                        (theme.status_healthy, theme.status_healthy_bg)
+                    let is_established = sock.state.eq_ignore_ascii_case("ESTABLISHED");
+                    let (st_fg, st_bg, st_dot, st_border) = if is_listen {
+                        (
+                            theme.status_healthy,
+                            theme.status_healthy_bg,
+                            theme.status_healthy,
+                            theme
+                                .status_healthy
+                                .opacity(if theme.is_dark { 0.20 } else { 0.16 }),
+                        )
+                    } else if is_established {
+                        (
+                            theme.cpu_blue,
+                            theme.cpu_blue_fill,
+                            theme.cpu_blue,
+                            theme
+                                .cpu_blue
+                                .opacity(if theme.is_dark { 0.20 } else { 0.16 }),
+                        )
                     } else {
-                        (theme.text_secondary, theme.surface_container)
+                        (
+                            theme.text_secondary,
+                            theme.surface_container,
+                            theme.text_muted,
+                            theme.border_subtle,
+                        )
                     };
                     let (proto_fg, proto_bg, proto_border) =
                         Self::protocol_style(sock.protocol, theme);
-                    let proc_name = sock.process_name.unwrap_or_else(|| "unknown".into());
+                    let proc_name = sock
+                        .process_name
+                        .unwrap_or_else(|| t(lang, "未知进程", "unknown").into());
                     let pid_label = sock
                         .pid
                         .map(|p| format!("PID {p}"))
@@ -367,47 +398,66 @@ impl DiagnosticsView {
 
                     let mono_font = mono_font_family();
                     let mut row = div()
-                        .h(px(35.0))
+                        .h(px(38.0))
                         .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
                         .px(px(12.0))
-                        .rounded(px(10.0))
+                        .rounded(px(SHAPE_SM))
                         .border_1()
                         .border_color(transparent)
                         .hover(move |s| s.bg(row_hover).border_color(hover_border))
                         .child(
-                            div().w(px(58.0)).flex_shrink_0().child(
-                                div()
-                                    .w(px(46.0))
-                                    .py(px(1.5))
-                                    .rounded(px(SHAPE_SM))
-                                    .bg(proto_bg)
-                                    .border_1()
-                                    .border_color(proto_border)
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .font_family(mono_font)
-                                    .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(proto_fg)
-                                    .whitespace_nowrap()
-                                    .child(Self::protocol_label(sock.protocol)),
-                            ),
+                            div()
+                                .w(px(58.0))
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .child(
+                                    div()
+                                        .w(px(46.0))
+                                        .h(px(20.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(proto_bg)
+                                        .border_1()
+                                        .border_color(proto_border)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .font_family(mono_font)
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(proto_fg)
+                                        .whitespace_nowrap()
+                                        .child(Self::protocol_label(sock.protocol)),
+                                ),
                         )
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .flex()
+                                .flex_row()
+                                .items_center()
                                 .font_family(mono_font)
                                 .text_size(px(12.5))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_primary)
-                                .truncate()
-                                .child(format!("{}:{}", sock.local_addr, sock.local_port)),
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_color(theme.text_secondary)
+                                        .truncate()
+                                        .child(SharedString::from(sock.local_addr)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_primary)
+                                        .whitespace_nowrap()
+                                        .child(format!(":{}", sock.local_port)),
+                                ),
                         );
 
                     if show_remote_col {
@@ -415,34 +465,72 @@ impl DiagnosticsView {
                             div()
                                 .flex_1()
                                 .min_w_0()
+                                .flex()
+                                .flex_row()
+                                .items_center()
                                 .font_family(mono_font)
                                 .text_size(px(12.5))
-                                .text_color(theme.text_secondary)
-                                .truncate()
-                                .child(format!("{}:{}", sock.remote_addr, sock.remote_port)),
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .text_color(theme.text_muted)
+                                        .truncate()
+                                        .child(SharedString::from(sock.remote_addr)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .text_color(theme.text_secondary)
+                                        .whitespace_nowrap()
+                                        .child(format!(":{}", sock.remote_port)),
+                                ),
                         );
                     }
 
                     row.child(
-                        div().w(px(84.0)).flex_shrink_0().child(
-                            div()
-                                .min_w_0()
-                                .max_w_full()
-                                .px(px(7.0))
-                                .py(px(1.5))
-                                .rounded(px(SHAPE_SM))
-                                .bg(st_bg)
-                                .font_family(mono_font)
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(st_fg)
-                                .truncate()
-                                .child(SharedString::from(sock.state)),
-                        ),
+                        div()
+                            .w(px(116.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .h(px(20.0))
+                                    .px(px(7.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(st_bg)
+                                    .border_1()
+                                    .border_color(st_border)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(st_dot),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .font_family(mono_font)
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(st_fg)
+                                            .truncate()
+                                            .child(SharedString::from(sock.state)),
+                                    ),
+                            ),
                     )
                     .child(
                         div()
-                            .w(px(156.0))
+                            .w(px(172.0))
                             .flex_shrink_0()
                             .flex()
                             .flex_row()
@@ -511,7 +599,7 @@ impl DiagnosticsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(3.5))
+            .gap(px(5.0))
             .child(
                 div()
                     .flex()
@@ -521,9 +609,17 @@ impl DiagnosticsView {
                     .text_size(px(12.0))
                     .child(
                         div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_secondary)
-                            .child(label),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_secondary)
+                                    .child(label),
+                            ),
                     )
                     .child(
                         div()
@@ -533,7 +629,7 @@ impl DiagnosticsView {
                             .child(reading),
                     ),
             )
-            .child(full_width_bar(bar_ratio, color, theme.surface_lowest, 4.0))
+            .child(full_width_bar(bar_ratio, color, theme.pill_track_bg, 6.0))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -552,16 +648,14 @@ impl DiagnosticsView {
         let hover_bg = theme.surface_high;
         let hover_border_strong = theme.border_strong;
         let text_primary = theme.text_primary;
-        let query_hover_bg = gpui_kit::hsla(
-            theme.accent.h,
-            theme.accent.s,
-            if theme.is_dark {
+        let query_hover_bg = Hsla {
+            l: if theme.is_dark {
                 (theme.accent.l + 0.06).min(1.0)
             } else {
                 (theme.accent.l - 0.06).max(0.0)
             },
-            theme.accent.a,
-        );
+            ..theme.accent
+        };
         let active_input = self.file_path_input.trim().to_string();
         let card_bg = if in_right_studio {
             theme.stage_bg
@@ -660,12 +754,14 @@ impl DiagnosticsView {
                         div()
                             .flex_1()
                             .min_w_0()
+                            .h(px(34.0))
                             .px(px(12.0))
-                            .py(px(6.5))
                             .rounded_full()
                             .bg(card_bg)
                             .border_1()
                             .border_color(theme.border_subtle)
+                            .flex()
+                            .items_center()
                             .font_family(mono_font_family())
                             .text_size(px(12.5))
                             .text_color(theme.text_primary)
@@ -689,20 +785,19 @@ impl DiagnosticsView {
                     .child(
                         div()
                             .id("diag-query-locks")
+                            .h(px(34.0))
                             .px(px(14.0))
-                            .py(px(6.5))
                             .rounded_full()
                             .bg(theme.accent)
                             .border_1()
                             .border_color(theme.accent)
                             .cursor_pointer()
+                            .flex()
+                            .items_center()
+                            .justify_center()
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if theme.is_dark {
-                                theme.surface_lowest
-                            } else {
-                                gpui_kit::hsla(0.0, 0.0, 1.0, 1.0)
-                            })
+                            .text_color(theme.on_accent)
                             .whitespace_nowrap()
                             .hover(move |s| s.bg(query_hover_bg).border_color(query_hover_bg))
                             .on_click(cx.listener(|this, _, _, cx| {
@@ -766,7 +861,7 @@ impl DiagnosticsView {
             ));
 
         let locks_list = if locks.is_empty() {
-            div()
+            let mut dropzone = div()
                 .id("file-locks-scroll")
                 .flex_1()
                 .min_h_0()
@@ -778,31 +873,55 @@ impl DiagnosticsView {
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap(px(8.0))
+                .gap(px(10.0))
                 .p(px(density.card_pad()))
-                .child(
+                .child({
+                    let ring_bg = theme
+                        .accent
+                        .opacity(if theme.is_dark { 0.08 } else { 0.06 });
+                    let ring_border = theme
+                        .accent
+                        .opacity(if theme.is_dark { 0.22 } else { 0.16 });
+                    let badge_border =
+                        theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.30 } else { 0.22 });
                     div()
-                        .w(px(36.0))
-                        .h(px(36.0))
+                        .w(px(48.0))
+                        .h(px(48.0))
                         .rounded_full()
-                        .bg(theme.surface_high)
+                        .bg(ring_bg)
                         .border_1()
-                        .border_color(theme.border_subtle)
+                        .border_color(ring_border)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .text_size(px(16.0))
-                        .text_color(theme.accent)
-                        .child(IconName::HardDrive),
-                )
+                        .child(
+                            div()
+                                .w(px(36.0))
+                                .h(px(36.0))
+                                .rounded_full()
+                                .bg(theme.primary_container)
+                                .border_1()
+                                .border_color(badge_border)
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(16.0))
+                                .text_color(theme.accent)
+                                .child(IconName::HardDrive),
+                        )
+                })
                 .child(
                     div()
+                        .max_w(px(280.0))
                         .flex()
                         .flex_col()
                         .items_center()
-                        .gap(px(3.0))
+                        .gap(px(4.0))
                         .child(
                             div()
+                                .text_center()
                                 .text_size(px(13.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
@@ -814,6 +933,7 @@ impl DiagnosticsView {
                         )
                         .child(
                             div()
+                                .text_center()
                                 .text_size(px(12.0))
                                 .text_color(theme.text_muted)
                                 .child(t(
@@ -822,7 +942,11 @@ impl DiagnosticsView {
                                     "Or click a quick path above to find locking processes",
                                 )),
                         ),
-                )
+                );
+            if !theme.is_dark {
+                dropzone = dropzone.shadow_xs();
+            }
+            dropzone
         } else {
             div()
                 .id("file-locks-scroll")
@@ -834,7 +958,7 @@ impl DiagnosticsView {
                 .flex_col()
                 .gap(px(6.0))
                 .children(locks.into_iter().map(|lock| {
-                    div()
+                    let mut card = div()
                         .p(px(density.card_pad()))
                         .rounded(px(SHAPE_MD))
                         .bg(card_bg)
@@ -891,6 +1015,14 @@ impl DiagnosticsView {
                                         .py(px(1.5))
                                         .rounded(px(SHAPE_SM))
                                         .bg(theme.warn_container)
+                                        .border_1()
+                                        .border_color(
+                                            theme.status_warning.opacity(if theme.is_dark {
+                                                0.22
+                                            } else {
+                                                0.18
+                                            }),
+                                        )
                                         .text_size(px(11.5))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.status_warning)
@@ -906,7 +1038,11 @@ impl DiagnosticsView {
                                 .text_color(theme.text_muted)
                                 .truncate()
                                 .child(format!("{} · {}", lock.fd_or_map, lock.matched_path)),
-                        )
+                        );
+                    if !theme.is_dark {
+                        card = card.shadow_xs();
+                    }
+                    card
                 }))
         };
 
@@ -919,7 +1055,7 @@ impl DiagnosticsView {
             .max(psi.io_some_avg10);
         let (psi_status, psi_fg, psi_bg) = theme.psi_health(max_psi, lang);
 
-        let psi_card = div()
+        let mut psi_card = div()
             .flex_shrink_0()
             .p(px(density.card_pad()))
             .rounded(px(SHAPE_MD))
@@ -968,6 +1104,8 @@ impl DiagnosticsView {
                             .py(px(1.5))
                             .rounded(px(SHAPE_SM))
                             .bg(psi_bg)
+                            .border_1()
+                            .border_color(psi_fg.opacity(if theme.is_dark { 0.22 } else { 0.18 }))
                             .text_size(px(11.5))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(psi_fg)
@@ -996,6 +1134,9 @@ impl DiagnosticsView {
                 theme.disk_amber,
                 theme,
             ));
+        if !theme.is_dark {
+            psi_card = psi_card.shadow_xs();
+        }
 
         studio.child(locks_section).child(psi_card)
     }
@@ -1078,6 +1219,7 @@ impl Render for DiagnosticsView {
             let tabs = [
                 (
                     DiagnosticsTab::Sockets,
+                    IconName::Network,
                     format!(
                         "{} ({})",
                         t(lang, "活跃端口", "Active Ports"),
@@ -1086,67 +1228,93 @@ impl Render for DiagnosticsView {
                 ),
                 (
                     DiagnosticsTab::FileLocks,
-                    t(lang, "文件锁定位", "File Locks").to_string(),
+                    IconName::Shield,
+                    format!("{} ({})", t(lang, "文件锁定位", "File Locks"), locks.len()),
                 ),
             ];
             let active_tab = self.active_tab;
             let hover_bg = theme.row_hover;
             let text_primary = theme.text_primary;
-            let transparent = gpui_kit::hsla(0.0, 0.0, 0.0, 0.0);
+            let transparent = theme.transparent;
 
-            let top_segmented = div().flex().flex_row().items_center().child(
+            let top_segmented =
                 div()
+                    .flex_shrink_0()
                     .flex()
                     .flex_row()
                     .items_center()
-                    .p(px(2.0))
-                    .gap(px(2.0))
-                    .rounded_full()
-                    .bg(theme.surface_lowest)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .children(tabs.into_iter().enumerate().map(|(idx, (tab, label))| {
-                        let active = active_tab == tab;
-                        let mut seg = div()
-                            .id(("diag-tab", idx))
-                            .px(px(13.0))
-                            .py(px(4.5))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .p(px(3.0))
+                            .gap(px(2.0))
                             .rounded_full()
+                            .bg(theme.surface_low)
                             .border_1()
-                            .border_color(if active {
-                                theme.border_subtle
-                            } else {
-                                transparent
-                            })
-                            .cursor_pointer()
-                            .text_size(px(12.5))
-                            .whitespace_nowrap()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .bg(if active {
-                                theme.secondary_container
-                            } else {
-                                transparent
-                            })
-                            .text_color(if active {
-                                theme.on_secondary_container
-                            } else {
-                                theme.text_secondary
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.active_tab = tab;
-                                cx.notify();
-                            }));
+                            .border_color(theme.border_subtle)
+                            .children(tabs.into_iter().enumerate().map(
+                                |(idx, (tab, icon, label))| {
+                                    let active = active_tab == tab;
+                                    let mut seg = div()
+                                        .id(("diag-tab", idx))
+                                        .h(px(30.0))
+                                        .px(px(12.0))
+                                        .rounded_full()
+                                        .border_1()
+                                        .border_color(if active {
+                                            theme.border_subtle
+                                        } else {
+                                            transparent
+                                        })
+                                        .cursor_pointer()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.5))
+                                        .text_size(px(12.5))
+                                        .whitespace_nowrap()
+                                        .font_weight(if active {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .bg(if active {
+                                            theme.secondary_container
+                                        } else {
+                                            transparent
+                                        })
+                                        .text_color(if active {
+                                            theme.on_secondary_container
+                                        } else {
+                                            theme.text_secondary
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.active_tab = tab;
+                                            cx.notify();
+                                        }));
 
-                        if !active {
-                            seg = seg.hover(move |s| s.bg(hover_bg).text_color(text_primary));
-                        }
-                        seg.child(label)
-                    })),
-            );
+                                    if active && !theme.is_dark {
+                                        seg = seg.shadow_xs();
+                                    }
+                                    if !active {
+                                        seg = seg.hover(move |s| {
+                                            s.bg(hover_bg).text_color(text_primary)
+                                        });
+                                    }
+                                    seg.child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.0))
+                                            .child(icon),
+                                    )
+                                    .child(label)
+                                },
+                            )),
+                    );
 
             let body = match active_tab {
                 DiagnosticsTab::Sockets => div()
