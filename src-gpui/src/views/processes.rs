@@ -489,7 +489,6 @@ impl ProcessesView {
         ch: HorizonChannel,
         has_right_divider: bool,
         card_h: f32,
-        spark_h: f32,
         value_sz: f32,
         pad_x: f32,
         pad_y: f32,
@@ -513,38 +512,11 @@ impl ProcessesView {
         } else {
             theme.text_primary
         };
-        let icon_color = if is_placeholder {
-            theme.text_muted.opacity(0.60)
-        } else {
-            theme
-                .text_muted
-                .opacity(if theme.is_dark { 0.78 } else { 0.72 })
-        };
-        let spark_stroke = ch.color.opacity(if is_placeholder {
-            0.16
-        } else if theme.is_dark {
-            0.42
-        } else {
-            0.46
-        });
-        let spark_fill = ch.color.opacity(if is_placeholder {
-            0.03
-        } else if theme.is_dark {
-            0.09
-        } else {
-            0.08
-        });
-        let metric_icon = match ch.metric {
-            MetricKind::Cpu => IconName::Cpu,
-            MetricKind::Memory => IconName::Layers,
-            MetricKind::Gpu => IconName::Monitor,
-            MetricKind::Disk => IconName::HardDrive,
-            MetricKind::Network => IconName::Network,
-        };
+        let spark_stroke = ch.color.opacity(if theme.is_dark { 0.85 } else { 0.88 });
+        let spark_fill = ch.color.opacity(if theme.is_dark { 0.16 } else { 0.14 });
 
         let mut cell = div()
             .id(("lumen-horizon-seg", idx))
-            .relative()
             .flex_1()
             .min_w_0()
             .h(px(card_h))
@@ -566,109 +538,98 @@ impl ProcessesView {
             cell = cell.border_r_1().border_color(theme.border_subtle);
         }
 
-        cell.child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(spark_h))
-                .overflow_hidden()
-                .child(mini_sparkline(
-                    ch.spark,
-                    ch.max_val,
-                    spark_stroke,
-                    spark_fill,
-                    spark_h,
-                )),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(6.0))
-                        .child(
-                            div()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .flex_shrink_0()
-                                .rounded_full()
-                                .bg(dot_color),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .overflow_hidden()
-                                .whitespace_nowrap()
-                                .text_size(px(11.5))
-                                .line_height(relative(1.2))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.text_secondary)
-                                .truncate()
-                                .child(SharedString::from(ch.label)),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(12.0))
-                        .line_height(relative(1.0))
-                        .text_color(icon_color)
-                        .child(metric_icon),
-                ),
-        )
-        .child(
-            div()
-                .relative()
-                .w_full()
-                .min_w_0()
-                .flex()
-                .flex_row()
-                .items_baseline()
-                .justify_between()
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .font_family(mono_font_family())
-                        .text_size(px(value_sz))
-                        .line_height(relative(1.1))
-                        .font_weight(FontWeight::BOLD)
-                        .text_color(value_color)
-                        .whitespace_nowrap()
-                        .child(SharedString::from(ch.value)),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .font_family(mono_font_family())
-                        .text_size(px(11.0))
-                        .line_height(relative(1.2))
-                        .text_color(theme.text_muted)
-                        .truncate()
-                        .child(SharedString::from(ch.sub)),
-                ),
-        )
-        .into_any_element()
+        let mut top_row = div()
+            .w_full()
+            .min_w_0()
+            .h(px(18.0))
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .w(px(6.0))
+                            .h(px(6.0))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(dot_color),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_size(px(11.5))
+                            .line_height(relative(1.2))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .truncate()
+                            .child(SharedString::from(ch.label)),
+                    ),
+            );
+
+        if !is_placeholder {
+            top_row = top_row.child(
+                div()
+                    .w(px(48.0))
+                    .h(px(18.0))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(mini_sparkline(
+                        ch.spark,
+                        ch.max_val,
+                        spark_stroke,
+                        spark_fill,
+                        18.0,
+                    )),
+            );
+        }
+
+        cell.child(top_row)
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex()
+                    .flex_row()
+                    .items_baseline()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_family(mono_font_family())
+                            .text_size(px(value_sz))
+                            .line_height(relative(1.1))
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(value_color)
+                            .whitespace_nowrap()
+                            .child(SharedString::from(ch.value)),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .font_family(mono_font_family())
+                            .text_size(px(11.0))
+                            .line_height(relative(1.2))
+                            .text_color(theme.text_muted)
+                            .truncate()
+                            .child(SharedString::from(ch.sub)),
+                    ),
+            )
+            .into_any_element()
     }
 
     fn render_lumen_horizon(
@@ -883,28 +844,28 @@ impl ProcessesView {
         };
 
         if vw >= 1220.0 {
-            let (card_h, spark_h, value_sz, pad_x) = match density {
-                UiDensity::Spacious => (84.0_f32, 28.0_f32, 22.0_f32, 16.0_f32),
-                UiDensity::Standard => (82.0_f32, 26.0_f32, 21.0_f32, 14.0_f32),
-                UiDensity::Compact => (78.0_f32, 24.0_f32, 20.0_f32, 12.0_f32),
+            let (card_h, value_sz, pad_x) = match density {
+                UiDensity::Spacious => (78.0_f32, 21.0_f32, 16.0_f32),
+                UiDensity::Standard => (76.0_f32, 20.0_f32, 14.0_f32),
+                UiDensity::Compact => (74.0_f32, 19.0_f32, 12.0_f32),
             };
-            let pad_y = 11.0_f32;
+            let pad_y = 10.0_f32;
             outer.child(
                 make_dock()
                     .child(self.render_horizon_card(
-                        0, cpu_ch, true, card_h, spark_h, value_sz, pad_x, pad_y, theme, cx,
+                        0, cpu_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
                     ))
                     .child(self.render_horizon_card(
-                        1, mem_ch, true, card_h, spark_h, value_sz, pad_x, pad_y, theme, cx,
+                        1, mem_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
                     ))
                     .child(self.render_horizon_card(
-                        2, gpu_ch, true, card_h, spark_h, value_sz, pad_x, pad_y, theme, cx,
+                        2, gpu_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
                     ))
                     .child(self.render_horizon_card(
-                        3, disk_ch, true, card_h, spark_h, value_sz, pad_x, pad_y, theme, cx,
+                        3, disk_ch, true, card_h, value_sz, pad_x, pad_y, theme, cx,
                     ))
                     .child(self.render_horizon_card(
-                        4, net_ch, false, card_h, spark_h, value_sz, pad_x, pad_y, theme, cx,
+                        4, net_ch, false, card_h, value_sz, pad_x, pad_y, theme, cx,
                     )),
             )
         } else if vw >= 900.0 {
@@ -912,22 +873,22 @@ impl ProcessesView {
                 .child(
                     make_dock()
                         .child(self.render_horizon_card(
-                            0, cpu_ch, true, 74.0, 22.0, 19.0, 12.0, 10.0, theme, cx,
+                            0, cpu_ch, true, 74.0, 19.0, 12.0, 10.0, theme, cx,
                         ))
                         .child(self.render_horizon_card(
-                            1, mem_ch, true, 74.0, 22.0, 19.0, 12.0, 10.0, theme, cx,
+                            1, mem_ch, true, 74.0, 19.0, 12.0, 10.0, theme, cx,
                         ))
                         .child(self.render_horizon_card(
-                            2, gpu_ch, false, 74.0, 22.0, 19.0, 12.0, 10.0, theme, cx,
+                            2, gpu_ch, false, 74.0, 19.0, 12.0, 10.0, theme, cx,
                         )),
                 )
                 .child(
                     make_dock()
                         .child(self.render_horizon_card(
-                            3, disk_ch, true, 72.0, 20.0, 18.5, 12.0, 10.0, theme, cx,
+                            3, disk_ch, true, 74.0, 18.5, 12.0, 10.0, theme, cx,
                         ))
                         .child(self.render_horizon_card(
-                            4, net_ch, false, 72.0, 20.0, 18.5, 12.0, 10.0, theme, cx,
+                            4, net_ch, false, 74.0, 18.5, 12.0, 10.0, theme, cx,
                         )),
                 )
         } else {
@@ -1008,13 +969,13 @@ impl ProcessesView {
                 .child(
                     make_dock()
                         .child(self.render_horizon_card(
-                            0, cpu_ch, true, 72.0, 20.0, 18.0, 11.0, 9.0, theme, cx,
+                            0, cpu_ch, true, 74.0, 18.0, 11.0, 10.0, theme, cx,
                         ))
                         .child(self.render_horizon_card(
-                            1, mem_ch, true, 72.0, 20.0, 18.0, 11.0, 9.0, theme, cx,
+                            1, mem_ch, true, 74.0, 18.0, 11.0, 10.0, theme, cx,
                         ))
                         .child(self.render_horizon_card(
-                            2, gpu_ch, false, 72.0, 20.0, 18.0, 11.0, 9.0, theme, cx,
+                            2, gpu_ch, false, 74.0, 18.0, 11.0, 10.0, theme, cx,
                         )),
                 )
                 .child(
