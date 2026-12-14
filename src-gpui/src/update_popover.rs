@@ -8,7 +8,7 @@ use gpui_kit::{
 };
 
 use crate::i18n::t;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, mono_font_family};
+use crate::theme::{SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family};
 use crate::widgets::anim::cubic_ease_out;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -121,7 +121,7 @@ where
                                         .flex_shrink_0()
                                         .px(px(7.0))
                                         .py(px(2.0))
-                                        .rounded(px(SHAPE_SM))
+                                        .rounded(px(SHAPE_XS))
                                         .bg(theme.status_healthy_bg)
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::MEDIUM)
@@ -150,7 +150,7 @@ where
                         .w_full()
                         .h(px(34.0))
                         .px(px(14.0))
-                        .rounded_full()
+                        .rounded(px(SHAPE_SM))
                         .cursor_pointer()
                         .bg(if can_auto {
                             theme.accent
@@ -299,7 +299,7 @@ where
                         .w_full()
                         .h(px(34.0))
                         .px(px(14.0))
-                        .rounded_full()
+                        .rounded(px(SHAPE_SM))
                         .cursor_pointer()
                         .bg(theme.status_healthy)
                         .hover(|s| s.opacity(0.90))
@@ -411,7 +411,7 @@ where
                         .w_full()
                         .h(px(34.0))
                         .px(px(14.0))
-                        .rounded_full()
+                        .rounded(px(SHAPE_SM))
                         .cursor_pointer()
                         .bg(theme.secondary_container)
                         .border_1()
@@ -448,7 +448,7 @@ where
                     .w_full()
                     .h(px(34.0))
                     .px(px(14.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .cursor_pointer()
                     .bg(theme.primary_container)
                     .border_1()
@@ -525,7 +525,7 @@ where
                                 .flex_1()
                                 .h(px(34.0))
                                 .px(px(12.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .cursor_pointer()
                                 .bg(theme.secondary_container)
                                 .border_1()
@@ -558,7 +558,7 @@ where
                                 .id("btn-update-copy-err")
                                 .h(px(34.0))
                                 .px(px(12.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .cursor_pointer()
                                 .bg(theme.surface_container)
                                 .border_1()
@@ -614,10 +614,10 @@ where
                 .right(px(16.0))
                 .w(px(popover_w))
                 .max_h(px(popover_max_h))
-                .rounded(px(SHAPE_LG))
-                .bg(theme.elevated_surface)
+                .rounded(px(SHAPE_SHEET))
+                .bg(theme.glass_sidebar_bg)
                 .border_1()
-                .border_color(theme.border_strong)
+                .border_color(theme.glass_outer_edge)
                 .shadow_lg()
                 .p(px(14.0))
                 .flex()
@@ -686,7 +686,7 @@ where
                                                     div()
                                                         .px(px(7.0))
                                                         .py(px(1.5))
-                                                        .rounded(px(SHAPE_SM))
+                                                        .rounded(px(SHAPE_XS))
                                                         .bg(theme.primary_container)
                                                         .font_family(mono_font_family())
                                                         .text_size(px(11.0))
@@ -721,7 +721,7 @@ where
                                 .id("update-popover-close")
                                 .w(px(26.0))
                                 .h(px(26.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .border_1()
                                 .border_color(theme.transparent)
                                 .flex()

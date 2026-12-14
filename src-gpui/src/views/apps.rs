@@ -20,7 +20,10 @@ use crate::app_icons::resolve_process_icon;
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
 use crate::theme::{
-    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XL, ThemePalette, UiDensity, mono_font_family,
+    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XL, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
+};
+use crate::widgets::macos_chrome::{
+    content_stage_sheet, floating_glass_sidebar, sidebar_nav_row, sidebar_section_title,
 };
 
 /// Top-level sub-tabs for the App Center & Environment Manager.
@@ -87,6 +90,9 @@ pub struct AppsView {
     selected_market_app: Option<MarketApp>,
     selected_method_idx: usize,
 
+    // EnvSetup state
+    env_category: Option<EnvCategory>,
+
     // Installed / Uninstaller state
     source_filter: AppSourceFilter,
     sort_by_size: bool,
@@ -119,6 +125,7 @@ impl AppsView {
             market_category: None,
             selected_market_app: None,
             selected_method_idx: 0,
+            env_category: None,
             source_filter: AppSourceFilter::All,
             sort_by_size: true,
             selected_id: None,
@@ -648,7 +655,370 @@ impl AppsView {
     }
 
     // -------------------------------------------------------------------------
-    // Top MD3 Segmented Sub-Tab Bar
+    // macOS 27 Floating Liquid Glass Left Secondary Sidebar
+    // -------------------------------------------------------------------------
+
+    fn market_category_icon(cat: MarketCategory) -> IconName {
+        match cat {
+            MarketCategory::AiAgents => IconName::Bot,
+            MarketCategory::DevTools => IconName::Terminal,
+            MarketCategory::BrowsersNet => IconName::Network,
+            MarketCategory::Social => IconName::Activity,
+            MarketCategory::Productivity => IconName::Zap,
+            MarketCategory::MediaCreative => IconName::Palette,
+            MarketCategory::Gaming => IconName::Play,
+            MarketCategory::SystemUtils => IconName::Settings,
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_glass_sidebar(
+        &self,
+        caps: Option<&HostCapabilities>,
+        env_ready: usize,
+        env_total: usize,
+        installed_count: usize,
+        running_tasks: usize,
+        failed_tasks: usize,
+        total_tasks: usize,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let active_tab = self.active_tab;
+
+        let env_badge = if env_total > 0 {
+            Some((
+                format!("{env_ready}/{env_total}"),
+                theme.text_secondary,
+                theme.surface_high,
+            ))
+        } else {
+            None
+        };
+
+        let installed_badge = Some((
+            installed_count.to_string(),
+            theme.text_secondary,
+            theme.surface_high,
+        ));
+
+        let tasks_badge = if running_tasks > 0 {
+            Some((
+                format!("{running_tasks}/{total_tasks}"),
+                theme.accent,
+                theme.cpu_blue_fill,
+            ))
+        } else if total_tasks > 0 {
+            Some((
+                total_tasks.to_string(),
+                theme.text_secondary,
+                theme.surface_high,
+            ))
+        } else {
+            None
+        };
+
+        let mut inner = div()
+            .id("apps-sidebar-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.5))
+            // Section 1: App Center primary sections
+            .child(sidebar_section_title(
+                t(lang, "应用中心", "App Center"),
+                theme,
+            ))
+            .child(
+                sidebar_nav_row(
+                    "apps-sb-tab-discover",
+                    IconName::Package,
+                    t(lang, "探索商店", "Discover"),
+                    None,
+                    active_tab == AppCenterTab::Discover,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.active_tab != AppCenterTab::Discover {
+                        this.active_tab = AppCenterTab::Discover;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                sidebar_nav_row(
+                    "apps-sb-tab-env",
+                    IconName::Terminal,
+                    t(lang, "基础与环境", "Env Setup"),
+                    env_badge,
+                    active_tab == AppCenterTab::EnvSetup,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.active_tab != AppCenterTab::EnvSetup {
+                        this.active_tab = AppCenterTab::EnvSetup;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                sidebar_nav_row(
+                    "apps-sb-tab-installed",
+                    IconName::Box,
+                    t(lang, "已安装", "Installed"),
+                    installed_badge,
+                    active_tab == AppCenterTab::Installed,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.active_tab != AppCenterTab::Installed {
+                        this.active_tab = AppCenterTab::Installed;
+                        cx.notify();
+                    }
+                })),
+            )
+            .child(
+                sidebar_nav_row(
+                    "apps-sb-tab-tasks",
+                    IconName::Activity,
+                    t(lang, "任务与日志", "Tasks"),
+                    tasks_badge,
+                    active_tab == AppCenterTab::Tasks,
+                    theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    if this.active_tab != AppCenterTab::Tasks {
+                        this.active_tab = AppCenterTab::Tasks;
+                        cx.notify();
+                    }
+                })),
+            )
+            // Subtle divider before Section 2
+            .child(
+                div()
+                    .h(px(1.0))
+                    .mx(px(6.0))
+                    .my(px(6.0))
+                    .bg(theme.border_subtle),
+            );
+
+        // Section 2: Dynamic contextual sub-categories
+        match active_tab {
+            AppCenterTab::Discover => {
+                inner = inner
+                    .child(sidebar_section_title(
+                        t(lang, "应用分类", "Categories"),
+                        theme,
+                    ))
+                    .child(
+                        sidebar_nav_row(
+                            "apps-sb-cat-all",
+                            IconName::Layers,
+                            t(lang, "全部应用", "All Apps"),
+                            None,
+                            self.market_category.is_none(),
+                            theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.market_category = None;
+                            cx.notify();
+                        })),
+                    );
+                for (idx, cat) in MarketCategory::ALL.into_iter().enumerate() {
+                    let active = self.market_category == Some(cat);
+                    inner = inner.child(
+                        sidebar_nav_row(
+                            ("apps-sb-cat", idx),
+                            Self::market_category_icon(cat),
+                            cat.label(lang.is_zh()),
+                            None,
+                            active,
+                            theme,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.market_category = Some(cat);
+                            cx.notify();
+                        })),
+                    );
+                }
+            }
+            AppCenterTab::EnvSetup => {
+                let env_cats = [
+                    (
+                        EnvCategory::SystemEssentials,
+                        IconName::Settings,
+                        EnvCategory::SystemEssentials.label(lang.is_zh()),
+                    ),
+                    (
+                        EnvCategory::LanguageRuntimes,
+                        IconName::Terminal,
+                        EnvCategory::LanguageRuntimes.label(lang.is_zh()),
+                    ),
+                    (
+                        EnvCategory::FrameworksGuided,
+                        IconName::Package,
+                        EnvCategory::FrameworksGuided.label(lang.is_zh()),
+                    ),
+                ];
+                inner = inner
+                    .child(sidebar_section_title(
+                        t(lang, "环境分类", "Environments"),
+                        theme,
+                    ))
+                    .child(
+                        sidebar_nav_row(
+                            "apps-sb-env-all",
+                            IconName::Layers,
+                            t(lang, "全部环境", "All"),
+                            None,
+                            self.env_category.is_none(),
+                            theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.env_category = None;
+                            cx.notify();
+                        })),
+                    );
+                for (idx, (cat, icon, label)) in env_cats.into_iter().enumerate() {
+                    let active = self.env_category == Some(cat);
+                    inner = inner.child(
+                        sidebar_nav_row(("apps-sb-env-cat", idx), icon, label, None, active, theme)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.env_category = Some(cat);
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            AppCenterTab::Installed => {
+                let sources = [
+                    (
+                        AppSourceFilter::All,
+                        IconName::Layers,
+                        t(lang, "全部", "All"),
+                    ),
+                    (
+                        AppSourceFilter::SystemPkg,
+                        IconName::Package,
+                        t(lang, "系统包", "System"),
+                    ),
+                    (AppSourceFilter::Flatpak, IconName::Box, "Flatpak"),
+                    (AppSourceFilter::Snap, IconName::Zap, "Snap"),
+                    (
+                        AppSourceFilter::AppImage,
+                        IconName::HardDrive,
+                        t(lang, "AppImage / 本地", "AppImage / Local"),
+                    ),
+                ];
+                inner = inner.child(sidebar_section_title(t(lang, "安装来源", "Sources"), theme));
+                for (idx, (filter, icon, label)) in sources.into_iter().enumerate() {
+                    let active = self.source_filter == filter;
+                    inner = inner.child(
+                        sidebar_nav_row(("apps-sb-source", idx), icon, label, None, active, theme)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.source_filter = filter;
+                                cx.notify();
+                            })),
+                    );
+                }
+            }
+            AppCenterTab::Tasks => {
+                let task_filters = [
+                    (
+                        TaskFilter::All,
+                        IconName::Layers,
+                        t(lang, "全部任务", "All"),
+                        (total_tasks > 0).then(|| {
+                            (
+                                total_tasks.to_string(),
+                                theme.text_secondary,
+                                theme.surface_high,
+                            )
+                        }),
+                    ),
+                    (
+                        TaskFilter::Running,
+                        IconName::Play,
+                        t(lang, "进行中", "Running"),
+                        (running_tasks > 0).then(|| {
+                            (running_tasks.to_string(), theme.accent, theme.cpu_blue_fill)
+                        }),
+                    ),
+                    (
+                        TaskFilter::Failed,
+                        IconName::TriangleAlert,
+                        t(lang, "失败", "Failed"),
+                        (failed_tasks > 0).then(|| {
+                            (
+                                failed_tasks.to_string(),
+                                theme.status_critical,
+                                theme.err_container,
+                            )
+                        }),
+                    ),
+                ];
+                inner = inner.child(sidebar_section_title(t(lang, "任务状态", "Status"), theme));
+                for (idx, (filter, icon, label, badge)) in task_filters.into_iter().enumerate() {
+                    let active = self.task_filter == filter;
+                    inner = inner.child(
+                        sidebar_nav_row(
+                            ("apps-sb-task-filter", idx),
+                            icon,
+                            label,
+                            badge,
+                            active,
+                            theme,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.task_filter = filter;
+                            cx.notify();
+                        })),
+                    );
+                }
+            }
+        }
+
+        let caps_text = if let Some(c) = caps {
+            let mut parts: Vec<&str> = vec![c.arch.as_str(), c.pkg_manager.label()];
+            if c.has_flatpak {
+                parts.push("Flatpak");
+            }
+            parts.join(" · ")
+        } else {
+            t(lang, "检测中…", "Detecting…").to_string()
+        };
+
+        floating_glass_sidebar(208.0, theme).child(inner).child(
+            div()
+                .flex_shrink_0()
+                .px(px(10.0))
+                .py(px(8.0))
+                .border_t_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.5))
+                .font_family(mono_font_family())
+                .text_size(px(10.5))
+                .text_color(theme.text_muted)
+                .child(Self::render_icon(IconName::Monitor, 11.0, theme.text_muted))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(caps_text)),
+                ),
+        )
+    }
+
+    // -------------------------------------------------------------------------
+    // Compact Top Segmented Sub-Tab Bar (shown when sidebar is collapsed/narrow)
     // -------------------------------------------------------------------------
 
     #[allow(clippy::too_many_arguments)]
@@ -706,8 +1076,8 @@ impl AppsView {
             .flex_row()
             .flex_wrap()
             .items_center()
-            .p(px(3.5))
-            .rounded_full()
+            .p(px(3.0))
+            .rounded(px(SHAPE_MD))
             .bg(theme.pill_track_bg)
             .gap(px(3.0))
             .children(
@@ -725,9 +1095,9 @@ impl AppsView {
 
                         let mut btn = div()
                             .id(("app-center-subtab", idx))
-                            .h(px(30.0))
-                            .px(px(14.0))
-                            .rounded_full()
+                            .h(px(28.0))
+                            .px(px(12.0))
+                            .rounded(px(SHAPE_SM))
                             .cursor_pointer()
                             .flex()
                             .flex_row()
@@ -799,9 +1169,9 @@ impl AppsView {
             .child(segmented)
             .child(
                 div()
-                    .h(px(30.0))
-                    .px(px(11.0))
-                    .rounded_full()
+                    .h(px(28.0))
+                    .px(px(10.0))
+                    .rounded(px(SHAPE_SM))
                     .bg(theme.surface_high)
                     .border_1()
                     .border_color(theme.border_subtle)
@@ -976,7 +1346,7 @@ impl AppsView {
                                 .id("market-github-direct-resolve")
                                 .px(px(14.0))
                                 .py(px(6.5))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .border_1()
                                 .border_color(theme.border_subtle)
                                 .cursor_pointer()
@@ -1040,7 +1410,7 @@ impl AppsView {
                                 .id("market-github-search-btn")
                                 .px(px(13.0))
                                 .py(px(5.5))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .border_1()
                                 .border_color(theme.border_subtle)
                                 .cursor_pointer()
@@ -1691,7 +2061,7 @@ impl AppsView {
                             .id(("market-method-pill", idx))
                             .px(px(11.0))
                             .py(px(5.5))
-                            .rounded_full()
+                            .rounded(px(SHAPE_SM))
                             .border_1()
                             .border_color(if is_sel {
                                 theme.border_strong
@@ -1763,7 +2133,7 @@ impl AppsView {
                 .id("market-copy-cmd-btn")
                 .px(px(9.0))
                 .py(px(3.0))
-                .rounded_full()
+                .rounded(px(SHAPE_XS))
                 .border_1()
                 .border_color(if cmd_copied {
                     theme.status_healthy
@@ -1904,7 +2274,7 @@ impl AppsView {
                 .w_full()
                 .h(px(40.0))
                 .px(px(16.0))
-                .rounded_full()
+                .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(cta_border)
                 .cursor_pointer()
@@ -1943,7 +2313,7 @@ impl AppsView {
                 .w_full()
                 .h(px(40.0))
                 .px(px(16.0))
-                .rounded_full()
+                .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(theme.border_subtle)
                 .bg(theme.surface_high)
@@ -1976,6 +2346,7 @@ impl AppsView {
         latest_task: Option<&MarketTask>,
         vw: f32,
         wide_layout: bool,
+        show_sidebar: bool,
         density: UiDensity,
         lang: AppLanguage,
         theme: &ThemePalette,
@@ -1988,12 +2359,12 @@ impl AppsView {
         } else {
             0.0
         };
-        let sidebar_est = if vw >= 1100.0 { 220.0 } else { 64.0 };
+        let sidebar_est = if show_sidebar { 216.0 } else { 0.0 };
         let avail_w = (vw - sidebar_est - side_w - 32.0).max(320.0);
         let cols = ((avail_w / 305.0).floor() as usize).clamp(1, 4);
         let selected_id = self.selected_market_app.as_ref().map(|a| a.id.as_str());
 
-        let cat_bar = self.render_market_category_bar(lang, theme, cx);
+        let cat_bar = (!show_sidebar).then(|| self.render_market_category_bar(lang, theme, cx));
         let gh_banner =
             self.render_github_action_banner(github_loading, github_error, lang, theme, cx);
 
@@ -2176,15 +2547,17 @@ impl AppsView {
             cx,
         );
 
-        let mut top = div()
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(cat_bar);
-        if let Some(banner) = gh_banner {
-            top = top.child(banner);
-        }
+        let has_top = cat_bar.is_some() || gh_banner.is_some();
+        let top = has_top.then(|| {
+            let mut el = div().flex_shrink_0().flex().flex_col().gap(px(10.0));
+            if let Some(bar) = cat_bar {
+                el = el.child(bar);
+            }
+            if let Some(banner) = gh_banner {
+                el = el.child(banner);
+            }
+            el
+        });
 
         let body: AnyElement = if wide_layout {
             div()
@@ -2217,7 +2590,7 @@ impl AppsView {
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(top)
+            .children(top)
             .child(body)
             .into_any_element()
     }
@@ -2337,7 +2710,7 @@ impl AppsView {
                     .id(("env-copy-cmd-btn", idx))
                     .px(px(12.0))
                     .py(px(6.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .border_1()
                     .border_color(if cmd_copied {
                         theme.status_healthy
@@ -2403,7 +2776,7 @@ impl AppsView {
                             .id(("env-oneclick-btn", idx))
                             .px(px(14.0))
                             .py(px(6.0))
-                            .rounded_full()
+                            .rounded(px(SHAPE_SM))
                             .border_1()
                             .border_color(theme.border_subtle)
                             .cursor_pointer()
@@ -2439,7 +2812,7 @@ impl AppsView {
                     .id(("env-guided-copy-cmd", idx))
                     .px(px(13.0))
                     .py(px(6.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .border_1()
                     .border_color(if cmd_copied {
                         theme.status_healthy
@@ -2495,7 +2868,7 @@ impl AppsView {
                     .id(("env-guided-copy-docs", idx))
                     .px(px(12.0))
                     .py(px(6.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .border_1()
                     .border_color(if docs_copied {
                         theme.status_healthy
@@ -2666,6 +3039,7 @@ impl AppsView {
         env_items: &[EnvItemStatus],
         env_loading: bool,
         vw: f32,
+        show_sidebar: bool,
         density: UiDensity,
         lang: AppLanguage,
         theme: &ThemePalette,
@@ -2738,7 +3112,7 @@ impl AppsView {
                     .id("env-rescan-btn")
                     .px(px(14.0))
                     .py(px(6.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .border_1()
                     .border_color(theme.border_subtle)
                     .cursor_pointer()
@@ -2812,6 +3186,82 @@ impl AppsView {
             EnvCategory::FrameworksGuided,
         ];
 
+        let compact_env_filter = (!show_sidebar).then(|| {
+            let current = self.env_category;
+            let hover_bg = theme.surface_high;
+            let hover_border = theme.border_subtle;
+            let hover_fg = theme.text_primary;
+            let items = [
+                (None, t(lang, "全部", "All")),
+                (
+                    Some(EnvCategory::SystemEssentials),
+                    EnvCategory::SystemEssentials.label(lang.is_zh()),
+                ),
+                (
+                    Some(EnvCategory::LanguageRuntimes),
+                    EnvCategory::LanguageRuntimes.label(lang.is_zh()),
+                ),
+                (
+                    Some(EnvCategory::FrameworksGuided),
+                    EnvCategory::FrameworksGuided.label(lang.is_zh()),
+                ),
+            ];
+            div()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(6.0))
+                .children(items.into_iter().enumerate().map(|(idx, (cat, label))| {
+                    let active = current == cat;
+                    let mut chip = div()
+                        .id(("env-cat-chip", idx))
+                        .h(px(28.0))
+                        .px(px(11.0))
+                        .rounded(px(SHAPE_SM))
+                        .border_1()
+                        .border_color(if active {
+                            theme.border_subtle
+                        } else {
+                            theme.transparent
+                        })
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .whitespace_nowrap()
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .bg(if active {
+                            theme.primary_container
+                        } else {
+                            theme.transparent
+                        })
+                        .text_color(if active {
+                            theme.on_primary_container
+                        } else {
+                            theme.text_secondary
+                        })
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.env_category = cat;
+                            cx.notify();
+                        }));
+                    if !active {
+                        chip = chip.hover(move |s| {
+                            s.bg(hover_bg)
+                                .border_color(hover_border)
+                                .text_color(hover_fg)
+                        });
+                    }
+                    chip.child(label)
+                }))
+        });
+
         let mut scroll_body = div()
             .id("env-setup-scroll")
             .flex_1()
@@ -2825,6 +3275,9 @@ impl AppsView {
 
         let mut global_idx: usize = 0;
         for category in categories {
+            if self.env_category.is_some_and(|c| c != category) {
+                continue;
+            }
             let group_items: Vec<&EnvItemStatus> = env_items
                 .iter()
                 .filter(|item| item.category == category)
@@ -2943,6 +3396,7 @@ impl AppsView {
             .flex_col()
             .gap(px(12.0))
             .child(top_bar)
+            .children(compact_env_filter)
             .child(scroll_body)
             .into_any_element()
     }
@@ -2957,6 +3411,7 @@ impl AppsView {
         tasks: &[MarketTask],
         managed_apps: &[ManagedAppRecord],
         vw: f32,
+        show_sidebar: bool,
         density: UiDensity,
         lang: AppLanguage,
         theme: &ThemePalette,
@@ -3101,7 +3556,7 @@ impl AppsView {
             .id("tasks-clear-done-btn")
             .px(px(10.0))
             .py(px(4.5))
-            .rounded_full()
+            .rounded(px(SHAPE_SM))
             .border_1()
             .border_color(theme.border_subtle)
             .text_size(px(11.5))
@@ -3142,7 +3597,20 @@ impl AppsView {
             .items_center()
             .justify_between()
             .gap(px(6.0))
-            .child(filter_chips)
+            .child(if show_sidebar {
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::BOLD)
+                    .text_color(theme.text_primary)
+                    .child(format!(
+                        "{} ({})",
+                        t(lang, "任务队列", "Task Queue"),
+                        filtered_tasks.len()
+                    ))
+                    .into_any_element()
+            } else {
+                filter_chips.into_any_element()
+            })
             .child(clear_btn.child(t(lang, "清空已完成", "Clear Done")));
 
         let mut left_scroll = div()
@@ -3262,7 +3730,7 @@ impl AppsView {
                             .id(("task-card-cancel-btn", task_id as usize))
                             .px(px(9.0))
                             .py(px(3.0))
-                            .rounded_full()
+                            .rounded(px(SHAPE_XS))
                             .border_1()
                             .border_color(theme.border_subtle)
                             .cursor_pointer()
@@ -3316,7 +3784,7 @@ impl AppsView {
                             .top(px(10.0))
                             .bottom(px(10.0))
                             .w(px(3.0))
-                            .rounded_full()
+                            .rounded(px(SHAPE_XS))
                             .bg(theme.accent),
                     );
                 } else {
@@ -3451,7 +3919,7 @@ impl AppsView {
                         .id(("managed-copy-path-btn", idx))
                         .px(px(9.0))
                         .py(px(3.5))
-                        .rounded_full()
+                        .rounded(px(SHAPE_XS))
                         .border_1()
                         .border_color(if is_copied {
                             theme.status_healthy
@@ -3632,7 +4100,7 @@ impl AppsView {
                         .id(("console-cancel-btn", task_id as usize))
                         .px(px(12.0))
                         .py(px(5.5))
-                        .rounded_full()
+                        .rounded(px(SHAPE_SM))
                         .border_1()
                         .border_color(theme.border_subtle)
                         .cursor_pointer()
@@ -3655,7 +4123,7 @@ impl AppsView {
                 .id(("console-copy-log-btn", task_id as usize))
                 .px(px(12.0))
                 .py(px(5.5))
-                .rounded_full()
+                .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(if log_copied {
                     theme.status_healthy
@@ -3916,6 +4384,7 @@ impl AppsView {
         &self,
         total_visible: usize,
         apps_loading: bool,
+        show_source_chips: bool,
         lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
@@ -4009,7 +4478,7 @@ impl AppsView {
             .flex_row()
             .items_center()
             .p(px(3.0))
-            .rounded_full()
+            .rounded(px(SHAPE_MD))
             .bg(theme.pill_track_bg)
             .gap(px(2.0))
             .child(
@@ -4017,7 +4486,7 @@ impl AppsView {
                     .id("apps-sort-size")
                     .px(px(11.0))
                     .py(px(4.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .cursor_pointer()
                     .text_size(px(11.5))
                     .whitespace_nowrap()
@@ -4052,7 +4521,7 @@ impl AppsView {
                     .id("apps-sort-name")
                     .px(px(11.0))
                     .py(px(4.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .cursor_pointer()
                     .text_size(px(11.5))
                     .whitespace_nowrap()
@@ -4088,7 +4557,7 @@ impl AppsView {
             .id("apps-refresh-btn")
             .px(px(13.0))
             .py(px(5.5))
-            .rounded_full()
+            .rounded(px(SHAPE_SM))
             .border_1()
             .border_color(theme.border_subtle)
             .bg(theme.secondary_container)
@@ -4149,7 +4618,7 @@ impl AppsView {
                                 t(lang, "已安装应用", "Installed Apps")
                             )),
                     )
-                    .child(filter_chips),
+                    .when(show_source_chips, |el| el.child(filter_chips)),
             )
             .child(
                 div()
@@ -4305,7 +4774,7 @@ impl AppsView {
                                 .top(px(10.0))
                                 .bottom(px(10.0))
                                 .w(px(3.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_XS))
                                 .bg(theme.accent),
                         );
                     } else {
@@ -4924,7 +5393,7 @@ impl AppsView {
                 .w_full()
                 .h(px(40.0))
                 .px(px(16.0))
-                .rounded_full()
+                .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(theme.border_subtle)
                 .bg(theme.surface_high)
@@ -4949,7 +5418,7 @@ impl AppsView {
                 .w_full()
                 .h(px(40.0))
                 .px(px(16.0))
-                .rounded_full()
+                .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(theme.border_subtle)
                 .cursor_pointer()
@@ -5216,7 +5685,7 @@ impl AppsView {
                             .id("apps-confirm-cancel")
                             .px(px(18.0))
                             .py(px(8.5))
-                            .rounded_full()
+                            .rounded(px(SHAPE_SM))
                             .border_1()
                             .border_color(theme.border_subtle)
                             .cursor_pointer()
@@ -5241,7 +5710,7 @@ impl AppsView {
                             .id("apps-confirm-execute")
                             .px(px(18.0))
                             .py(px(8.5))
-                            .rounded_full()
+                            .rounded(px(SHAPE_SM))
                             .border_1()
                             .border_color(theme.border_subtle)
                             .cursor_pointer()
@@ -5292,6 +5761,7 @@ impl AppsView {
         apps_loading: bool,
         last_result: Option<&coolview_app::UninstallResult>,
         wide_layout: bool,
+        show_sidebar: bool,
         density: UiDensity,
         lang: AppLanguage,
         theme: &ThemePalette,
@@ -5334,7 +5804,14 @@ impl AppsView {
             .as_deref()
             .and_then(|id| apps_cache.iter().find(|a| a.id == id));
 
-        let filter_bar = self.render_filter_bar(visible_apps.len(), apps_loading, lang, theme, cx);
+        let filter_bar = self.render_filter_bar(
+            visible_apps.len(),
+            apps_loading,
+            !show_sidebar,
+            lang,
+            theme,
+            cx,
+        );
         let list_pane = self.render_app_list(
             &visible_apps,
             apps_loading,
@@ -5402,6 +5879,7 @@ impl Render for AppsView {
         let (
             theme,
             lang,
+            secondary_sidebar_collapsed,
             apps_cache,
             apps_loading,
             last_result,
@@ -5422,6 +5900,7 @@ impl Render for AppsView {
             (
                 ThemePalette::from_dark(state.dark_mode),
                 state.resolved_language,
+                state.secondary_sidebar_collapsed,
                 state.apps_cache.clone(),
                 state.apps_loading,
                 state.last_uninstall_result.clone(),
@@ -5440,24 +5919,47 @@ impl Render for AppsView {
             )
         };
 
+        let show_sidebar = vw >= 860.0 && !secondary_sidebar_collapsed;
+
         let env_ready = env_items.iter().filter(|i| i.installed).count();
         let env_total = env_items.len();
         let running_tasks = market_tasks
             .iter()
             .filter(|t| t.phase == TaskPhase::Running)
             .count();
+        let failed_tasks = market_tasks
+            .iter()
+            .filter(|t| t.phase == TaskPhase::Failed)
+            .count();
 
-        let sub_tab_bar = self.render_sub_tab_bar(
-            market_caps.as_ref(),
-            env_ready,
-            env_total,
-            apps_cache.len(),
-            running_tasks,
-            market_tasks.len(),
-            lang,
-            &theme,
-            cx,
-        );
+        let glass_sidebar = show_sidebar.then(|| {
+            self.render_glass_sidebar(
+                market_caps.as_ref(),
+                env_ready,
+                env_total,
+                apps_cache.len(),
+                running_tasks,
+                failed_tasks,
+                market_tasks.len(),
+                lang,
+                &theme,
+                cx,
+            )
+        });
+
+        let sub_tab_bar = (!show_sidebar).then(|| {
+            self.render_sub_tab_bar(
+                market_caps.as_ref(),
+                env_ready,
+                env_total,
+                apps_cache.len(),
+                running_tasks,
+                market_tasks.len(),
+                lang,
+                &theme,
+                cx,
+            )
+        });
 
         let effective_caps = market_caps.unwrap_or_else(Self::fallback_host_caps);
 
@@ -5476,19 +5978,28 @@ impl Render for AppsView {
                 market_tasks.first(),
                 vw,
                 wide_layout,
+                show_sidebar,
                 density,
                 lang,
                 &theme,
                 cx,
             ),
-            AppCenterTab::EnvSetup => {
-                self.render_env_setup_tab(&env_items, env_loading, vw, density, lang, &theme, cx)
-            }
+            AppCenterTab::EnvSetup => self.render_env_setup_tab(
+                &env_items,
+                env_loading,
+                vw,
+                show_sidebar,
+                density,
+                lang,
+                &theme,
+                cx,
+            ),
             AppCenterTab::Installed => self.render_installed_tab(
                 &apps_cache,
                 apps_loading,
                 last_result.as_ref(),
                 wide_layout,
+                show_sidebar,
                 density,
                 lang,
                 &theme,
@@ -5516,6 +6027,7 @@ impl Render for AppsView {
                     &market_tasks,
                     &market_managed_apps,
                     vw,
+                    show_sidebar,
                     density,
                     lang,
                     &theme,
@@ -5526,15 +6038,30 @@ impl Render for AppsView {
 
         self.ensure_icon_poll(cx);
 
-        let mut root = div()
-            .relative()
-            .size_full()
+        let stage_inner = div()
+            .flex_1()
+            .min_h_0()
             .p(px(16.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
-            .child(sub_tab_bar)
+            .children(sub_tab_bar)
             .child(tab_body);
+
+        let stage = content_stage_sheet(&theme).child(stage_inner);
+
+        let mut root = if let Some(sidebar) = glass_sidebar {
+            div()
+                .relative()
+                .size_full()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .child(sidebar)
+                .child(stage)
+        } else {
+            div().relative().size_full().flex().child(stage)
+        };
 
         if let Some(target) = self.confirm_target.clone() {
             root = root.child(self.render_confirm_modal(&target, vw, vh, lang, &theme, cx));

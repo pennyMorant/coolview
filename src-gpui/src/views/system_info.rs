@@ -11,7 +11,9 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
+use crate::theme::{
+    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
+};
 use crate::widgets::brand_logo::brand_logo;
 use crate::widgets::micro_bar::full_width_bar;
 
@@ -161,7 +163,7 @@ impl SystemInfoView {
         div()
             .px(px(8.0))
             .py(px(2.5))
-            .rounded(px(SHAPE_SM))
+            .rounded(px(SHAPE_XS))
             .bg(bg)
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
@@ -175,7 +177,7 @@ impl SystemInfoView {
         div()
             .px(px(8.0))
             .py(px(2.5))
-            .rounded(px(SHAPE_SM))
+            .rounded(px(SHAPE_XS))
             .bg(bg)
             .font_family(mono_font_family())
             .text_size(px(11.5))
@@ -1752,7 +1754,7 @@ impl SystemInfoView {
                                     div()
                                         .w(px(44.0))
                                         .py(px(2.0))
-                                        .rounded(px(SHAPE_SM))
+                                        .rounded(px(SHAPE_XS))
                                         .bg(tag_bg)
                                         .flex()
                                         .items_center()
@@ -1966,7 +1968,7 @@ impl Render for SystemInfoView {
             .id("sysinfo-copy-summary-btn")
             .px(px(14.0))
             .py(px(8.0))
-            .rounded_full()
+            .rounded(px(SHAPE_SM))
             .cursor_pointer()
             .flex_shrink_0()
             .whitespace_nowrap()

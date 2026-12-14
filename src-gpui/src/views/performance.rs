@@ -5,9 +5,9 @@ use std::time::{Duration, Instant};
 use coolview_app::AppLanguage;
 use coolview_core::model::{CpuCoreMetric, HostStaticInfo, SystemSnapshot};
 use coolview_view_logic::{
-    MetricKind, TimeRange, build_metric_series, compact_cpu_model, compact_disk_model,
-    compact_freq_ghz, compact_gpu_model, compact_memory_label, compact_nic_model, format_bps,
-    format_bytes, format_freq_mhz, format_pct, scrub_history_at_ratio,
+    MetricKind, TimeRange, build_metric_series, compact_disk_model, compact_freq_ghz,
+    compact_gpu_model, format_bps, format_bytes, format_freq_mhz, format_pct,
+    scrub_history_at_ratio,
 };
 use gpui_kit::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement, IntoElement, MouseMoveEvent,
@@ -17,10 +17,16 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
+use crate::theme::{
+    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
+};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth, lerp_hsla, morph_series};
+use crate::widgets::macos_chrome::{
+    content_stage_sheet, floating_glass_sidebar, glass_cluster, glass_slider_bg,
+    sidebar_section_title,
+};
 use crate::widgets::micro_bar::{full_width_bar, perceptual_throughput_ratio};
-use crate::widgets::mini_sparkline::mini_sparkline;
+use crate::widgets::mini_sparkline::ambient_sparkline;
 use crate::widgets::spline_chart::{
     ChartBoundsHandle, SplineChartConfig, new_chart_bounds_handle, pointer_x_to_ratio, spline_chart,
 };
@@ -31,14 +37,12 @@ const BAR_SETTLE_SECS: f32 = 0.240;
 const BAR_TAU_SECS: f32 = 0.075;
 const AUTOSCALE_TAU_SECS: f32 = 0.22;
 
-struct LensCardData {
+struct ChannelCardData {
     metric: MetricKind,
     title: &'static str,
-    model_sub: String,
+    subtitle: String,
     primary_value: String,
-    top_right_badge: String,
     stroke: Hsla,
-    fill: Hsla,
     spark_values: Vec<f32>,
     spark_max: f32,
 }
@@ -389,83 +393,84 @@ impl PerformanceView {
             )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn render_lens_card(
+    fn render_sidebar_channel_card(
         &self,
         idx: usize,
-        card: LensCardData,
+        card: ChannelCardData,
         theme: &ThemePalette,
-        density: UiDensity,
-        is_stacked: bool,
-        has_right_divider: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active = self.metric == card.metric;
         let metric = card.metric;
-        let eff_density = if is_stacked {
-            UiDensity::Compact
-        } else {
-            density
-        };
-        let card_min_h = eff_density.top_card_height();
-        let value_size = eff_density.top_card_value_size();
-        let spark_h = eff_density.top_spark_height();
-        let (pad_x, pad_y, label_sz, sub_sz, spark_w) = match eff_density {
-            UiDensity::Spacious => (18.0, 13.5, 13.0, 12.0, 68.0),
-            UiDensity::Standard => (15.0, 11.5, 12.0, 11.5, 56.0),
-            UiDensity::Compact => (12.5, 10.0, 11.5, 11.0, 46.0),
-        };
-
-        let is_placeholder_badge = card.top_right_badge == "—";
-        let is_placeholder_val = card.primary_value == "—";
+        let is_placeholder_val = card.primary_value == "—" || card.primary_value == "N/A";
         let mono_font = mono_font_family();
-        let active_bg = card
-            .stroke
-            .opacity(if theme.is_dark { 0.09 } else { 0.065 });
-        let hover_bg = card
-            .stroke
-            .opacity(if theme.is_dark { 0.055 } else { 0.04 });
+        let hover_bg = theme.row_hover;
 
         let mut el = div()
-            .id(("hw-lens-card", idx))
-            .flex_1()
-            .min_w(px(0.0))
-            .min_h(px(card_min_h))
-            .bg(if active { active_bg } else { theme.transparent })
-            .px(px(pad_x))
-            .py(px(pad_y))
+            .id(("hw-sidebar-channel", idx))
+            .relative()
+            .w_full()
+            .min_h(px(62.0))
+            .px(px(10.0))
+            .pt(px(8.0))
+            .pb(px(10.0))
+            .rounded(px(SHAPE_SM))
+            .border_1()
+            .border_color(if active {
+                theme.border_subtle
+            } else {
+                theme.transparent
+            })
             .cursor_pointer()
             .overflow_hidden()
             .flex()
             .flex_col()
             .justify_between()
             .gap(px(4.0))
-            .hover(move |s| {
-                if active {
-                    s.bg(active_bg)
-                } else {
-                    s.bg(hover_bg)
-                }
-            })
+            .hover(move |s| if active { s } else { s.bg(hover_bg) })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.telemetry
                     .update(cx, |s, cx| s.set_performance_metric(metric, cx));
                 this.set_metric(metric, cx);
             }));
 
-        if has_right_divider {
-            el = el.border_r_1().border_color(theme.border_subtle);
+        if active {
+            el = el.bg(glass_slider_bg(theme));
+            if !theme.is_dark {
+                el = el.shadow_xs();
+            }
         }
 
-        let spark_stroke = card.stroke.opacity(if active { 0.85 } else { 0.55 });
-        let spark_fill = if active {
-            card.fill
-        } else {
-            card.stroke.opacity(0.08)
-        };
+        if !is_placeholder_val {
+            let spark_stroke = card.stroke.opacity(if active { 0.46 } else { 0.28 });
+            let spark_fill = card.stroke.opacity(if active {
+                if theme.is_dark { 0.14 } else { 0.10 }
+            } else if theme.is_dark {
+                0.08
+            } else {
+                0.055
+            });
+            el = el.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(28.0))
+                    .overflow_hidden()
+                    .child(ambient_sparkline(
+                        card.spark_values,
+                        card.spark_max,
+                        spark_stroke,
+                        spark_fill,
+                    )),
+            );
+        }
 
         el.child(
             div()
+                .w_full()
+                .min_w_0()
                 .flex()
                 .flex_row()
                 .items_center()
@@ -473,11 +478,12 @@ impl PerformanceView {
                 .gap(px(6.0))
                 .child(
                     div()
+                        .flex_1()
+                        .min_w_0()
                         .flex()
                         .flex_row()
                         .items_center()
                         .gap(px(6.0))
-                        .min_w_0()
                         .child(
                             div()
                                 .w(px(6.0))
@@ -488,9 +494,13 @@ impl PerformanceView {
                         )
                         .child(
                             div()
-                                .text_size(px(label_sz))
-                                .line_height(gpui_kit::relative(1.3))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(12.5))
+                                .line_height(gpui_kit::relative(1.25))
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
                                 .text_color(if active {
                                     theme.text_primary
                                 } else {
@@ -500,34 +510,12 @@ impl PerformanceView {
                                 .child(card.title),
                         ),
                 )
-                .children((!is_placeholder_badge).then(|| {
-                    div()
-                        .font_family(mono_font)
-                        .text_size(px(sub_sz - 0.5))
-                        .line_height(gpui_kit::relative(1.25))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if active {
-                            card.stroke
-                        } else {
-                            theme.text_muted
-                        })
-                        .flex_shrink_0()
-                        .whitespace_nowrap()
-                        .child(SharedString::from(card.top_right_badge))
-                })),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap(px(8.0))
                 .child(
                     div()
+                        .flex_shrink_0()
                         .font_family(mono_font)
-                        .text_size(px(value_size))
-                        .line_height(gpui_kit::relative(1.15))
+                        .text_size(px(12.5))
+                        .line_height(gpui_kit::relative(1.2))
                         .font_weight(FontWeight::BOLD)
                         .text_color(if active {
                             card.stroke
@@ -536,34 +524,114 @@ impl PerformanceView {
                         })
                         .whitespace_nowrap()
                         .child(SharedString::from(card.primary_value)),
-                )
-                .children((!is_placeholder_val).then(|| {
-                    div()
-                        .w(px(spark_w))
-                        .h(px(spark_h))
-                        .flex_shrink_0()
-                        .overflow_hidden()
-                        .child(mini_sparkline(
-                            card.spark_values,
-                            card.spark_max,
-                            spark_stroke,
-                            spark_fill,
-                            spark_h,
-                        ))
-                })),
+                ),
         )
         .child(
             div()
                 .w_full()
                 .min_w_0()
-                .text_size(px(sub_sz))
-                .line_height(gpui_kit::relative(1.3))
+                .font_family(mono_font)
+                .text_size(px(10.5))
+                .line_height(gpui_kit::relative(1.25))
                 .font_weight(FontWeight::NORMAL)
                 .text_color(theme.text_muted)
                 .truncate()
-                .child(SharedString::from(card.model_sub)),
+                .child(SharedString::from(card.subtitle)),
         )
         .into_any_element()
+    }
+
+    fn render_compact_channel_switcher(
+        &self,
+        cards: Vec<ChannelCardData>,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let active_metric = self.metric;
+        let mono_font = mono_font_family();
+        let hover_bg = theme.row_hover;
+
+        glass_cluster(theme)
+            .w_full()
+            .h(px(34.0))
+            .flex_shrink_0()
+            .children(cards.into_iter().enumerate().map(|(idx, card)| {
+                let active = active_metric == card.metric;
+                let metric = card.metric;
+                let mut item = div()
+                    .id(("hw-compact-channel", idx))
+                    .flex_1()
+                    .min_w_0()
+                    .h_full()
+                    .px(px(8.0))
+                    .rounded(px(SHAPE_SM))
+                    .border_1()
+                    .border_color(if active {
+                        theme.border_subtle
+                    } else {
+                        theme.transparent
+                    })
+                    .cursor_pointer()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(5.0))
+                    .hover(move |s| if active { s } else { s.bg(hover_bg) })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.telemetry
+                            .update(cx, |s, cx| s.set_performance_metric(metric, cx));
+                        this.set_metric(metric, cx);
+                    }));
+
+                if active {
+                    item = item.bg(glass_slider_bg(theme));
+                    if !theme.is_dark {
+                        item = item.shadow_xs();
+                    }
+                }
+
+                item.child(
+                    div()
+                        .w(px(6.0))
+                        .h(px(6.0))
+                        .flex_shrink_0()
+                        .rounded_full()
+                        .bg(card.stroke),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_size(px(12.0))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            theme.text_primary
+                        } else {
+                            theme.text_secondary
+                        })
+                        .truncate()
+                        .child(card.title),
+                )
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .font_family(mono_font)
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::BOLD)
+                        .text_color(if active {
+                            card.stroke
+                        } else {
+                            theme.text_muted
+                        })
+                        .whitespace_nowrap()
+                        .child(SharedString::from(card.primary_value)),
+                )
+            }))
+            .into_any_element()
     }
 
     fn render_range_segmented(
@@ -585,7 +653,7 @@ impl PerformanceView {
             .items_center()
             .gap(px(2.0))
             .p(px(2.0))
-            .rounded_full()
+            .rounded(px(SHAPE_MD))
             .bg(theme.surface_lowest)
             .border_1()
             .border_color(theme.border_subtle)
@@ -597,7 +665,7 @@ impl PerformanceView {
                     .px(px(10.0))
                     .py(px(4.0))
                     .flex_shrink_0()
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .cursor_pointer()
                     .font_family(mono_font_family())
                     .text_size(px(12.0))
@@ -691,7 +759,7 @@ impl PerformanceView {
             .items_center()
             .gap(px(2.0))
             .p(px(2.5))
-            .rounded_full()
+            .rounded(px(SHAPE_MD))
             .bg(theme.stage_bg)
             .border_1()
             .border_color(theme.border_subtle)
@@ -703,7 +771,7 @@ impl PerformanceView {
                     .px(px(9.0))
                     .py(px(3.0))
                     .flex_shrink_0()
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .cursor_pointer()
                     .flex()
                     .items_center()
@@ -800,7 +868,7 @@ impl PerformanceView {
             .items_center()
             .gap(px(2.0))
             .p(px(2.5))
-            .rounded_full()
+            .rounded(px(SHAPE_MD))
             .bg(theme.stage_bg)
             .border_1()
             .border_color(theme.border_subtle)
@@ -812,7 +880,7 @@ impl PerformanceView {
                     .px(px(9.0))
                     .py(px(3.0))
                     .flex_shrink_0()
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .cursor_pointer()
                     .flex()
                     .items_center()
@@ -1319,7 +1387,7 @@ impl PerformanceView {
                 .id("cpu-cores-expand-toggle")
                 .px(px(9.0))
                 .py(px(3.0))
-                .rounded_full()
+                .rounded(px(SHAPE_SM))
                 .bg(theme.stage_bg)
                 .border_1()
                 .border_color(theme.border_subtle)
@@ -1458,7 +1526,7 @@ impl PerformanceView {
                 div()
                     .px(px(8.0))
                     .py(px(2.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_XS))
                     .bg(accent.opacity(if theme.is_dark { 0.16 } else { 0.12 }))
                     .border_1()
                     .border_color(accent.opacity(0.32))
@@ -1487,7 +1555,7 @@ impl PerformanceView {
             .id("cpu-cores-collapse-toggle")
             .px(px(9.0))
             .py(px(3.0))
-            .rounded_full()
+            .rounded(px(SHAPE_SM))
             .bg(theme.stage_bg)
             .border_1()
             .border_color(theme.border_subtle)
@@ -3395,7 +3463,7 @@ impl PerformanceView {
                                 div()
                                     .w(px(3.5))
                                     .h(px(22.0))
-                                    .rounded_full()
+                                    .rounded(px(2.0))
                                     .bg(theme.mem_violet)
                                     .flex_shrink_0(),
                             )
@@ -3427,7 +3495,7 @@ impl PerformanceView {
                                         div()
                                             .w(px(3.5))
                                             .h(px(18.0))
-                                            .rounded_full()
+                                            .rounded(px(2.0))
                                             .bg(theme.surface_highest)
                                             .flex_shrink_0(),
                                     )
@@ -4752,9 +4820,6 @@ impl Render for PerformanceView {
         let viewport = window.viewport_size();
         let vw: f32 = viewport.width.into();
         let vh: f32 = viewport.height.into();
-        let density = UiDensity::from_viewport(vw);
-        let is_desktop_dual = vw >= 1180.0 && vh >= 620.0;
-        let is_wide_lens = vw >= 1100.0;
 
         let window_active = window.is_window_active();
 
@@ -4772,6 +4837,7 @@ impl Render for PerformanceView {
         let (
             theme,
             lang,
+            secondary_sidebar_collapsed,
             snapshot,
             static_info,
             is_frozen,
@@ -4788,6 +4854,7 @@ impl Render for PerformanceView {
             let state = self.telemetry.read(cx);
             let theme = ThemePalette::from_dark(state.dark_mode);
             let lang = state.resolved_language;
+            let secondary_sidebar_collapsed = state.secondary_sidebar_collapsed;
             let snapshot = state.latest.clone();
             let static_info = state.hub.static_info().clone();
             let is_frozen = state.effective_frozen();
@@ -4813,6 +4880,7 @@ impl Render for PerformanceView {
             (
                 theme,
                 lang,
+                secondary_sidebar_collapsed,
                 snapshot,
                 static_info,
                 is_frozen,
@@ -4827,6 +4895,15 @@ impl Render for PerformanceView {
                 net_spark,
             )
         };
+
+        let show_sidebar = vw >= 860.0 && !secondary_sidebar_collapsed;
+        let stage_vw = if show_sidebar {
+            (vw - 220.0).max(320.0)
+        } else {
+            vw
+        };
+        let density = UiDensity::from_viewport(stage_vw);
+        let is_desktop_dual = stage_vw >= 960.0 && vh >= 620.0;
 
         let high_refresh = native_vsync || target_fps.is_some();
         let can_animate = window_active && !is_frozen;
@@ -4947,143 +5024,138 @@ impl Render for PerformanceView {
         let net_spark_lifted: Vec<f32> = net_spark.into_iter().map(|v| v.max(0.0).sqrt()).collect();
         let net_spark_max = net_spark_max_raw.sqrt();
 
-        let lens_items = vec![
-            LensCardData {
+        let physical_cores = if static_info.physical_cores > 0 {
+            static_info.physical_cores
+        } else {
+            snapshot.cpu.cores.len()
+        };
+        let logical_cores = if static_info.logical_cores > 0 {
+            static_info.logical_cores
+        } else {
+            snapshot.cpu.cores.len()
+        };
+        let cpu_sub = if snapshot.cpu.avg_freq_mhz > 0 {
+            format!(
+                "{physical_cores}C/{logical_cores}T · {}",
+                compact_freq_ghz(snapshot.cpu.avg_freq_mhz)
+            )
+        } else if let Some(temp) = snapshot.cpu.temp_celsius {
+            format!("{physical_cores}C/{logical_cores}T · {temp:.0}°C")
+        } else {
+            format!("{physical_cores}C/{logical_cores}T")
+        };
+
+        let mem_sub = format!(
+            "{} / {}",
+            format_bytes(snapshot.memory.used_bytes),
+            format_bytes(snapshot.memory.total_bytes)
+        );
+
+        let gpu_sub = if let Some(g) = primary_gpu {
+            if g.vram_total_bytes > 0 {
+                if let Some(temp) = g.temp_celsius {
+                    format!(
+                        "{temp:.0}°C · {}/{}",
+                        format_bytes(g.vram_used_bytes),
+                        format_bytes(g.vram_total_bytes)
+                    )
+                } else {
+                    format!(
+                        "VRAM {}/{}",
+                        format_bytes(g.vram_used_bytes),
+                        format_bytes(g.vram_total_bytes)
+                    )
+                }
+            } else if let Some(temp) = g.temp_celsius {
+                format!("{temp:.0}°C · {}", compact_gpu_model(&g.name))
+            } else {
+                compact_gpu_model(&g.name)
+            }
+        } else {
+            t(lang, "无活跃 GPU", "No active GPU").to_string()
+        };
+
+        let total_disk_read: u64 = snapshot.disks.iter().map(|d| d.read_bps).sum();
+        let total_disk_write: u64 = snapshot.disks.iter().map(|d| d.write_bps).sum();
+        let disk_sub = format!(
+            "R {} · W {}",
+            format_bps(total_disk_read),
+            format_bps(total_disk_write)
+        );
+
+        let net_sub = match (
+            primary_nic
+                .and_then(|n| n.ipv4.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty()),
+            primary_nic
+                .and_then(|n| n.link_speed_mbps)
+                .filter(|&m| m > 0)
+                .map(Self::format_compact_link_speed),
+        ) {
+            (Some(ip), Some(spd)) => format!("{ip} · {spd}"),
+            (Some(ip), None) => ip.to_string(),
+            (None, Some(spd)) => format!("{spd} · ↓{}", format_bps(snapshot.total_net_rx_bps())),
+            (None, None) => format!(
+                "↓{} · ↑{}",
+                format_bps(snapshot.total_net_rx_bps()),
+                format_bps(snapshot.total_net_tx_bps())
+            ),
+        };
+
+        let channel_items = vec![
+            ChannelCardData {
                 metric: MetricKind::Cpu,
                 title: t(lang, "处理器", "CPU"),
-                model_sub: compact_cpu_model(&static_info.cpu_model),
+                subtitle: cpu_sub,
                 primary_value: format_pct(snapshot.cpu.total_pct),
-                top_right_badge: snapshot
-                    .cpu
-                    .temp_celsius
-                    .map(|t| format!("{t:.0}°C"))
-                    .unwrap_or_else(|| "—".to_string()),
                 stroke: theme.cpu_blue,
-                fill: theme.cpu_blue_fill,
                 spark_values: cpu_spark,
                 spark_max: cpu_spark_max,
             },
-            LensCardData {
+            ChannelCardData {
                 metric: MetricKind::Memory,
                 title: t(lang, "物理内存", "Memory"),
-                model_sub: compact_memory_label(static_info.memory_spec.as_deref()),
-                primary_value: format_bytes(snapshot.memory.used_bytes),
-                top_right_badge: format!("{mem_pct:.0}%"),
+                subtitle: mem_sub,
+                primary_value: format_pct(mem_pct),
                 stroke: theme.mem_violet,
-                fill: theme.mem_violet_fill,
                 spark_values: mem_spark,
                 spark_max: 100.0,
             },
-            LensCardData {
+            ChannelCardData {
                 metric: MetricKind::Gpu,
                 title: t(lang, "独立显卡", "GPU"),
-                model_sub: primary_gpu
-                    .map(|g| compact_gpu_model(&g.name))
-                    .unwrap_or_else(|| t(lang, "无活跃 GPU", "No active GPU").to_string()),
+                subtitle: gpu_sub,
                 primary_value: primary_gpu
                     .map(|g| format_pct(g.busy_pct))
                     .unwrap_or_else(|| "N/A".to_string()),
-                top_right_badge: primary_gpu
-                    .and_then(|g| g.temp_celsius)
-                    .map(|t| format!("{t:.0}°C"))
-                    .unwrap_or_else(|| "—".to_string()),
                 stroke: theme.gpu_emerald,
-                fill: theme.gpu_emerald_fill,
                 spark_values: gpu_spark,
                 spark_max: gpu_spark_max,
             },
-            LensCardData {
+            ChannelCardData {
                 metric: MetricKind::Disk,
-                title: t(lang, "存储设备", "Storage"),
-                model_sub: primary_disk
-                    .map(|d| compact_disk_model(&d.model, &d.name))
-                    .unwrap_or_else(|| t(lang, "块设备", "Block Device").to_string()),
+                title: t(lang, "存储设备", "Disk"),
+                subtitle: disk_sub,
                 primary_value: format_bps(snapshot.total_disk_bps()),
-                top_right_badge: snapshot
-                    .disks
-                    .iter()
-                    .find_map(|d| d.temp_celsius)
-                    .map(|t| format!("{t:.0}°C"))
-                    .unwrap_or_else(|| "—".to_string()),
                 stroke: theme.disk_amber,
-                fill: theme.disk_amber_fill,
                 spark_values: disk_spark_lifted,
                 spark_max: disk_spark_max,
             },
-            LensCardData {
+            ChannelCardData {
                 metric: MetricKind::Network,
                 title: t(lang, "网络接口", "Network"),
-                model_sub: primary_nic
-                    .map(|n| compact_nic_model(n.model.as_deref(), &n.interface))
-                    .unwrap_or_else(|| t(lang, "网卡", "NIC").to_string()),
+                subtitle: net_sub,
                 primary_value: format_bps(
                     snapshot
                         .total_net_rx_bps()
                         .saturating_add(snapshot.total_net_tx_bps()),
                 ),
-                top_right_badge: primary_nic
-                    .and_then(|n| n.link_speed_mbps)
-                    .filter(|&m| m > 0)
-                    .map(Self::format_compact_link_speed)
-                    .unwrap_or_else(|| "—".to_string()),
                 stroke: theme.net_cyan,
-                fill: theme.net_cyan_fill,
                 spark_values: net_spark_lifted,
                 spark_max: net_spark_max,
             },
         ];
-
-        let lens_deck = if is_wide_lens {
-            let mut dock =
-                div()
-                    .flex_shrink_0()
-                    .rounded(px(SHAPE_MD))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .overflow_hidden()
-                    .flex()
-                    .flex_row()
-                    .children(lens_items.into_iter().enumerate().map(|(i, c)| {
-                        self.render_lens_card(i, c, &theme, density, false, i < 4, cx)
-                    }));
-            if !theme.is_dark {
-                dock = dock.shadow_xs();
-            }
-            dock.into_any_element()
-        } else {
-            let mut iter = lens_items.into_iter().enumerate();
-            let row1: Vec<AnyElement> = iter
-                .by_ref()
-                .take(3)
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, true, i < 2, cx))
-                .collect();
-            let row2: Vec<AnyElement> = iter
-                .map(|(i, c)| self.render_lens_card(i, c, &theme, density, true, i < 4, cx))
-                .collect();
-            let mut dock = div()
-                .flex_shrink_0()
-                .rounded(px(SHAPE_MD))
-                .bg(theme.surface_container)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .overflow_hidden()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .flex()
-                        .flex_row()
-                        .border_b_1()
-                        .border_color(theme.border_subtle)
-                        .children(row1),
-                )
-                .child(div().flex().flex_row().children(row2));
-            if !theme.is_dark {
-                dock = dock.shadow_xs();
-            }
-            dock.into_any_element()
-        };
 
         // Left Pane Header Title & Crisp Hardware Subtitle per Metric
         let (pane_title, pane_subtitle): (String, String) = match self.metric {
@@ -5733,7 +5805,7 @@ impl Render for PerformanceView {
                                 div()
                                     .w(px(3.0))
                                     .h(px(30.0))
-                                    .rounded_full()
+                                    .rounded(px(2.0))
                                     .bg(stroke_color)
                                     .flex_shrink_0(),
                             )
@@ -5817,8 +5889,40 @@ impl Render for PerformanceView {
             self.frame_pace_task = None;
         }
 
-        if is_desktop_dual {
-            let right_w = (vw * 0.36).clamp(420.0, 680.0);
+        let (sidebar_el, compact_switcher) = if show_sidebar {
+            let sidebar =
+                floating_glass_sidebar(212.0, &theme).child(
+                    div()
+                        .id("perf-channel-sidebar-scroll")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .p(px(7.0))
+                        .child(
+                            div()
+                                .w_full()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .child(sidebar_section_title(
+                                    t(lang, "硬件遥测通道", "Hardware Channels"),
+                                    &theme,
+                                ))
+                                .children(channel_items.into_iter().enumerate().map(|(i, c)| {
+                                    self.render_sidebar_channel_card(i, c, &theme, cx)
+                                })),
+                        ),
+                );
+            (Some(sidebar), None)
+        } else {
+            (
+                None,
+                Some(self.render_compact_channel_switcher(channel_items, &theme, cx)),
+            )
+        };
+
+        let stage_inner: AnyElement = if is_desktop_dual {
+            let right_w = (stage_vw * 0.37).clamp(360.0, 640.0);
             let mut right_companion = div()
                 .id("perf-right-companion")
                 .w(px(right_w))
@@ -5839,20 +5943,18 @@ impl Render for PerformanceView {
             }
             div()
                 .size_full()
-                .pt(px(14.0))
-                .pb(px(16.0))
-                .px(px(18.0))
+                .p(px(14.0))
                 .flex()
                 .flex_col()
-                .gap(px(14.0))
-                .child(lens_deck)
+                .gap(px(12.0))
+                .children(compact_switcher)
                 .child(
                     div()
                         .flex_1()
                         .min_h_0()
                         .flex()
                         .flex_row()
-                        .gap(px(14.0))
+                        .gap(px(12.0))
                         .child(left_pane.flex_1().min_w_0().h_full())
                         .child(right_companion),
                 )
@@ -5874,17 +5976,36 @@ impl Render for PerformanceView {
             div()
                 .id("perf-scroll")
                 .size_full()
+                .min_h_0()
                 .overflow_y_scroll()
-                .pt(px(14.0))
-                .pb(px(16.0))
-                .px(px(16.0))
-                .flex()
-                .flex_col()
-                .gap(px(14.0))
-                .child(lens_deck)
-                .child(left_pane)
-                .child(div().pb(px(14.0)).child(stacked_companion))
+                .child(
+                    div()
+                        .w_full()
+                        .p(px(14.0))
+                        .pb(px(20.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        .children(compact_switcher)
+                        .child(div().w_full().flex_shrink_0().child(left_pane))
+                        .child(div().w_full().flex_shrink_0().child(stacked_companion)),
+                )
                 .into_any_element()
+        };
+
+        let stage = content_stage_sheet(&theme).child(stage_inner);
+
+        if let Some(sidebar) = sidebar_el {
+            div()
+                .size_full()
+                .flex()
+                .flex_row()
+                .gap(px(8.0))
+                .child(sidebar)
+                .child(stage)
+                .into_any_element()
+        } else {
+            stage.into_any_element()
         }
     }
 }

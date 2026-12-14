@@ -22,8 +22,11 @@ use gpui_kit::{
 use crate::app_icons::resolve_process_icon;
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
+use crate::theme::{
+    SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
+};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth};
+use crate::widgets::macos_chrome::{glass_cluster, glass_slider_bg};
 use crate::widgets::micro_bar::{micro_bar, tri_segment_bar};
 use crate::widgets::mini_sparkline::{ambient_sparkline, mini_sparkline};
 
@@ -1009,70 +1012,118 @@ impl ProcessesView {
         let border_subtle = theme.border_subtle;
         let border_strong = theme.border_strong;
         let transparent = theme.transparent;
-        let pill_h = 28.0_f32;
-        let seg_inner_h = 22.0_f32;
+        let pill_h = 30.0_f32;
+        let seg_inner_h = 24.0_f32;
         let pill_px = if tier == TableTier::S { 9.0 } else { 10.5 };
 
-        let mode_segmented = div()
-            .h(px(pill_h))
-            .flex_shrink_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .px(px(2.0))
-            .gap(px(2.0))
-            .rounded_full()
-            .bg(theme.surface_lowest)
-            .border_1()
-            .border_color(border_subtle)
-            .children(
-                view_modes
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (mode, label))| {
-                        let active = current_mode == mode;
-                        div()
-                            .id(("proc-view-mode", idx))
-                            .h(px(seg_inner_h))
-                            .px(px(if tier == TableTier::S { 9.0 } else { 11.0 }))
-                            .flex_shrink_0()
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .whitespace_nowrap()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .bg(if active {
-                                theme.secondary_container
-                            } else {
-                                gpui_kit::hsla(0.0, 0.0, 0.0, 0.0)
-                            })
-                            .text_color(if active {
-                                theme.on_secondary_container
-                            } else {
-                                theme.text_secondary
-                            })
-                            .hover(move |s| {
-                                if active {
-                                    s.opacity(0.92)
+        let mode_segmented =
+            glass_cluster(theme)
+                .flex_shrink_0()
+                .children(
+                    view_modes
+                        .into_iter()
+                        .enumerate()
+                        .map(|(idx, (mode, label))| {
+                            let active = current_mode == mode;
+                            let mut seg = div()
+                                .id(("proc-view-mode", idx))
+                                .h(px(seg_inner_h))
+                                .px(px(if tier == TableTier::S { 9.0 } else { 11.0 }))
+                                .flex_shrink_0()
+                                .rounded(px(SHAPE_SM))
+                                .border_1()
+                                .border_color(if active { border_subtle } else { transparent })
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .cursor_pointer()
+                                .text_size(px(12.0))
+                                .whitespace_nowrap()
+                                .font_weight(if active {
+                                    FontWeight::SEMIBOLD
                                 } else {
-                                    s.bg(row_hover).text_color(hover_text)
+                                    FontWeight::MEDIUM
+                                })
+                                .text_color(if active {
+                                    theme.text_primary
+                                } else {
+                                    theme.text_secondary
+                                })
+                                .hover(move |s| {
+                                    if active {
+                                        s
+                                    } else {
+                                        s.bg(row_hover).text_color(hover_text)
+                                    }
+                                })
+                                .on_click(cx.listener(move |this, _ev, _window, cx| {
+                                    this.query.mode = mode;
+                                    this.bump_structure_rev();
+                                    cx.notify();
+                                }))
+                                .child(label);
+                            if active {
+                                seg = seg.bg(glass_slider_bg(theme));
+                                if !theme.is_dark {
+                                    seg = seg.shadow_xs();
                                 }
-                            })
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                this.query.mode = mode;
-                                this.bump_structure_rev();
-                                cx.notify();
-                            }))
-                            .child(label)
-                    }),
-            );
+                            }
+                            seg
+                        }),
+                );
+
+        let scope_segmented = glass_cluster(theme).flex_shrink_0().children(
+            scope_filters
+                .into_iter()
+                .enumerate()
+                .map(|(idx, (scope, label))| {
+                    let active = current_scope == scope;
+                    let mut seg = div()
+                        .id(("proc-scope-chip", idx))
+                        .h(px(seg_inner_h))
+                        .px(px(pill_px))
+                        .flex_shrink_0()
+                        .rounded(px(SHAPE_SM))
+                        .border_1()
+                        .border_color(if active { border_subtle } else { transparent })
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .whitespace_nowrap()
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            theme.text_primary
+                        } else {
+                            theme.text_secondary
+                        })
+                        .hover(move |s| {
+                            if active {
+                                s
+                            } else {
+                                s.bg(row_hover).text_color(hover_text)
+                            }
+                        })
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            this.query.scope = scope;
+                            this.bump_structure_rev();
+                            cx.notify();
+                        }))
+                        .child(label);
+                    if active {
+                        seg = seg.bg(glass_slider_bg(theme));
+                        if !theme.is_dark {
+                            seg = seg.shadow_xs();
+                        }
+                    }
+                    seg
+                }),
+        );
 
         let divider = || {
             div()
@@ -1090,66 +1141,16 @@ impl ProcessesView {
             .items_center()
             .gap(px(6.0))
             .child(mode_segmented)
+            .child(scope_segmented)
             .child(divider());
 
-        for (idx, (scope, label)) in scope_filters.into_iter().enumerate() {
-            let active = current_scope == scope;
-            let chip = div()
-                .id(("proc-scope-chip", idx))
-                .h(px(pill_h))
-                .px(px(pill_px))
-                .flex_shrink_0()
-                .rounded(px(SHAPE_SM))
-                .border_1()
-                .border_color(if active { border_subtle } else { transparent })
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .text_size(px(12.0))
-                .whitespace_nowrap()
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::MEDIUM
-                })
-                .bg(if active {
-                    theme.secondary_container
-                } else {
-                    transparent
-                })
-                .text_color(if active {
-                    theme.on_secondary_container
-                } else {
-                    theme.text_secondary
-                })
-                .hover(move |s| {
-                    if active {
-                        s.opacity(0.92)
-                    } else {
-                        s.bg(hover_bg)
-                            .border_color(border_subtle)
-                            .text_color(hover_text)
-                    }
-                })
-                .on_click(cx.listener(move |this, _ev, _window, cx| {
-                    this.query.scope = scope;
-                    this.bump_structure_rev();
-                    cx.notify();
-                }));
-
-            left_controls = left_controls.child(chip.child(label));
-        }
-
-        left_controls = left_controls.child(divider());
-
-        // Expand All / Collapse All pill for hierarchical views
+        // Expand All / Collapse All control for hierarchical views
         if matches!(
             current_mode,
             ProcessViewMode::AppGrouped | ProcessViewMode::Tree
         ) {
             let expand_all = self.query.expand_all;
-            let expand_chip = div()
+            let mut expand_chip = div()
                 .id("proc-expand-all-chip")
                 .h(px(pill_h))
                 .px(px(pill_px))
@@ -1157,14 +1158,9 @@ impl ProcessesView {
                 .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(if expand_all {
+                    theme.glass_outer_edge
+                } else {
                     border_subtle
-                } else {
-                    transparent
-                })
-                .bg(if expand_all {
-                    theme.secondary_container
-                } else {
-                    transparent
                 })
                 .flex()
                 .items_center()
@@ -1177,23 +1173,31 @@ impl ProcessesView {
                     FontWeight::MEDIUM
                 })
                 .text_color(if expand_all {
-                    theme.on_secondary_container
+                    theme.text_primary
                 } else {
                     theme.text_secondary
                 })
                 .whitespace_nowrap()
                 .hover(move |s| {
                     if expand_all {
-                        s.bg(hover_bg).border_color(border_subtle)
+                        s.border_color(border_strong)
                     } else {
                         s.bg(hover_bg)
-                            .border_color(border_subtle)
+                            .border_color(border_strong)
                             .text_color(hover_text)
                     }
                 })
                 .on_click(cx.listener(|this, _ev, _window, cx| {
                     this.toggle_expand_all(cx);
                 }));
+            if expand_all {
+                expand_chip = expand_chip.bg(glass_slider_bg(theme));
+                if !theme.is_dark {
+                    expand_chip = expand_chip.shadow_xs();
+                }
+            } else {
+                expand_chip = expand_chip.bg(theme.glass_cluster_bg);
+            }
             left_controls = left_controls.child(expand_chip.child(if expand_all {
                 t(lang, "全部折叠", "Collapse All")
             } else {
@@ -1201,20 +1205,13 @@ impl ProcessesView {
             }));
         }
 
-        // Freeze order chip
+        // Freeze order control
         let is_hover_locked = !menu_frozen && !is_frozen && self.list_hovered;
         let show_pause_icon = menu_frozen || is_frozen || is_hover_locked;
-        let freeze_bg = if menu_frozen {
-            theme.warn_container
-        } else if is_frozen {
-            theme.secondary_container
-        } else {
-            theme.surface_container
-        };
         let freeze_fg = if menu_frozen {
             theme.status_warning
         } else if is_frozen {
-            theme.on_secondary_container
+            theme.text_primary
         } else {
             theme.text_secondary
         };
@@ -1226,7 +1223,7 @@ impl ProcessesView {
                 0.35,
             )
         } else if is_frozen {
-            border_strong
+            theme.glass_outer_edge
         } else {
             border_subtle
         };
@@ -1238,7 +1235,6 @@ impl ProcessesView {
             .rounded(px(SHAPE_SM))
             .border_1()
             .border_color(freeze_border)
-            .bg(freeze_bg)
             .cursor_pointer()
             .flex()
             .flex_row()
@@ -1257,6 +1253,16 @@ impl ProcessesView {
             .on_click(cx.listener(|this, _ev, _window, cx| {
                 this.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
             }));
+        if menu_frozen {
+            freeze_chip = freeze_chip.bg(theme.warn_container);
+        } else if is_frozen {
+            freeze_chip = freeze_chip.bg(glass_slider_bg(theme));
+            if !theme.is_dark {
+                freeze_chip = freeze_chip.shadow_xs();
+            }
+        } else {
+            freeze_chip = freeze_chip.bg(theme.glass_cluster_bg);
+        }
         if show_pause_icon {
             freeze_chip = freeze_chip.child(
                 div()
@@ -1277,9 +1283,9 @@ impl ProcessesView {
             t(lang, "冻结行序", "Freeze Order")
         }));
 
-        // Studio sidebar toggle chip (XL / L docked mode)
+        // Studio sidebar toggle control (XL / L docked mode)
         if !tier.uses_overlay_inspector() {
-            let studio_chip = div()
+            let mut studio_chip = div()
                 .id("proc-studio-toggle")
                 .h(px(pill_h))
                 .px(px(pill_px))
@@ -1287,14 +1293,9 @@ impl ProcessesView {
                 .rounded(px(SHAPE_SM))
                 .border_1()
                 .border_color(if studio_open {
+                    theme.glass_outer_edge
+                } else {
                     border_subtle
-                } else {
-                    transparent
-                })
-                .bg(if studio_open {
-                    theme.secondary_container
-                } else {
-                    transparent
                 })
                 .flex()
                 .items_center()
@@ -1307,17 +1308,17 @@ impl ProcessesView {
                     FontWeight::MEDIUM
                 })
                 .text_color(if studio_open {
-                    theme.on_secondary_container
+                    theme.text_primary
                 } else {
                     theme.text_secondary
                 })
                 .whitespace_nowrap()
                 .hover(move |s| {
                     if studio_open {
-                        s.bg(hover_bg).border_color(border_subtle)
+                        s.border_color(border_strong)
                     } else {
                         s.bg(hover_bg)
-                            .border_color(border_subtle)
+                            .border_color(border_strong)
                             .text_color(hover_text)
                     }
                 })
@@ -1325,6 +1326,14 @@ impl ProcessesView {
                     this.studio_collapsed = !this.studio_collapsed;
                     cx.notify();
                 }));
+            if studio_open {
+                studio_chip = studio_chip.bg(glass_slider_bg(theme));
+                if !theme.is_dark {
+                    studio_chip = studio_chip.shadow_xs();
+                }
+            } else {
+                studio_chip = studio_chip.bg(theme.glass_cluster_bg);
+            }
             left_controls =
                 left_controls.child(studio_chip.child(t(lang, "详情边栏", "Inspector")));
         }
@@ -1826,7 +1835,7 @@ impl ProcessesView {
                     .min_w(px(20.0))
                     .flex_shrink_0()
                     .px(px(5.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_XS))
                     .bg(count_pill_bg)
                     .flex()
                     .items_center()
@@ -1846,7 +1855,7 @@ impl ProcessesView {
                     .min_w(px(20.0))
                     .flex_shrink_0()
                     .px(px(5.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_XS))
                     .bg(count_pill_bg)
                     .flex()
                     .items_center()
@@ -1867,7 +1876,7 @@ impl ProcessesView {
                     .h(px(18.0))
                     .flex_shrink_0()
                     .px(px(6.0))
-                    .rounded(px(SHAPE_SM))
+                    .rounded(px(SHAPE_XS))
                     .bg(theme.surface_container)
                     .border_1()
                     .border_color(theme.border_subtle)
@@ -1978,7 +1987,7 @@ impl ProcessesView {
                                 .flex_shrink_0()
                                 .px(px(6.0))
                                 .py(px(1.5))
-                                .rounded(px(SHAPE_SM))
+                                .rounded(px(SHAPE_XS))
                                 .bg(st_bg)
                                 .text_size(px(11.5))
                                 .line_height(relative(1.1))
@@ -2387,7 +2396,7 @@ impl ProcessesView {
                             .flex_shrink_0()
                             .px(px(8.0))
                             .py(px(2.5))
-                            .rounded(px(SHAPE_SM))
+                            .rounded(px(SHAPE_XS))
                             .bg(theme.stage_bg)
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
@@ -2934,7 +2943,7 @@ impl ProcessesView {
                 .top(px(0.0))
                 .right(px(0.0))
                 .bottom(px(0.0))
-                .rounded_l(px(SHAPE_LG))
+                .rounded_l(px(SHAPE_SHEET))
                 .shadow_lg()
                 .on_click(|_ev, _window, cx| {
                     cx.stop_propagation();
@@ -2989,7 +2998,7 @@ impl ProcessesView {
                     .id("xray-pill-pause")
                     .h(px(26.0))
                     .px(px(9.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .bg(pause_bg)
                     .border_1()
                     .border_color(pause_border)
@@ -3024,7 +3033,7 @@ impl ProcessesView {
                     .id("xray-pill-resume")
                     .h(px(26.0))
                     .px(px(9.0))
-                    .rounded_full()
+                    .rounded(px(SHAPE_SM))
                     .bg(theme.surface_high)
                     .border_1()
                     .border_color(theme.border_subtle)
@@ -3081,7 +3090,7 @@ impl ProcessesView {
                         .id(("xray-pill-ccd", ccd_idx))
                         .h(px(26.0))
                         .px(px(9.0))
-                        .rounded_full()
+                        .rounded(px(SHAPE_SM))
                         .bg(pill_bg)
                         .border_1()
                         .border_color(pill_border)
@@ -3118,7 +3127,7 @@ impl ProcessesView {
                         .id("xray-pill-all-cores")
                         .h(px(26.0))
                         .px(px(9.0))
-                        .rounded_full()
+                        .rounded(px(SHAPE_SM))
                         .bg(theme.surface_high)
                         .border_1()
                         .border_color(theme.border_subtle)
@@ -3253,7 +3262,7 @@ impl ProcessesView {
                                             .w(px(22.0))
                                             .h(px(22.0))
                                             .flex_shrink_0()
-                                            .rounded(px(SHAPE_SM))
+                                            .rounded(px(SHAPE_XS))
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -3479,7 +3488,7 @@ impl ProcessesView {
                                             .flex_shrink_0()
                                             .px(px(5.0))
                                             .py(px(1.0))
-                                            .rounded(px(SHAPE_SM))
+                                            .rounded(px(SHAPE_XS))
                                             .bg(theme.surface_high)
                                             .border_1()
                                             .border_color(theme.border_subtle)
@@ -3633,7 +3642,7 @@ impl ProcessesView {
                     div()
                         .px(px(7.0))
                         .py(px(2.0))
-                        .rounded_full()
+                        .rounded(px(SHAPE_XS))
                         .bg(chip_bg)
                         .border_1()
                         .border_color(chip_border)
@@ -3654,7 +3663,7 @@ impl ProcessesView {
                     div()
                         .px(px(7.0))
                         .py(px(2.0))
-                        .rounded_full()
+                        .rounded(px(SHAPE_XS))
                         .bg(theme.surface_high)
                         .border_1()
                         .border_color(theme.border_subtle)
@@ -3779,7 +3788,7 @@ impl ProcessesView {
                         .w(px(28.0))
                         .h(px(28.0))
                         .flex_shrink_0()
-                        .rounded_full()
+                        .rounded(px(SHAPE_SM))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -3794,7 +3803,7 @@ impl ProcessesView {
                 ),
         )
         .child(body)
-        // Bottom MD3 full-pill action buttons
+        // Bottom macOS 27 action buttons
         .child(
             div()
                 .pt(px(10.0))
@@ -3813,7 +3822,7 @@ impl ProcessesView {
                                 .id("btn-proc-stop")
                                 .flex_1()
                                 .h(px(34.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .bg(theme.surface_high)
                                 .border_1()
                                 .border_color(theme.border_subtle)
@@ -3862,7 +3871,7 @@ impl ProcessesView {
                                 .id("btn-proc-nice")
                                 .flex_1()
                                 .h(px(34.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .bg(theme.surface_high)
                                 .border_1()
                                 .border_color(theme.border_subtle)
@@ -3894,7 +3903,7 @@ impl ProcessesView {
                                 .id("btn-proc-term")
                                 .flex_1()
                                 .h(px(34.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .bg(term_bg)
                                 .border_1()
                                 .border_color(term_border)
@@ -3930,7 +3939,7 @@ impl ProcessesView {
                                 .id("btn-proc-kill")
                                 .flex_1()
                                 .h(px(34.0))
-                                .rounded_full()
+                                .rounded(px(SHAPE_SM))
                                 .bg(theme.danger)
                                 .border_1()
                                 .border_color(kill_border)
@@ -4548,7 +4557,7 @@ impl Render for ProcessesView {
                                         div()
                                             .w(px(38.0))
                                             .h(px(38.0))
-                                            .rounded_full()
+                                            .rounded(px(SHAPE_MD))
                                             .bg(theme.surface_container)
                                             .border_1()
                                             .border_color(theme.border_subtle)
@@ -4589,7 +4598,7 @@ impl Render for ProcessesView {
                                             .mt(px(4.0))
                                             .h(px(30.0))
                                             .px(px(12.0))
-                                            .rounded_full()
+                                            .rounded(px(SHAPE_SM))
                                             .bg(theme.surface_container)
                                             .border_1()
                                             .border_color(theme.border_subtle)

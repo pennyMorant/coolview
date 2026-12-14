@@ -38,6 +38,7 @@ pub struct TelemetryState {
     pub context_menu_frozen: bool,
     pub active_page: ActivePage,
     pub last_non_settings_page: ActivePage,
+    pub secondary_sidebar_collapsed: bool,
     pub performance_metric: MetricKind,
     pub dark_mode: bool,
     pub language: AppLanguage,
@@ -99,6 +100,7 @@ impl TelemetryState {
             context_menu_frozen: false,
             active_page: ActivePage::Processes,
             last_non_settings_page: ActivePage::Processes,
+            secondary_sidebar_collapsed: false,
             performance_metric: MetricKind::Cpu,
             dark_mode: settings.dark_mode,
             language: settings.language,
@@ -353,6 +355,11 @@ impl TelemetryState {
         } else {
             self.set_active_page(ActivePage::Settings, cx);
         }
+    }
+
+    pub fn toggle_secondary_sidebar(&mut self, cx: &mut Context<Self>) {
+        self.secondary_sidebar_collapsed = !self.secondary_sidebar_collapsed;
+        cx.notify();
     }
 
     pub fn set_github_token(&mut self, token: Option<String>, cx: &mut Context<Self>) {

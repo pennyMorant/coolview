@@ -18,6 +18,9 @@ use crate::theme::{
     SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family, ui_font_family,
 };
 use crate::tray::TrayCapabilities;
+use crate::widgets::macos_chrome::{
+    content_stage_sheet, floating_glass_sidebar, sidebar_nav_row, sidebar_section_title,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SettingsSection {
@@ -390,10 +393,49 @@ impl SettingsView {
         cx.notify();
     }
 
-    fn render_section_rail(
+    fn render_glass_sidebar(
         &self,
-        wide: bool,
-        density: UiDensity,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let mut inner = div()
+            .id("settings-sidebar-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .p(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(sidebar_section_title(
+                t(lang, "设置分类", "Categories"),
+                theme,
+            ));
+
+        for (idx, section) in SettingsSection::ALL.into_iter().enumerate() {
+            let active = self.active_section == section;
+            inner = inner.child(
+                sidebar_nav_row(
+                    ("settings-rail-item", idx),
+                    section.icon(),
+                    section.label(lang),
+                    None,
+                    active,
+                    theme,
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.active_section = section;
+                    cx.notify();
+                })),
+            );
+        }
+
+        floating_glass_sidebar(204.0, theme).child(inner)
+    }
+
+    fn render_compact_section_strip(
+        &self,
         lang: AppLanguage,
         theme: ThemePalette,
         cx: &mut Context<Self>,
@@ -403,208 +445,89 @@ impl SettingsView {
         let text_primary = theme.text_primary;
         let transparent = theme.transparent;
 
-        let rail_w = match density {
-            UiDensity::Compact => 204.0,
-            UiDensity::Standard => 222.0,
-            UiDensity::Spacious => 240.0,
-        };
-
-        if wide {
-            div()
-                .w(px(rail_w))
-                .flex_shrink_0()
-                .h_full()
-                .px(px(12.0))
-                .py(px(16.0))
-                .bg(theme.surface_low)
-                .border_r_1()
-                .border_color(theme.border_subtle)
-                .flex()
-                .flex_col()
-                .gap(px(4.0))
-                .child(
-                    div()
-                        .px(px(12.0))
-                        .pb(px(10.0))
-                        .mb(px(4.0))
-                        .border_b_1()
-                        .border_color(theme.border_subtle)
-                        .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.text_muted)
-                        .child(t(lang, "设置分类", "CATEGORIES")),
-                )
-                .children(
-                    SettingsSection::ALL
-                        .into_iter()
-                        .enumerate()
-                        .map(|(idx, section)| {
-                            let active = self.active_section == section;
-                            let mut item = div()
-                                .id(("settings-rail-item", idx))
-                                .relative()
-                                .h(px(40.0))
-                                .pl(px(14.0))
-                                .pr(px(12.0))
-                                .rounded(px(SHAPE_MD))
-                                .cursor_pointer()
-                                .bg(if active {
-                                    theme.secondary_container
+        div()
+            .w_full()
+            .flex_shrink_0()
+            .px(px(16.0))
+            .py(px(10.0))
+            .bg(theme.surface_low)
+            .border_b_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .children(
+                SettingsSection::ALL
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, section)| {
+                        let active = self.active_section == section;
+                        let mut item = div()
+                            .id(("settings-rail-pill", idx))
+                            .h(px(32.0))
+                            .px(px(11.0))
+                            .rounded(px(SHAPE_SM))
+                            .cursor_pointer()
+                            .bg(if active {
+                                theme.secondary_container
+                            } else {
+                                transparent
+                            })
+                            .border_1()
+                            .border_color(if active {
+                                theme.border_subtle
+                            } else {
+                                transparent
+                            })
+                            .text_color(if active {
+                                theme.on_secondary_container
+                            } else {
+                                theme.text_secondary
+                            })
+                            .hover(move |s| {
+                                if active {
+                                    s
                                 } else {
-                                    transparent
-                                })
-                                .border_1()
-                                .border_color(if active {
-                                    theme.border_subtle
-                                } else {
-                                    transparent
-                                })
-                                .text_color(if active {
-                                    theme.on_secondary_container
-                                } else {
-                                    theme.text_secondary
-                                })
-                                .hover(move |s| {
-                                    if active {
-                                        s
+                                    s.bg(hover_bg)
+                                        .border_color(hover_border)
+                                        .text_color(text_primary)
+                                }
+                            })
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.active_section = section;
+                                cx.notify();
+                            }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(14.0))
+                                    .child(section.icon()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .font_weight(if active {
+                                        FontWeight::SEMIBOLD
                                     } else {
-                                        s.bg(hover_bg)
-                                            .border_color(hover_border)
-                                            .text_color(text_primary)
-                                    }
-                                })
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(10.0))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.active_section = section;
-                                    cx.notify();
-                                }))
-                                .children(active.then(|| {
-                                    div()
-                                        .absolute()
-                                        .left(px(4.0))
-                                        .top(px(9.0))
-                                        .bottom(px(9.0))
-                                        .w(px(3.0))
-                                        .rounded_full()
-                                        .bg(theme.accent)
-                                }))
-                                .child(
-                                    div()
-                                        .w(px(18.0))
-                                        .flex_shrink_0()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(16.0))
-                                        .child(section.icon()),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .truncate()
-                                        .text_size(px(13.5))
-                                        .font_weight(if active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .child(section.label(lang)),
-                                );
-                            if active && !theme.is_dark {
-                                item = item.shadow_xs();
-                            }
-                            item
-                        }),
-                )
-        } else {
-            div()
-                .w_full()
-                .flex_shrink_0()
-                .px(px(16.0))
-                .py(px(10.0))
-                .bg(theme.surface_low)
-                .border_b_1()
-                .border_color(theme.border_subtle)
-                .flex()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap(px(6.0))
-                .children(
-                    SettingsSection::ALL
-                        .into_iter()
-                        .enumerate()
-                        .map(|(idx, section)| {
-                            let active = self.active_section == section;
-                            let mut pill = div()
-                                .id(("settings-rail-pill", idx))
-                                .h(px(34.0))
-                                .px(px(12.0))
-                                .rounded_full()
-                                .cursor_pointer()
-                                .bg(if active {
-                                    theme.secondary_container
-                                } else {
-                                    transparent
-                                })
-                                .border_1()
-                                .border_color(if active {
-                                    theme.border_subtle
-                                } else {
-                                    transparent
-                                })
-                                .text_color(if active {
-                                    theme.on_secondary_container
-                                } else {
-                                    theme.text_secondary
-                                })
-                                .hover(move |s| {
-                                    if active {
-                                        s
-                                    } else {
-                                        s.bg(hover_bg)
-                                            .border_color(hover_border)
-                                            .text_color(text_primary)
-                                    }
-                                })
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .whitespace_nowrap()
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.active_section = section;
-                                    cx.notify();
-                                }))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(14.5))
-                                        .child(section.icon()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.5))
-                                        .font_weight(if active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::NORMAL
-                                        })
-                                        .child(section.label(lang)),
-                                );
-                            if active && !theme.is_dark {
-                                pill = pill.shadow_xs();
-                            }
-                            pill
-                        }),
-                )
-        }
+                                        FontWeight::NORMAL
+                                    })
+                                    .child(section.label(lang)),
+                            );
+                        if active && !theme.is_dark {
+                            item = item.shadow_xs();
+                        }
+                        item
+                    }),
+            )
     }
 
     fn render_appearance_section(
@@ -677,7 +600,7 @@ impl SettingsView {
                             .items_center()
                             .gap(px(2.0))
                             .p(px(3.0))
-                            .rounded_full()
+                            .rounded(px(SHAPE_MD))
                             .bg(theme.surface_low)
                             .border_1()
                             .border_color(theme.border_subtle)
@@ -689,7 +612,7 @@ impl SettingsView {
                                         .id(("settings-theme-pill", idx))
                                         .h(px(30.0))
                                         .px(px(12.0))
-                                        .rounded_full()
+                                        .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
                                             theme.border_subtle
@@ -790,7 +713,7 @@ impl SettingsView {
                             .items_center()
                             .gap(px(2.0))
                             .p(px(3.0))
-                            .rounded_full()
+                            .rounded(px(SHAPE_MD))
                             .bg(theme.surface_low)
                             .border_1()
                             .border_color(theme.border_subtle)
@@ -802,7 +725,7 @@ impl SettingsView {
                                         .id(("settings-lang-pill", idx))
                                         .h(px(30.0))
                                         .px(px(12.0))
-                                        .rounded_full()
+                                        .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
                                             theme.border_subtle
@@ -934,7 +857,7 @@ impl SettingsView {
                             .items_center()
                             .gap(px(2.0))
                             .p(px(3.0))
-                            .rounded_full()
+                            .rounded(px(SHAPE_MD))
                             .bg(theme.surface_low)
                             .border_1()
                             .border_color(theme.border_subtle)
@@ -946,7 +869,7 @@ impl SettingsView {
                                         .id(("settings-interval-pill", idx))
                                         .h(px(30.0))
                                         .px(px(12.0))
-                                        .rounded_full()
+                                        .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
                                             theme.border_subtle
@@ -1034,7 +957,7 @@ impl SettingsView {
                             .items_center()
                             .gap(px(2.0))
                             .p(px(3.0))
-                            .rounded_full()
+                            .rounded(px(SHAPE_MD))
                             .bg(theme.surface_low)
                             .border_1()
                             .border_color(theme.border_subtle)
@@ -1045,7 +968,7 @@ impl SettingsView {
                                         .id(("settings-refresh-mode-pill", idx))
                                         .h(px(30.0))
                                         .px(px(12.0))
-                                        .rounded_full()
+                                        .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
                                             theme.border_subtle
@@ -1283,7 +1206,7 @@ impl SettingsView {
                                     .flex_shrink_0()
                                     .h(px(36.0))
                                     .px(px(14.0))
-                                    .rounded_full()
+                                    .rounded(px(SHAPE_SM))
                                     .cursor_pointer()
                                     .bg(theme.surface_low)
                                     .border_1()
@@ -1330,7 +1253,7 @@ impl SettingsView {
                                             .id("settings-token-save")
                                             .h(px(34.0))
                                             .px(px(14.0))
-                                            .rounded_full()
+                                            .rounded(px(SHAPE_SM))
                                             .cursor_pointer()
                                             .bg(theme.primary_container)
                                             .border_1()
@@ -1365,7 +1288,7 @@ impl SettingsView {
                                             .id("settings-token-clear")
                                             .h(px(34.0))
                                             .px(px(14.0))
-                                            .rounded_full()
+                                            .rounded(px(SHAPE_SM))
                                             .cursor_pointer()
                                             .bg(theme.surface_low)
                                             .border_1()
@@ -1727,7 +1650,7 @@ impl SettingsView {
                                             .flex_shrink_0()
                                             .h(px(28.0))
                                             .px(px(11.0))
-                                            .rounded_full()
+                                            .rounded(px(SHAPE_SM))
                                             .cursor_pointer()
                                             .bg(if mcp_copied {
                                                 theme.status_healthy_bg
@@ -2026,7 +1949,7 @@ impl SettingsView {
                                     .items_center()
                                     .gap(px(2.0))
                                     .p(px(3.0))
-                                    .rounded_full()
+                                    .rounded(px(SHAPE_MD))
                                     .bg(theme.surface_low)
                                     .border_1()
                                     .border_color(theme.border_subtle)
@@ -2038,7 +1961,7 @@ impl SettingsView {
                                                 .id(("settings-channel-pill", idx))
                                                 .h(px(30.0))
                                                 .px(px(12.0))
-                                                .rounded_full()
+                                                .rounded(px(SHAPE_SM))
                                                 .border_1()
                                                 .border_color(if active {
                                                     theme.border_subtle
@@ -2196,7 +2119,7 @@ impl SettingsView {
                                     .flex_shrink_0()
                                     .h(px(34.0))
                                     .px(px(14.0))
-                                    .rounded_full()
+                                    .rounded(px(SHAPE_SM))
                                     .cursor_pointer()
                                     .bg(theme.primary_container)
                                     .border_1()
@@ -2435,7 +2358,7 @@ impl SettingsView {
                                     .flex_shrink_0()
                                     .h(px(34.0))
                                     .px(px(14.0))
-                                    .rounded_full()
+                                    .rounded(px(SHAPE_SM))
                                     .cursor_pointer()
                                     .bg(if mcp_copied_feedback {
                                         theme.status_healthy_bg
@@ -2624,11 +2547,20 @@ impl SettingsView {
 
 impl Render for SettingsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (dark_mode, lang, settings, build_info, install_kind, update_status) = {
+        let (
+            dark_mode,
+            lang,
+            secondary_sidebar_collapsed,
+            settings,
+            build_info,
+            install_kind,
+            update_status,
+        ) = {
             let state = self.telemetry.read(cx);
             (
                 state.dark_mode,
                 state.resolved_language,
+                state.secondary_sidebar_collapsed,
                 state.hub.settings(),
                 state.hub.build_info(),
                 state.hub.install_kind().clone(),
@@ -2646,7 +2578,7 @@ impl Render for SettingsView {
 
         let theme = ThemePalette::from_dark(dark_mode);
         let vw = f32::from(window.viewport_size().width);
-        let wide = vw >= 920.0;
+        let show_sidebar = vw >= 860.0 && !secondary_sidebar_collapsed;
         let density = UiDensity::from_viewport(vw);
         let card_pad = match density {
             UiDensity::Compact => 16.0,
@@ -2688,7 +2620,7 @@ impl Render for SettingsView {
             .px(px(24.0))
             .pt(px(24.0))
             .pb(px(28.0));
-        if wide {
+        if show_sidebar {
             right_content = right_content.h_full();
         }
         let right_content = right_content.child(
@@ -2754,22 +2686,20 @@ impl Render for SettingsView {
                 .child(section_body),
         );
 
-        if wide {
+        if show_sidebar {
             div()
                 .size_full()
                 .flex()
                 .flex_row()
-                .overflow_hidden()
-                .child(self.render_section_rail(true, density, lang, theme, cx))
-                .child(right_content)
+                .gap(px(8.0))
+                .child(self.render_glass_sidebar(lang, &theme, cx))
+                .child(content_stage_sheet(&theme).child(right_content))
         } else {
-            div()
-                .size_full()
-                .flex()
-                .flex_col()
-                .overflow_hidden()
-                .child(self.render_section_rail(false, density, lang, theme, cx))
-                .child(right_content)
+            div().size_full().flex().child(
+                content_stage_sheet(&theme)
+                    .child(self.render_compact_section_strip(lang, theme, cx))
+                    .child(right_content),
+            )
         }
     }
 }

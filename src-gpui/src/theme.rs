@@ -75,16 +75,17 @@ pub fn mono_font_family() -> &'static str {
         .unwrap_or("monospace")
 }
 
-/// Official Material Design 3 Shape Scale tokens (in logical pixels).
+/// macOS 27 (Golden Gate) Concentric Corner Radius Scale (in logical pixels).
 ///
-/// Strictly separates Chips (`SHAPE_SM = 8.0`) from Action Buttons / Segmented Buttons /
-/// Navigation Active Pills / Search Bar (`rounded_full()`), and Containers (`12`/`16`/`28`).
-pub const SHAPE_XS: f32 = 4.0;
-pub const SHAPE_SM: f32 = 8.0;
-pub const SHAPE_MD: f32 = 12.0;
-pub const SHAPE_LG: f32 = 16.0;
-pub const SHAPE_SHEET: f32 = 18.0;
-pub const SHAPE_XL: f32 = 28.0;
+/// Follows Apple's `R_inner = R_outer - inset` concentric geometry:
+/// 20px window -> 13px floating sidebar & content stage (7px inset) -> 10px cards & glass clusters
+/// -> 7.5px inner controls, buttons & sliders -> 4.5px status chips & kbd caps.
+pub const SHAPE_XS: f32 = 4.5;
+pub const SHAPE_SM: f32 = 7.5;
+pub const SHAPE_MD: f32 = 10.0;
+pub const SHAPE_LG: f32 = 11.0;
+pub const SHAPE_SHEET: f32 = 13.0;
+pub const SHAPE_XL: f32 = 16.0;
 
 /// Convert a 24-bit RGB hex value and alpha into GPUI `Hsla`.
 fn hex_rgba(hex: u32, alpha: f32) -> Hsla {
@@ -151,7 +152,8 @@ pub struct ThemePalette {
     pub err_container: Hsla,
     pub outline_variant: Hsla,
 
-    // Window background (MD3 surface_dim)
+    // Window background
+    #[allow(dead_code)]
     pub window_bg: Hsla,
     pub pill_track_bg: Hsla,
 
@@ -194,28 +196,37 @@ pub struct ThemePalette {
     pub accent: Hsla,
     pub on_accent: Hsla,
     pub danger: Hsla,
+
+    // macOS 27 (Golden Gate) Refined Liquid Glass functional layer tokens
+    pub glass_sidebar_bg: Hsla,
+    pub glass_cluster_bg: Hsla,
+    pub glass_slider_top: Hsla,
+    pub glass_slider_bottom: Hsla,
+    pub glass_specular_rim: Hsla,
+    pub glass_outer_edge: Hsla,
 }
 
 impl ThemePalette {
     pub fn dark() -> Self {
-        // Obsidian Graphite: calm, ultra-low-chroma dark elevation with luminous telemetry
-        let shell_bg = hex_rgba(0x0C0E12, 1.0);
-        let stage_bg = hex_rgba(0x12151B, 1.0);
-        let surface_lowest = hex_rgba(0x0E1015, 1.0);
+        // macOS 27 Golden Gate Space Gray:
+        // Diffused Liquid Glass functional layers + pure, solid high-contrast content stage
+        let shell_bg = hex_rgba(0x111318, 1.0);
+        let stage_bg = hex_rgba(0x17191E, 1.0);
+        let surface_lowest = hex_rgba(0x121419, 1.0);
         let window_bg = shell_bg;
         let surface_low = stage_bg;
-        let surface_container = hex_rgba(0x181C24, 1.0);
-        let surface_high = hex_rgba(0x202530, 1.0);
-        let surface_highest = hex_rgba(0x2A303E, 1.0);
+        let surface_container = hex_rgba(0x1E2128, 1.0);
+        let surface_high = hex_rgba(0x272B34, 1.0);
+        let surface_highest = hex_rgba(0x323744, 1.0);
 
-        let accent = hex_rgba(0x6BA8FF, 1.0);
-        let primary_container = hex_rgba(0x1A3D6E, 1.0);
-        let on_primary_container = hex_rgba(0xE2F0FF, 1.0);
-        let secondary_container = hex_rgba(0x1E293B, 1.0);
-        let on_secondary_container = hex_rgba(0xDCEBFF, 1.0);
+        let accent = hex_rgba(0x3B9BFF, 1.0);
+        let primary_container = hex_rgba(0x1A365D, 1.0);
+        let on_primary_container = hex_rgba(0xE6F2FF, 1.0);
+        let secondary_container = hex_rgba(0x262B35, 1.0);
+        let on_secondary_container = hex_rgba(0xE8ECF4, 1.0);
         let warn_container = hex_rgba(0x362510, 1.0);
         let err_container = hex_rgba(0x3E1820, 1.0);
-        let outline_variant = hex_rgba(0xFFFFFF, 0.09);
+        let outline_variant = hex_rgba(0xFFFFFF, 0.095);
 
         Self {
             is_dark: true,
@@ -230,8 +241,8 @@ impl ThemePalette {
             surface_highest,
 
             transparent: hsla(0.0, 0.0, 0.0, 0.0),
-            scrim: hex_rgba(0x04060A, 0.62),
-            focus_ring: hex_rgba(0x6BA8FF, 0.58),
+            scrim: hex_rgba(0x05070B, 0.62),
+            focus_ring: hex_rgba(0x0A84FF, 0.62),
 
             primary_container,
             on_primary_container,
@@ -242,60 +253,68 @@ impl ThemePalette {
             outline_variant,
 
             window_bg,
-            pill_track_bg: surface_lowest,
+            pill_track_bg: hex_rgba(0x14171D, 1.0),
 
-            border_subtle: hex_rgba(0xFFFFFF, 0.075),
+            border_subtle: hex_rgba(0xFFFFFF, 0.08),
             border_strong: hex_rgba(0xFFFFFF, 0.16),
             grid_line: hex_rgba(0xFFFFFF, 0.05),
 
-            row_hover: hex_rgba(0xFFFFFF, 0.055),
-            row_selected: hex_rgba(0x6BA8FF, 0.15),
+            row_hover: hex_rgba(0xFFFFFF, 0.052),
+            row_selected: hex_rgba(0x0A84FF, 0.16),
 
-            text_primary: hex_rgba(0xF1F4F9, 1.0),
-            text_secondary: hex_rgba(0xB6BECD, 1.0),
-            text_muted: hex_rgba(0x8D97A9, 1.0),
+            text_primary: hex_rgba(0xF4F6FA, 1.0),
+            text_secondary: hex_rgba(0xB8C0CE, 1.0),
+            text_muted: hex_rgba(0x8D96A6, 1.0),
 
-            cpu_blue: hex_rgba(0x6BA8FF, 1.0),
-            cpu_blue_fill: hex_rgba(0x6BA8FF, 0.16),
-            mem_violet: hex_rgba(0xAF88FA, 1.0),
-            mem_violet_fill: hex_rgba(0xAF88FA, 0.16),
-            gpu_emerald: hex_rgba(0x34D399, 1.0),
-            gpu_emerald_fill: hex_rgba(0x34D399, 0.16),
+            cpu_blue: hex_rgba(0x58A6FF, 1.0),
+            cpu_blue_fill: hex_rgba(0x58A6FF, 0.16),
+            mem_violet: hex_rgba(0xB48EFF, 1.0),
+            mem_violet_fill: hex_rgba(0xB48EFF, 0.16),
+            gpu_emerald: hex_rgba(0x32D583, 1.0),
+            gpu_emerald_fill: hex_rgba(0x32D583, 0.16),
             disk_amber: hex_rgba(0xF5B731, 1.0),
             disk_amber_fill: hex_rgba(0xF5B731, 0.16),
             net_cyan: hex_rgba(0x38BDF8, 1.0),
             net_cyan_fill: hex_rgba(0x38BDF8, 0.16),
             zram_teal: hex_rgba(0x2DD4BF, 1.0),
 
-            status_healthy: hex_rgba(0x34D399, 1.0),
+            status_healthy: hex_rgba(0x32D583, 1.0),
             status_healthy_bg: hex_rgba(0x103224, 0.96),
             status_warning: hex_rgba(0xF5B731, 1.0),
             status_warning_bg: warn_container,
-            status_critical: hex_rgba(0xF87171, 1.0),
+            status_critical: hex_rgba(0xF97066, 1.0),
             status_critical_bg: err_container,
 
             accent,
             on_accent: hex_rgba(0x090E18, 1.0),
-            danger: hex_rgba(0xF87171, 1.0),
+            danger: hex_rgba(0xF97066, 1.0),
+
+            glass_sidebar_bg: hex_rgba(0x1B1E25, 0.96),
+            glass_cluster_bg: hex_rgba(0x161920, 0.96),
+            glass_slider_top: hex_rgba(0x3A4150, 1.0),
+            glass_slider_bottom: hex_rgba(0x2B303C, 1.0),
+            glass_specular_rim: hex_rgba(0xFFFFFF, 0.16),
+            glass_outer_edge: hex_rgba(0xFFFFFF, 0.105),
         }
     }
 
     pub fn light() -> Self {
-        // Alabaster Studio: crisp paper-white stage on soft neutral shell with WCAG AA+ contrast
-        let shell_bg = hex_rgba(0xEDEFF3, 1.0);
+        // macOS 27 Golden Gate Silver Daylight:
+        // Diffused silver-white Liquid Glass chrome + crisp pure white content stage
+        let shell_bg = hex_rgba(0xEAECEF, 1.0);
         let stage_bg = hex_rgba(0xFFFFFF, 1.0);
         let surface_lowest = hex_rgba(0xFFFFFF, 1.0);
         let window_bg = shell_bg;
-        let surface_low = hex_rgba(0xF8F9FB, 1.0);
-        let surface_container = hex_rgba(0xF3F5F8, 1.0);
-        let surface_high = hex_rgba(0xE9EDF3, 1.0);
-        let surface_highest = hex_rgba(0xDCE2EC, 1.0);
+        let surface_low = hex_rgba(0xF7F8FB, 1.0);
+        let surface_container = hex_rgba(0xF4F6F9, 1.0);
+        let surface_high = hex_rgba(0xEAEDF3, 1.0);
+        let surface_highest = hex_rgba(0xDCE1EA, 1.0);
 
-        let accent = hex_rgba(0x1D4ED8, 1.0);
-        let primary_container = hex_rgba(0xD6E6FF, 1.0);
-        let on_primary_container = hex_rgba(0x163A7A, 1.0);
-        let secondary_container = hex_rgba(0xEBF1FA, 1.0);
-        let on_secondary_container = hex_rgba(0x1E40AF, 1.0);
+        let accent = hex_rgba(0x0066DC, 1.0);
+        let primary_container = hex_rgba(0xDCEBFF, 1.0);
+        let on_primary_container = hex_rgba(0x103A7A, 1.0);
+        let secondary_container = hex_rgba(0xE8EDF5, 1.0);
+        let on_secondary_container = hex_rgba(0x1F2937, 1.0);
         let warn_container = hex_rgba(0xFEF3C7, 1.0);
         let err_container = hex_rgba(0xFEE2E2, 1.0);
         let outline_variant = hex_rgba(0x0F172A, 0.11);
@@ -313,8 +332,8 @@ impl ThemePalette {
             surface_highest,
 
             transparent: hsla(0.0, 0.0, 0.0, 0.0),
-            scrim: hex_rgba(0x0F172A, 0.28),
-            focus_ring: hex_rgba(0x1D4ED8, 0.46),
+            scrim: hex_rgba(0x0F172A, 0.26),
+            focus_ring: hex_rgba(0x007AFF, 0.48),
 
             primary_container,
             on_primary_container,
@@ -325,21 +344,21 @@ impl ThemePalette {
             outline_variant,
 
             window_bg,
-            pill_track_bg: hex_rgba(0xECEFF4, 1.0),
+            pill_track_bg: hex_rgba(0xE3E6EC, 1.0),
 
             border_subtle: hex_rgba(0x0F172A, 0.085),
-            border_strong: hex_rgba(0x0F172A, 0.18),
+            border_strong: hex_rgba(0x0F172A, 0.16),
             grid_line: hex_rgba(0x0F172A, 0.055),
 
-            row_hover: hex_rgba(0x0F172A, 0.048),
-            row_selected: hex_rgba(0x1D4ED8, 0.10),
+            row_hover: hex_rgba(0x0F172A, 0.045),
+            row_selected: hex_rgba(0x007AFF, 0.11),
 
             text_primary: hex_rgba(0x0F172A, 1.0),
             text_secondary: hex_rgba(0x475467, 1.0),
             text_muted: hex_rgba(0x5B6472, 1.0),
 
-            cpu_blue: hex_rgba(0x2563EB, 1.0),
-            cpu_blue_fill: hex_rgba(0x2563EB, 0.13),
+            cpu_blue: hex_rgba(0x0066DC, 1.0),
+            cpu_blue_fill: hex_rgba(0x0066DC, 0.13),
             mem_violet: hex_rgba(0x7C3AED, 1.0),
             mem_violet_fill: hex_rgba(0x7C3AED, 0.13),
             gpu_emerald: hex_rgba(0x047857, 1.0),
@@ -360,6 +379,13 @@ impl ThemePalette {
             accent,
             on_accent: hex_rgba(0xFFFFFF, 1.0),
             danger: hex_rgba(0xDC2626, 1.0),
+
+            glass_sidebar_bg: hex_rgba(0xF6F7FA, 0.97),
+            glass_cluster_bg: hex_rgba(0xE3E6EC, 0.94),
+            glass_slider_top: hex_rgba(0xFFFFFF, 1.0),
+            glass_slider_bottom: hex_rgba(0xF7F9FC, 1.0),
+            glass_specular_rim: hex_rgba(0xFFFFFF, 0.92),
+            glass_outer_edge: hex_rgba(0x0F172A, 0.12),
         }
     }
 
@@ -461,33 +487,6 @@ impl UiDensity {
         }
     }
 
-    /// Top-5 hardware card min-height (shared by Processes Horizon & Performance Lens Deck).
-    pub fn top_card_height(self) -> f32 {
-        match self {
-            Self::Compact => 88.0,
-            Self::Standard => 98.0,
-            Self::Spacious => 112.0,
-        }
-    }
-
-    /// Inline sparkline canvas height inside the Top-5 hardware cards.
-    pub fn top_spark_height(self) -> f32 {
-        match self {
-            Self::Compact => 18.0,
-            Self::Standard => 22.0,
-            Self::Spacious => 26.0,
-        }
-    }
-
-    /// Primary KPI number size inside the Top-5 hardware cards.
-    pub fn top_card_value_size(self) -> f32 {
-        match self {
-            Self::Compact => 18.0,
-            Self::Standard => 20.5,
-            Self::Spacious => 23.0,
-        }
-    }
-
     /// Standard card inner padding.
     pub fn card_pad(self) -> f32 {
         match self {
@@ -525,10 +524,11 @@ impl UiDensity {
     }
 }
 
-/// Synchronize `gpui-kit`'s global `Theme` (which powers `Root` background, Linux CSD
-/// `WindowBorder`, and scrollbars) with Coolview's active dark/light palette.
+/// Synchronize `gpui-kit`'s global `Theme` (which powers `TabBar::segmented()`, `Switch`,
+/// `Input`, `Button`, Linux CSD `WindowBorder`, and scrollbars) with Coolview's macOS 27
+/// Golden Gate dark/light palette.
 pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
-    use gpui_kit::component::{Theme, ThemeMode};
+    use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
 
     let palette = ThemePalette::from_dark(dark);
     let mode = if dark {
@@ -536,17 +536,46 @@ pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
     } else {
         ThemeMode::Light
     };
+    let slider_solid = if dark {
+        palette.surface_high
+    } else {
+        palette.stage_bg
+    };
+    let slider_token = ThemeToken::new(
+        slider_solid,
+        crate::widgets::macos_chrome::glass_slider_bg(&palette),
+    );
     Theme::change(mode, None, cx);
     Theme::update(cx, |theme| {
-        theme.background = palette.window_bg;
+        theme.tokens.background = slider_token;
+        theme.foreground = palette.text_primary;
+        theme.primary = palette.accent;
+        theme.primary_foreground = palette.on_accent;
+        theme.secondary = palette.surface_container;
+        theme.secondary_foreground = palette.text_primary;
+        theme.muted = palette.glass_cluster_bg;
+        theme.muted_foreground = palette.text_muted;
+        theme.border = palette.border_subtle;
+        theme.ring = palette.focus_ring;
+        theme.tab_bar = palette.glass_cluster_bg;
+        theme.tab_bar_segmented = palette.glass_cluster_bg;
+        theme.tab_foreground = palette.text_secondary;
+        theme.tab_active = palette.glass_slider_top;
+        theme.tab_active_foreground = palette.text_primary;
+        theme.sidebar = palette.glass_sidebar_bg;
+        theme.sidebar_foreground = palette.text_primary;
+        theme.sidebar_border = palette.glass_outer_edge;
+        theme.radius = px(SHAPE_SM);
+        theme.radius_lg = px(SHAPE_MD);
+        theme.window_radius = px(20.0);
         theme.font_family = SharedString::from(ui_font_family());
         theme.mono_font_family = SharedString::from(mono_font_family());
-        theme.font_size = px(14.0);
-        theme.mono_font_size = px(13.5);
+        theme.font_size = px(13.5);
+        theme.mono_font_size = px(13.0);
         theme.window_border = if dark {
-            hex_rgba(0x272B34, 0.95)
+            hex_rgba(0x2E333E, 0.95)
         } else {
-            hex_rgba(0xC5CDD8, 0.95)
+            hex_rgba(0xC2CAD6, 0.95)
         };
     });
 }

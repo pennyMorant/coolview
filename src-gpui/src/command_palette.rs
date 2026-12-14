@@ -10,7 +10,7 @@ use gpui_kit::{
 };
 
 use crate::i18n::t;
-use crate::theme::{SHAPE_MD, SHAPE_SM, SHAPE_XL, SHAPE_XS, ThemePalette, mono_font_family};
+use crate::theme::{SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family};
 use crate::widgets::anim::cubic_ease_out;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -288,10 +288,10 @@ where
                 .relative()
                 .w(px(modal_w))
                 .max_h(px(modal_max_h))
-                .rounded(px(SHAPE_XL))
-                .bg(theme.elevated_surface)
+                .rounded(px(SHAPE_SHEET))
+                .bg(theme.glass_sidebar_bg)
                 .border_1()
-                .border_color(theme.border_strong)
+                .border_color(theme.glass_outer_edge)
                 .shadow_xl()
                 .p(px(16.0))
                 .flex()
@@ -300,14 +300,14 @@ where
                 .on_click(|_ev, _window, cx| {
                     cx.stop_propagation();
                 })
-                // Header / Search preview bar (MD3 Full pill)
+                // Header / Search preview bar (macOS 27 concentric input)
                 .child(
                     div()
                         .flex_shrink_0()
-                        .px(px(14.0))
+                        .px(px(12.0))
                         .py(px(6.0))
-                        .rounded_full()
-                        .bg(theme.surface_container)
+                        .rounded(px(SHAPE_SM))
+                        .bg(theme.stage_bg)
                         .border_1()
                         .border_color(accent_focus_border)
                         .flex()
@@ -331,7 +331,7 @@ where
                                 .min_w_0()
                                 .child(Input::new(palette_input).appearance(false)),
                         )
-                        .child(render_kbd("ESC", theme.elevated_surface)),
+                        .child(render_kbd("ESC", theme.surface_container)),
                 )
                 // Scrollable Command list
                 .child(
@@ -410,7 +410,7 @@ where
                                 .px(px(12.0))
                                 .pl(px(14.0))
                                 .py(px(9.0))
-                                .rounded(px(SHAPE_MD))
+                                .rounded(px(SHAPE_SM))
                                 .bg(if is_primary_match {
                                     theme.row_selected
                                 } else {
