@@ -1,4 +1,4 @@
-//! 25-item cross-distro Linux developer environment prober and 1-click streaming provisioner.
+//! 28-item cross-distro Linux developer environment prober and 1-click streaming provisioner.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,7 +19,7 @@ fn env_command(program: &str) -> Command {
 }
 
 /// Extends [`augmented_user_path`] with additional runtime locations commonly used by the
-/// 25 environment items while keeping `augmented_user_path()` as the primary search path.
+/// 28 environment items while keeping `augmented_user_path()` as the primary search path.
 fn full_probe_path() -> String {
     let base = augmented_user_path();
     let mut entries: Vec<String> = base
@@ -129,6 +129,34 @@ fn probe_fuse2() -> (bool, Option<String>) {
         let stdout = String::from_utf8_lossy(&output.stdout);
         if let Some(line) = stdout.lines().find(|l| l.contains("libfuse.so.2")) {
             return (true, Some(line.trim().to_string()));
+        }
+    }
+    (false, None)
+}
+
+/// Detects whether hardware RTC is configured to local time (Windows dual-boot fix).
+fn probe_local_rtc() -> (bool, Option<String>) {
+    if let Ok(output) = env_command("timedatectl")
+        .args(["show", "-p", "LocalRTC", "--value"])
+        .output()
+        && output.status.success()
+    {
+        let value = String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .to_ascii_lowercase();
+        if value == "yes" {
+            return (true, Some("LocalRTC=yes (timedatectl)".to_string()));
+        }
+        if value == "no" {
+            return (false, Some("LocalRTC=no (UTC)".to_string()));
+        }
+    }
+    if let Ok(adjtime) = std::fs::read_to_string("/etc/adjtime") {
+        if adjtime.lines().any(|line| line.trim() == "LOCAL") {
+            return (true, Some("LOCAL (/etc/adjtime)".to_string()));
+        }
+        if adjtime.lines().any(|line| line.trim() == "UTC") {
+            return (false, Some("UTC (/etc/adjtime)".to_string()));
         }
     }
     (false, None)
@@ -248,12 +276,12 @@ fn pkg_preview(
     }
 }
 
-/// Probes all 25 environment items across the 3 [`EnvCategory`] sections.
+/// Probes all 28 environment items across the 3 [`EnvCategory`] sections.
 pub fn probe_all_environments(caps: &HostCapabilities) -> Vec<EnvItemStatus> {
-    let mut items = Vec::with_capacity(25);
+    let mut items = Vec::with_capacity(28);
 
     // =========================================================================
-    // 1. SystemEssentials (6 items, EnvMode::OneClick)
+    // 1. SystemEssentials (9 items, EnvMode::OneClick)
     // =========================================================================
 
     // 1. env-fcitx5
@@ -436,6 +464,75 @@ pub fn probe_all_environments(caps: &HostCapabilities) -> Vec<EnvItemStatus> {
         docs_url: "https://gcc.gnu.org/onlinedocs/".to_string(),
         post_note_zh: None,
         post_note_en: None,
+    });
+
+    // 7. sys-appimage-fuse
+    let (sys_fuse2_installed, sys_fuse2_ver) = probe_fuse2();
+    let sys_fuse2_cmd = match caps.pkg_manager {
+        PkgManager::Apt => {
+            let prefix = if caps.has_pkexec { "pkexec " } else { "sudo " };
+            format!(
+                "{prefix}sh -c \"apt-get update && (apt-get install -y libfuse2t64 || apt-get install -y libfuse2)\""
+            )
+        }
+        _ => pkg_preview(caps, "libfuse2t64", "fuse fuse-libs", "fuse2", "libfuse2"),
+    };
+    items.push(EnvItemStatus {
+        id: "sys-appimage-fuse".to_string(),
+        name_zh: "AppImage 运行支持 (FUSE 2)".to_string(),
+        name_en: "AppImage Runtime (FUSE 2)".to_string(),
+        desc_zh: "修复 Ubuntu 22.04/24.04 等发行版双击 AppImage 无反应问题，自动补齐 libfuse2 / fuse2 运行库。".to_string(),
+        desc_en: "Fixes AppImage launch failures on Ubuntu 22.04/24.04 and other distros by installing libfuse2 / fuse2.".to_string(),
+        category: EnvCategory::SystemEssentials,
+        mode: EnvMode::OneClick,
+        installed: sys_fuse2_installed,
+        detected_version: sys_fuse2_ver,
+        command_preview: sys_fuse2_cmd,
+        docs_url: "https://docs.appimage.org/user-guide/troubleshooting/fuse.html".to_string(),
+        post_note_zh: None,
+        post_note_en: None,
+    });
+
+    // 8. sys-dualboot-clock
+    let (dualboot_clock_installed, dualboot_clock_ver) = probe_local_rtc();
+    let dualboot_clock_cmd = if caps.has_pkexec {
+        "timedatectl set-local-rtc 1 --adjust-system-clock || pkexec timedatectl set-local-rtc 1 --adjust-system-clock"
+            .to_string()
+    } else {
+        "timedatectl set-local-rtc 1 --adjust-system-clock || sudo timedatectl set-local-rtc 1 --adjust-system-clock"
+            .to_string()
+    };
+    items.push(EnvItemStatus {
+        id: "sys-dualboot-clock".to_string(),
+        name_zh: "双系统时间差修复 (Local RTC)".to_string(),
+        name_en: "Dual-Boot Clock Fix (Local RTC)".to_string(),
+        desc_zh: "解决 Windows 与 Linux 双系统切换后系统时钟相差 8 小时的经典问题（将硬件 RTC 设为本地时间）。".to_string(),
+        desc_en: "Fixes the 8-hour clock skew when dual-booting Windows and Linux by setting hardware RTC to local time.".to_string(),
+        category: EnvCategory::SystemEssentials,
+        mode: EnvMode::OneClick,
+        installed: dualboot_clock_installed,
+        detected_version: dualboot_clock_ver,
+        command_preview: dualboot_clock_cmd,
+        docs_url: "https://wiki.archlinux.org/title/System_time#UTC_in_Microsoft_Windows".to_string(),
+        post_note_zh: Some("已将硬件 RTC 设为本地时间；重启切换 Windows 后系统时钟将保持一致。".to_string()),
+        post_note_en: Some("Hardware RTC is now set to local time; Windows and Linux clocks will stay in sync across reboots.".to_string()),
+    });
+
+    // 9. sys-refresh-caches
+    items.push(EnvItemStatus {
+        id: "sys-refresh-caches".to_string(),
+        name_zh: "刷新桌面图标与字体缓存".to_string(),
+        name_en: "Refresh Icon & Font Caches".to_string(),
+        desc_zh: "一键重建 Fontconfig 字体缓存、桌面启动器数据库与图标主题缓存，解决新装字体/应用图标不生效。".to_string(),
+        desc_en: "Rebuilds Fontconfig, desktop launcher, and icon theme caches to fix missing app icons or newly added fonts.".to_string(),
+        category: EnvCategory::SystemEssentials,
+        mode: EnvMode::OneClick,
+        installed: false,
+        detected_version: None,
+        command_preview: "fc-cache -f && (update-desktop-database \"$HOME/.local/share/applications\" 2>/dev/null || true) && (gtk-update-icon-cache -f -t \"$HOME/.local/share/icons/hicolor\" 2>/dev/null || true)".to_string(),
+        docs_url: "https://specifications.freedesktop.org/icon-theme-spec/latest/".to_string(),
+        post_note_zh: Some("无需管理员权限，安装新字体或桌面应用后可随时重复运行。".to_string()),
+        post_note_en: Some("No sudo required; safe to re-run anytime after adding new fonts or desktop apps.".to_string()),
     });
 
     // =========================================================================
@@ -918,7 +1015,7 @@ where
 
     match env_id {
         // =====================================================================
-        // SystemEssentials (6 items)
+        // SystemEssentials (9 items)
         // =====================================================================
         "env-fcitx5" => {
             on_log("[coolview] Installing Fcitx5 + Chinese Pinyin addons...".to_string());
@@ -1013,6 +1110,46 @@ where
             )?;
             run_privileged_streaming(caps, &script, cancel, &mut on_log)?;
             Ok("C/C++ build toolchain installed successfully.".to_string())
+        }
+        "sys-appimage-fuse" => {
+            on_log(
+                "[coolview] Installing FUSE 2 (libfuse2 / fuse2) for AppImage support..."
+                    .to_string(),
+            );
+            let script = distro_pkg_script(
+                caps,
+                "apt-get update && (apt-get install -y libfuse2t64 || apt-get install -y libfuse2)",
+                "dnf install -y fuse fuse-libs",
+                "pacman -S --noconfirm --needed fuse2",
+                "zypper --non-interactive install libfuse2",
+            )?;
+            run_privileged_streaming(caps, &script, cancel, &mut on_log)?;
+            Ok("FUSE 2 runtime installed successfully.".to_string())
+        }
+        "sys-dualboot-clock" => {
+            on_log(
+                "[coolview] Configuring hardware RTC to local time for Windows dual-boot..."
+                    .to_string(),
+            );
+            let script = if caps.has_pkexec {
+                "timedatectl set-local-rtc 1 --adjust-system-clock || pkexec timedatectl set-local-rtc 1 --adjust-system-clock"
+            } else {
+                "timedatectl set-local-rtc 1 --adjust-system-clock || sudo timedatectl set-local-rtc 1 --adjust-system-clock"
+            };
+            run_shell_streaming(script, cancel, &mut on_log)?;
+            Ok("Hardware RTC set to local time successfully.".to_string())
+        }
+        "sys-refresh-caches" => {
+            on_log(
+                "[coolview] Refreshing Fontconfig, desktop launcher, and icon theme caches..."
+                    .to_string(),
+            );
+            run_shell_streaming(
+                "fc-cache -f && (update-desktop-database \"$HOME/.local/share/applications\" 2>/dev/null || true) && (gtk-update-icon-cache -f -t \"$HOME/.local/share/icons/hicolor\" 2>/dev/null || true)",
+                cancel,
+                &mut on_log,
+            )?;
+            Ok("Desktop icon and font caches refreshed successfully.".to_string())
         }
 
         // =====================================================================
@@ -1429,17 +1566,17 @@ mod tests {
     }
 
     #[test]
-    fn probe_all_returns_all_25_unique_items_across_3_categories() {
+    fn probe_all_returns_all_28_unique_items_across_3_categories() {
         let caps = mock_caps(PkgManager::Apt, "wayland");
         let items = probe_all_environments(&caps);
 
-        assert_eq!(items.len(), 25, "must return exactly 25 environment items");
+        assert_eq!(items.len(), 28, "must return exactly 28 environment items");
 
         let unique_ids: HashSet<&str> = items.iter().map(|i| i.id.as_str()).collect();
         assert_eq!(
             unique_ids.len(),
-            25,
-            "all 25 environment IDs must be unique"
+            28,
+            "all 28 environment IDs must be unique"
         );
 
         let sys_count = items
@@ -1455,7 +1592,7 @@ mod tests {
             .filter(|i| i.category == EnvCategory::FrameworksGuided)
             .count();
 
-        assert_eq!(sys_count, 6);
+        assert_eq!(sys_count, 9);
         assert_eq!(lang_count, 11);
         assert_eq!(fw_count, 8);
 

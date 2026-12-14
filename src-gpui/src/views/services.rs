@@ -29,6 +29,8 @@ pub struct ServicesView {
     active_tab: ServicesTab,
     unit_filter: ServiceUnitFilter,
     search_query: String,
+    selected_log_unit: Option<(String, ServiceScope)>,
+    service_log_text: String,
 }
 
 impl ServicesView {
@@ -38,6 +40,8 @@ impl ServicesView {
             active_tab: ServicesTab::SystemdUnits,
             unit_filter: ServiceUnitFilter::All,
             search_query: String::new(),
+            selected_log_unit: None,
+            service_log_text: String::new(),
         }
     }
 
@@ -419,6 +423,255 @@ impl ServicesView {
             .child(t(lang, "刷新列表", "Refresh"))
     }
 
+    fn render_service_logs_drawer(
+        &self,
+        unit_name: &str,
+        scope: ServiceScope,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mono_font = mono_font_family();
+        let scope_label = match scope {
+            ServiceScope::System => "system",
+            ServiceScope::User => "user",
+        };
+        let refresh_unit = unit_name.to_string();
+        let log_copy = self.service_log_text.clone();
+        let has_logs = !self.service_log_text.trim().is_empty();
+        let btn_hover_bg = theme.surface_high;
+        let btn_hover_border = theme.border_strong;
+        let btn_hover_fg = theme.text_primary;
+
+        let mut drawer = div()
+            .flex_shrink_0()
+            .max_h(px(230.0))
+            .rounded(px(SHAPE_MD))
+            .bg(theme.surface_lowest)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px(px(12.0))
+                    .py(px(8.0))
+                    .border_b_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(13.0))
+                                    .text_color(theme.accent)
+                                    .child(IconName::Terminal),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_family(mono_font)
+                                    .text_size(px(12.5))
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(SharedString::from(unit_name.to_string())),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .px(px(6.0))
+                                    .py(px(1.5))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.surface_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .font_family(mono_font)
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_muted)
+                                    .whitespace_nowrap()
+                                    .child(scope_label),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .child(
+                                div()
+                                    .id("svc-log-refresh")
+                                    .h(px(24.0))
+                                    .px(px(8.0))
+                                    .rounded_full()
+                                    .bg(theme.surface_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .whitespace_nowrap()
+                                    .hover(move |s| {
+                                        s.bg(btn_hover_bg)
+                                            .border_color(btn_hover_border)
+                                            .text_color(btn_hover_fg)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let text = match this.telemetry.read(cx).read_service_logs(
+                                            &refresh_unit,
+                                            scope,
+                                            80,
+                                        ) {
+                                            Ok(logs) => logs,
+                                            Err(err) => err,
+                                        };
+                                        this.service_log_text = text;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .child(IconName::RefreshCw),
+                                    )
+                                    .child(t(lang, "刷新", "Refresh")),
+                            )
+                            .child(
+                                div()
+                                    .id("svc-log-copy")
+                                    .h(px(24.0))
+                                    .px(px(8.0))
+                                    .rounded_full()
+                                    .bg(theme.surface_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .whitespace_nowrap()
+                                    .hover(move |s| {
+                                        s.bg(btn_hover_bg)
+                                            .border_color(btn_hover_border)
+                                            .text_color(btn_hover_fg)
+                                    })
+                                    .on_click(cx.listener(move |_, _, _, cx| {
+                                        cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
+                                            log_copy.clone(),
+                                        ));
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .child(IconName::Copy),
+                                    )
+                                    .child(t(lang, "复制", "Copy")),
+                            )
+                            .child(
+                                div()
+                                    .id("svc-log-close")
+                                    .h(px(24.0))
+                                    .px(px(8.0))
+                                    .rounded_full()
+                                    .bg(theme.surface_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .whitespace_nowrap()
+                                    .hover(move |s| {
+                                        s.bg(btn_hover_bg)
+                                            .border_color(btn_hover_border)
+                                            .text_color(btn_hover_fg)
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.selected_log_unit = None;
+                                        this.service_log_text.clear();
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .child(IconName::X),
+                                    )
+                                    .child(t(lang, "关闭", "Close")),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .id("svc-log-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .font_family(mono_font)
+                    .text_size(px(11.5))
+                    .line_height(gpui_kit::relative(1.45))
+                    .text_color(if has_logs {
+                        theme.text_secondary
+                    } else {
+                        theme.text_muted
+                    })
+                    .child(if has_logs {
+                        SharedString::from(self.service_log_text.clone())
+                    } else {
+                        SharedString::from(t(
+                            lang,
+                            "暂无该服务的 journalctl 日志输出",
+                            "No journalctl log output for this service",
+                        ))
+                    }),
+            );
+
+        if !theme.is_dark {
+            drawer = drawer.shadow_xs();
+        }
+        drawer
+    }
+
     fn render_systemd_pane(
         &self,
         units: Vec<SystemdUnit>,
@@ -511,7 +764,7 @@ impl ServicesView {
         }
         top_bar = top_bar.child(right_tools);
 
-        let actions_col_w = if lang.is_zh() { 178.0 } else { 214.0 };
+        let actions_col_w = if lang.is_zh() { 242.0 } else { 276.0 };
         let table_header =
             div()
                 .h(px(30.0))
@@ -551,6 +804,7 @@ impl ServicesView {
                         .child(t(lang, "快捷操作", "Actions")),
                 );
 
+        let selected_log = self.selected_log_unit.clone();
         let list_body = if units.is_empty() {
             let is_filtered =
                 self.unit_filter != ServiceUnitFilter::All || !self.search_query.trim().is_empty();
@@ -660,7 +914,23 @@ impl ServicesView {
                     let unit_name_start = unit.name.clone();
                     let unit_name_stop = unit.name.clone();
                     let unit_name_restart = unit.name.clone();
+                    let unit_name_logs = unit.name.clone();
                     let scope = unit.scope;
+                    let is_log_selected = selected_log
+                        .as_ref()
+                        .is_some_and(|(name, s)| name == &unit.name && *s == scope);
+                    let (logs_bg, logs_bd, logs_fg) = if is_log_selected {
+                        (
+                            theme.secondary_container,
+                            theme.border_strong,
+                            theme.on_secondary_container,
+                        )
+                    } else {
+                        (neutral_btn_bg, neutral_btn_border, theme.text_secondary)
+                    };
+                    let logs_hover_bg = theme.surface_high;
+                    let logs_hover_border = theme.border_strong;
+                    let logs_hover_fg = theme.text_primary;
 
                     // Contextual action button hierarchy: emphasize the primary next action
                     // while keeping secondary actions calm until hovered.
@@ -971,11 +1241,66 @@ impl ServicesView {
                                                 .child(IconName::Pause),
                                         )
                                         .child(t(lang, "停止", "Stop")),
+                                )
+                                .child(
+                                    div()
+                                        .id(("svc-logs", idx))
+                                        .h(px(26.0))
+                                        .px(px(9.0))
+                                        .rounded_full()
+                                        .bg(logs_bg)
+                                        .border_1()
+                                        .border_color(logs_bd)
+                                        .cursor_pointer()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_size(px(11.5))
+                                        .font_weight(if is_log_selected {
+                                            FontWeight::SEMIBOLD
+                                        } else {
+                                            FontWeight::MEDIUM
+                                        })
+                                        .text_color(logs_fg)
+                                        .whitespace_nowrap()
+                                        .hover(move |s| {
+                                            s.bg(logs_hover_bg)
+                                                .border_color(logs_hover_border)
+                                                .text_color(logs_hover_fg)
+                                        })
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            let text = match this
+                                                .telemetry
+                                                .read(cx)
+                                                .read_service_logs(&unit_name_logs, scope, 80)
+                                            {
+                                                Ok(logs) => logs,
+                                                Err(err) => err,
+                                            };
+                                            this.selected_log_unit =
+                                                Some((unit_name_logs.clone(), scope));
+                                            this.service_log_text = text;
+                                            cx.notify();
+                                        }))
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_size(px(11.0))
+                                                .child(IconName::Terminal),
+                                        )
+                                        .child(t(lang, "日志", "Logs")),
                                 ),
                         )
                 }))
                 .into_any_element()
         };
+
+        let log_drawer = selected_log.map(|(unit_name, scope)| {
+            self.render_service_logs_drawer(&unit_name, scope, lang, theme, cx)
+        });
 
         div()
             .flex_1()
@@ -988,6 +1313,7 @@ impl ServicesView {
             .child(top_bar)
             .child(table_header)
             .child(list_body)
+            .children(log_drawer)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1210,7 +1536,9 @@ impl ServicesView {
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .children(startups.into_iter().map(|entry| {
+                .children(startups.into_iter().enumerate().map(|(idx, entry)| {
+                    let entry_clone = entry.clone();
+                    let enabled = entry.enabled;
                     let mut card = div()
                         .flex()
                         .flex_row()
@@ -1252,26 +1580,43 @@ impl ServicesView {
                         )
                         .child(
                             div()
+                                .id(("autostart-toggle", idx))
                                 .flex_shrink_0()
-                                .px(px(8.0))
-                                .py(px(2.5))
-                                .rounded(px(SHAPE_SM))
-                                .bg(if entry.enabled {
+                                .h(px(26.0))
+                                .px(px(9.0))
+                                .rounded_full()
+                                .bg(if enabled {
                                     theme.status_healthy_bg
                                 } else {
                                     theme.surface_high
                                 })
                                 .border_1()
                                 .border_color(theme.border_subtle)
+                                .cursor_pointer()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(5.5))
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
-                                .text_color(if entry.enabled {
+                                .text_color(if enabled {
                                     theme.status_healthy
                                 } else {
                                     theme.text_muted
                                 })
                                 .whitespace_nowrap()
-                                .child(if entry.enabled {
+                                .hover(move |s| s.border_color(hover_border).bg(hover_bg))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.telemetry.update(cx, |s, cx| {
+                                        s.toggle_startup_entry(&entry_clone, !enabled, cx);
+                                    });
+                                }))
+                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(if enabled {
+                                    theme.status_healthy
+                                } else {
+                                    theme.text_muted
+                                }))
+                                .child(if enabled {
                                     t(lang, "已启用", "Enabled")
                                 } else {
                                     t(lang, "已禁用", "Disabled")

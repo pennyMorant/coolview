@@ -7,7 +7,7 @@ use crate::{
     model::{
         CpuCoreMetric, CpuSnapshot, HostStaticInfo, MemorySnapshot, ProcessEntry, ProcessIdentity,
         ProcessMemoryDetail, ProcessOrigin, ProcessSignal, ProcessState, PsiMetrics, ServiceScope,
-        SystemSnapshot,
+        StartupEntry, SystemSnapshot,
     },
 };
 
@@ -384,6 +384,8 @@ impl SystemBackend for MacosBackend {
             swap_bytes: 0,
             open_fds: 0,
             open_files_preview: Vec::new(),
+            cwd: None,
+            environ: Vec::new(),
         })
     }
 }
@@ -453,6 +455,23 @@ impl ServiceController for MacosServiceController {
     fn restart(&self, _unit: &str, _scope: ServiceScope) -> CoreResult<()> {
         Err(CoreError::Unsupported(
             "systemd service control is only supported on Linux".into(),
+        ))
+    }
+
+    fn read_service_logs(
+        &self,
+        _unit: &str,
+        _scope: ServiceScope,
+        _lines: usize,
+    ) -> CoreResult<String> {
+        Err(CoreError::Unsupported(
+            "systemd journal logs are only supported on Linux".into(),
+        ))
+    }
+
+    fn set_startup_enabled(&self, _entry: &StartupEntry, _enabled: bool) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "XDG autostart management is only supported on Linux".into(),
         ))
     }
 }

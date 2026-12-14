@@ -323,6 +323,7 @@ impl SystemInfoView {
         lang: AppLanguage,
         theme: &ThemePalette,
         density: UiDensity,
+        in_row: bool,
     ) -> impl IntoElement {
         let mut cache_parts = Vec::new();
         if let Some(l1) = static_info.cpu_l1_cache_bytes.filter(|&b| b > 0) {
@@ -406,80 +407,82 @@ impl SystemInfoView {
                 theme,
             ));
 
-        let mut card = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .p(px(density.card_pad()))
-            .rounded(px(SHAPE_LG))
-            .bg(theme.surface_container)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(Self::render_card_header(
-                IconName::Cpu,
-                t(lang, "处理器与缓存拓扑", "CPU & Cache Topology"),
-                Some((
-                    format!(
-                        "{}C / {}T",
-                        static_info.physical_cores, static_info.logical_cores
-                    ),
-                    theme.text_secondary,
-                    theme.stage_bg,
+        let mut card = if in_row {
+            div().flex_1().min_w(px(0.0))
+        } else {
+            div().w_full().flex_shrink_0()
+        }
+        .p(px(density.card_pad()))
+        .rounded(px(SHAPE_LG))
+        .bg(theme.surface_container)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(Self::render_card_header(
+            IconName::Cpu,
+            t(lang, "处理器与缓存拓扑", "CPU & Cache Topology"),
+            Some((
+                format!(
+                    "{}C / {}T",
+                    static_info.physical_cores, static_info.logical_cores
+                ),
+                theme.text_secondary,
+                theme.stage_bg,
+            )),
+            theme.cpu_blue,
+            theme.cpu_blue_fill,
+            theme,
+        ))
+        .child(
+            div()
+                .p(px(10.0))
+                .rounded(px(SHAPE_MD))
+                .bg(theme.stage_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .w_full()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .truncate()
+                        .child(SharedString::from(static_info.cpu_model.clone())),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(12.5))
+                        .child(div().text_color(theme.text_muted).child(t(
+                            lang,
+                            "实时总利用率",
+                            "Live Total Utilization",
+                        )))
+                        .child(
+                            div()
+                                .font_family(mono_font_family())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.cpu_blue)
+                                .child(format_pct(snapshot.cpu.total_pct)),
+                        ),
+                )
+                .child(full_width_bar(
+                    snapshot.cpu.total_pct / 100.0,
+                    theme.cpu_blue,
+                    theme.surface_highest,
+                    density.bar_height(),
                 )),
-                theme.cpu_blue,
-                theme.cpu_blue_fill,
-                theme,
-            ))
-            .child(
-                div()
-                    .p(px(10.0))
-                    .rounded(px(SHAPE_MD))
-                    .bg(theme.stage_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .w_full()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .truncate()
-                            .child(SharedString::from(static_info.cpu_model.clone())),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(12.5))
-                            .child(div().text_color(theme.text_muted).child(t(
-                                lang,
-                                "实时总利用率",
-                                "Live Total Utilization",
-                            )))
-                            .child(
-                                div()
-                                    .font_family(mono_font_family())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.cpu_blue)
-                                    .child(format_pct(snapshot.cpu.total_pct)),
-                            ),
-                    )
-                    .child(full_width_bar(
-                        snapshot.cpu.total_pct / 100.0,
-                        theme.cpu_blue,
-                        theme.surface_highest,
-                        density.bar_height(),
-                    )),
-            )
-            .child(kv_list);
+        )
+        .child(kv_list);
 
         if static_info.cpu_ccd_labels.len() >= 2 {
             let mut ccd_chips = div()
@@ -572,6 +575,7 @@ impl SystemInfoView {
         lang: AppLanguage,
         theme: &ThemePalette,
         density: UiDensity,
+        in_row: bool,
     ) -> impl IntoElement {
         let mem = &snapshot.memory;
         let used_ratio = if mem.total_bytes > 0 {
@@ -666,91 +670,93 @@ impl SystemInfoView {
             ));
         }
 
-        let mut card = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .p(px(density.card_pad()))
-            .rounded(px(SHAPE_LG))
-            .bg(theme.surface_container)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(Self::render_card_header(
-                IconName::Layers,
-                t(lang, "内存与 ZRAM 压缩池", "Memory & ZRAM Pool"),
-                Some((
-                    format_bytes(mem.total_bytes),
-                    theme.text_secondary,
-                    theme.stage_bg,
+        let mut card = if in_row {
+            div().flex_1().min_w(px(0.0))
+        } else {
+            div().w_full().flex_shrink_0()
+        }
+        .p(px(density.card_pad()))
+        .rounded(px(SHAPE_LG))
+        .bg(theme.surface_container)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(Self::render_card_header(
+            IconName::Layers,
+            t(lang, "内存与 ZRAM 压缩池", "Memory & ZRAM Pool"),
+            Some((
+                format_bytes(mem.total_bytes),
+                theme.text_secondary,
+                theme.stage_bg,
+            )),
+            theme.mem_violet,
+            theme.mem_violet_fill,
+            theme,
+        ))
+        .child(
+            div()
+                .p(px(10.0))
+                .rounded(px(SHAPE_MD))
+                .bg(theme.stage_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .min_w_0()
+                        .w_full()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .truncate()
+                        .child(SharedString::from(spec_text)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .text_size(px(12.5))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_baseline()
+                                .gap(px(5.0))
+                                .child(
+                                    div()
+                                        .text_color(theme.text_muted)
+                                        .child(t(lang, "已用", "Used")),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font_family())
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_secondary)
+                                        .child(format_bytes(mem.used_bytes)),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font_family())
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.mem_violet)
+                                .child(format_pct(used_ratio * 100.0)),
+                        ),
+                )
+                .child(full_width_bar(
+                    used_ratio,
+                    theme.mem_violet,
+                    theme.surface_highest,
+                    density.bar_height(),
                 )),
-                theme.mem_violet,
-                theme.mem_violet_fill,
-                theme,
-            ))
-            .child(
-                div()
-                    .p(px(10.0))
-                    .rounded(px(SHAPE_MD))
-                    .bg(theme.stage_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .w_full()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_primary)
-                            .truncate()
-                            .child(SharedString::from(spec_text)),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .text_size(px(12.5))
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_baseline()
-                                    .gap(px(5.0))
-                                    .child(
-                                        div()
-                                            .text_color(theme.text_muted)
-                                            .child(t(lang, "已用", "Used")),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(mono_font_family())
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(theme.text_secondary)
-                                            .child(format_bytes(mem.used_bytes)),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .font_family(mono_font_family())
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.mem_violet)
-                                    .child(format_pct(used_ratio * 100.0)),
-                            ),
-                    )
-                    .child(full_width_bar(
-                        used_ratio,
-                        theme.mem_violet,
-                        theme.surface_highest,
-                        density.bar_height(),
-                    )),
-            )
-            .child(kv_list);
+        )
+        .child(kv_list);
 
         if !static_info.memory_dimms.is_empty() {
             let mut dimm_list = div().flex().flex_col().gap(px(5.0));
@@ -952,34 +958,37 @@ impl SystemInfoView {
         lang: AppLanguage,
         theme: &ThemePalette,
         density: UiDensity,
+        in_row: bool,
     ) -> impl IntoElement {
-        let mut card = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .p(px(density.card_pad()))
-            .rounded(px(SHAPE_LG))
-            .bg(theme.surface_container)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(Self::render_card_header(
-                IconName::Monitor,
-                t(lang, "图形处理器 DRM 拓扑", "GPU DRM Topology"),
-                Some((
-                    if lang.is_zh() {
-                        format!("{} 块 GPU", snapshot.gpus.len())
-                    } else {
-                        format!("{} GPU", snapshot.gpus.len())
-                    },
-                    theme.text_secondary,
-                    theme.stage_bg,
-                )),
-                theme.gpu_emerald,
-                theme.gpu_emerald_fill,
-                theme,
-            ));
+        let mut card = if in_row {
+            div().flex_1().min_w(px(0.0))
+        } else {
+            div().w_full().flex_shrink_0()
+        }
+        .p(px(density.card_pad()))
+        .rounded(px(SHAPE_LG))
+        .bg(theme.surface_container)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(Self::render_card_header(
+            IconName::Monitor,
+            t(lang, "图形处理器 DRM 拓扑", "GPU DRM Topology"),
+            Some((
+                if lang.is_zh() {
+                    format!("{} 块 GPU", snapshot.gpus.len())
+                } else {
+                    format!("{} GPU", snapshot.gpus.len())
+                },
+                theme.text_secondary,
+                theme.stage_bg,
+            )),
+            theme.gpu_emerald,
+            theme.gpu_emerald_fill,
+            theme,
+        ));
 
         if snapshot.gpus.is_empty() {
             card = card.child(Self::render_empty_state(
@@ -1145,21 +1154,12 @@ impl SystemInfoView {
         lang: AppLanguage,
         theme: &ThemePalette,
         density: UiDensity,
-        fill_height: bool,
+        two_col: bool,
     ) -> impl IntoElement {
         let phys_nics: Vec<_> = snapshot.networks.iter().filter(|n| !n.is_virtual).collect();
         let virtual_count = snapshot.networks.iter().filter(|n| n.is_virtual).count();
 
-        let mut list = div()
-            .id("sysinfo-devices-scroll")
-            .pb(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(7.0));
-
-        if fill_height {
-            list = list.flex_1().min_h(px(180.0)).overflow_y_scroll();
-        }
+        let mut list = div().pb(px(4.0)).flex().flex_col().gap(px(7.0));
 
         // Storage block devices
         list = list.child(
@@ -1540,52 +1540,51 @@ impl SystemInfoView {
             );
         }
 
-        let mut panel = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .p(px(density.card_pad()))
-            .rounded(px(SHAPE_LG))
-            .bg(theme.surface_container)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(Self::render_card_header(
-                IconName::HardDrive,
-                t(
-                    lang,
-                    "存储块设备与物理网卡拓扑",
-                    "Storage & Network Topology",
-                ),
-                Some((
-                    if lang.is_zh() {
-                        format!(
-                            "{} 磁盘 · {} 网卡",
-                            snapshot.disks.len(),
-                            snapshot.networks.iter().filter(|n| !n.is_virtual).count()
-                        )
-                    } else {
-                        format!(
-                            "{} Disks · {} NICs",
-                            snapshot.disks.len(),
-                            snapshot.networks.iter().filter(|n| !n.is_virtual).count()
-                        )
-                    },
-                    theme.text_secondary,
-                    theme.stage_bg,
-                )),
-                theme.disk_amber,
-                theme.disk_amber_fill,
-                theme,
-            ))
-            .child(list);
+        let mut panel = if two_col {
+            div().flex_1().min_w(px(0.0))
+        } else {
+            div().w_full().flex_shrink_0()
+        }
+        .p(px(density.card_pad()))
+        .rounded(px(SHAPE_LG))
+        .bg(theme.surface_container)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(Self::render_card_header(
+            IconName::HardDrive,
+            t(
+                lang,
+                "存储块设备与物理网卡拓扑",
+                "Storage & Network Topology",
+            ),
+            Some((
+                if lang.is_zh() {
+                    format!(
+                        "{} 磁盘 · {} 网卡",
+                        snapshot.disks.len(),
+                        snapshot.networks.iter().filter(|n| !n.is_virtual).count()
+                    )
+                } else {
+                    format!(
+                        "{} Disks · {} NICs",
+                        snapshot.disks.len(),
+                        snapshot.networks.iter().filter(|n| !n.is_virtual).count()
+                    )
+                },
+                theme.text_secondary,
+                theme.stage_bg,
+            )),
+            theme.disk_amber,
+            theme.disk_amber_fill,
+            theme,
+        ))
+        .child(list);
 
         if !theme.is_dark {
             panel = panel.shadow_xs();
-        }
-        if fill_height {
-            panel = panel.h_full();
         }
         panel
     }
@@ -1595,18 +1594,9 @@ impl SystemInfoView {
         lang: AppLanguage,
         theme: &ThemePalette,
         density: UiDensity,
-        fill_height: bool,
+        two_col: bool,
     ) -> impl IntoElement {
-        let mut list = div()
-            .id("sysinfo-sensors-scroll")
-            .pb(px(10.0))
-            .flex()
-            .flex_col()
-            .gap(px(5.0));
-
-        if fill_height {
-            list = list.flex_1().min_h(px(180.0)).overflow_y_scroll();
-        }
+        let mut list = div().pb(px(4.0)).flex().flex_col().gap(px(5.0));
 
         if let Some(ref bat) = snapshot.battery {
             let state_str = if bat.charging {
@@ -1813,44 +1803,43 @@ impl SystemInfoView {
             }
         }
 
-        let mut panel = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .p(px(density.card_pad()))
-            .rounded(px(SHAPE_LG))
-            .bg(theme.surface_container)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .flex()
-            .flex_col()
-            .gap(px(10.0))
-            .child(Self::render_card_header(
-                IconName::Thermometer,
-                t(
-                    lang,
-                    "全量 hwmon 硬件温控、功耗与风扇矩阵",
-                    "Full hwmon Thermal, Power & Fan Matrix",
-                ),
-                Some((
-                    if lang.is_zh() {
-                        format!("{} 通道在线", snapshot.sensors.len())
-                    } else {
-                        format!("{} Channels", snapshot.sensors.len())
-                    },
-                    theme.status_healthy,
-                    theme.status_healthy_bg,
-                )),
+        let mut panel = if two_col {
+            div().flex_1().min_w(px(0.0))
+        } else {
+            div().w_full().flex_shrink_0()
+        }
+        .p(px(density.card_pad()))
+        .rounded(px(SHAPE_LG))
+        .bg(theme.surface_container)
+        .border_1()
+        .border_color(theme.border_subtle)
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(Self::render_card_header(
+            IconName::Thermometer,
+            t(
+                lang,
+                "全量 hwmon 硬件温控、功耗与风扇矩阵",
+                "Full hwmon Thermal, Power & Fan Matrix",
+            ),
+            Some((
+                if lang.is_zh() {
+                    format!("{} 通道在线", snapshot.sensors.len())
+                } else {
+                    format!("{} Channels", snapshot.sensors.len())
+                },
                 theme.status_healthy,
                 theme.status_healthy_bg,
-                theme,
-            ))
-            .child(list);
+            )),
+            theme.status_healthy,
+            theme.status_healthy_bg,
+            theme,
+        ))
+        .child(list);
 
         if !theme.is_dark {
             panel = panel.shadow_xs();
-        }
-        if fill_height {
-            panel = panel.h_full();
         }
         panel
     }
@@ -1860,7 +1849,6 @@ impl Render for SystemInfoView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let viewport = window.viewport_size();
         let vw: f32 = viewport.width.into();
-        let vh: f32 = viewport.height.into();
         let density = UiDensity::from_viewport(vw);
         let card_pad = density.card_pad();
         let section_gap = density.section_gap();
@@ -1869,7 +1857,6 @@ impl Render for SystemInfoView {
             UiDensity::Standard => 20.0,
             UiDensity::Spacious => 21.5,
         };
-        let fill_bottom = vw >= 1040.0 && vh >= 660.0;
 
         let (theme, lang, snapshot, static_info, build_info, install_kind) = {
             let state = self.telemetry.read(cx);
@@ -2144,15 +2131,31 @@ impl Render for SystemInfoView {
                 .child(copy_btn)
         };
 
-        // 3-Column Core Hardware Topology Row (1120+: 3 cols, 820..1120: 2 cols, <820: 1 col)
-        let cpu_card =
-            Self::render_cpu_topology_card(&static_info, &snapshot, lang, &theme, density);
-        let mem_card =
-            Self::render_memory_topology_card(&static_info, &snapshot, lang, &theme, density);
-        let gpu_card = Self::render_gpu_topology_card(&snapshot, lang, &theme, density);
+        // 3-Column Core Hardware Topology Row (1120+: 3 cols, 820..1120: 2+1 cols, <820: 1 col)
+        let top_three_col = vw >= 1120.0;
+        let top_two_col = vw >= 820.0 && !top_three_col;
+        let cpu_card = Self::render_cpu_topology_card(
+            &static_info,
+            &snapshot,
+            lang,
+            &theme,
+            density,
+            top_three_col || top_two_col,
+        );
+        let mem_card = Self::render_memory_topology_card(
+            &static_info,
+            &snapshot,
+            lang,
+            &theme,
+            density,
+            top_three_col || top_two_col,
+        );
+        let gpu_card =
+            Self::render_gpu_topology_card(&snapshot, lang, &theme, density, top_three_col);
 
-        let topology_row = if vw >= 1120.0 {
+        let topology_row = if top_three_col {
             div()
+                .w_full()
                 .flex_shrink_0()
                 .flex()
                 .flex_row()
@@ -2160,14 +2163,17 @@ impl Render for SystemInfoView {
                 .child(cpu_card)
                 .child(mem_card)
                 .child(gpu_card)
-        } else if vw >= 820.0 {
+        } else if top_two_col {
             div()
+                .w_full()
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .gap(px(section_gap))
                 .child(
                     div()
+                        .w_full()
+                        .flex_shrink_0()
                         .flex()
                         .flex_row()
                         .gap(px(section_gap))
@@ -2177,6 +2183,7 @@ impl Render for SystemInfoView {
                 .child(gpu_card)
         } else {
             div()
+                .w_full()
                 .flex_shrink_0()
                 .flex()
                 .flex_col()
@@ -2187,61 +2194,50 @@ impl Render for SystemInfoView {
         };
 
         // Bottom 2-Column Live Device & Full hwmon Sensor Matrix
+        let bottom_two_col = vw >= 1040.0;
         let devices_panel =
-            Self::render_devices_panel(&snapshot, lang, &theme, density, fill_bottom);
+            Self::render_devices_panel(&snapshot, lang, &theme, density, bottom_two_col);
         let hwmon_panel =
-            Self::render_hwmon_matrix_panel(&snapshot, lang, &theme, density, fill_bottom);
+            Self::render_hwmon_matrix_panel(&snapshot, lang, &theme, density, bottom_two_col);
 
-        if fill_bottom {
+        let bottom_section = if bottom_two_col {
             div()
-                .size_full()
-                .p(px(card_pad))
+                .w_full()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .items_start()
+                .gap(px(section_gap))
+                .child(devices_panel)
+                .child(hwmon_panel)
+        } else {
+            div()
+                .w_full()
+                .flex_shrink_0()
                 .flex()
                 .flex_col()
                 .gap(px(section_gap))
-                .child(host_banner)
-                .child(topology_row)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_h(px(220.0))
-                        .flex()
-                        .flex_row()
-                        .gap(px(section_gap))
-                        .child(devices_panel)
-                        .child(hwmon_panel),
-                )
-                .into_any_element()
-        } else {
-            let bottom_section = if vw >= 1040.0 {
+                .child(devices_panel)
+                .child(hwmon_panel)
+        };
+
+        div()
+            .id("sysinfo-scroll")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
                 div()
-                    .flex()
-                    .flex_row()
-                    .gap(px(section_gap))
-                    .child(devices_panel)
-                    .child(hwmon_panel)
-            } else {
-                div()
+                    .w_full()
+                    .p(px(card_pad))
+                    .pb(px(card_pad + 16.0))
                     .flex()
                     .flex_col()
                     .gap(px(section_gap))
-                    .child(devices_panel)
-                    .child(hwmon_panel)
-            };
-
-            div()
-                .id("sysinfo-scroll")
-                .size_full()
-                .overflow_y_scroll()
-                .p(px(card_pad))
-                .pb(px(card_pad + 10.0))
-                .flex()
-                .flex_col()
-                .gap(px(section_gap))
-                .child(host_banner)
-                .child(topology_row)
-                .child(bottom_section)
-                .into_any_element()
-        }
+                    .child(host_banner)
+                    .child(topology_row)
+                    .child(bottom_section),
+            )
+            .into_any_element()
     }
 }

@@ -114,6 +114,93 @@ pub fn mini_sparkline(
     .h(px(height_px))
 }
 
+/// Full-bleed ambient waveform anchored to the bottom edge of a telemetry card.
+///
+/// Stretches edge-to-edge across the entire card width with subtle area fill and
+/// a restrained hairline stroke so foreground KPI numerals remain high-contrast.
+pub fn ambient_sparkline(
+    values: Vec<f32>,
+    max_value: f32,
+    stroke_color: Hsla,
+    fill_color: Hsla,
+) -> impl IntoElement {
+    let max_val = max_value.max(1.0);
+    canvas(
+        move |bounds, _window, _cx| bounds,
+        move |bounds, _prepaint, window, _cx| {
+            if bounds.size.width <= px(8.0) || bounds.size.height <= px(8.0) {
+                return;
+            }
+
+            let left: f32 = bounds.origin.x.into();
+            let top: f32 = bounds.origin.y.into();
+            let width: f32 = bounds.size.width.into();
+            let height: f32 = bounds.size.height.into();
+            let pad_top = 5.0_f32.min((height * 0.16).max(2.0));
+            let bottom_y = top + height;
+            let curve_floor_y = (bottom_y - 2.0).max(top + pad_top + 1.0);
+            let usable_h = (curve_floor_y - (top + pad_top)).max(1.0);
+
+            let effective_values: Vec<f32> = if values.len() >= 2 {
+                values.clone()
+            } else if let Some(&only) = values.first() {
+                vec![only, only]
+            } else {
+                vec![0.0, 0.0]
+            };
+
+            let sampled = downsample_for_width(&effective_values, 64);
+            let n = sampled.len();
+            if n < 2 {
+                return;
+            }
+
+            let raw_pts: Vec<(f32, f32)> = sampled
+                .iter()
+                .enumerate()
+                .map(|(i, v)| {
+                    let t = i as f32 / (n - 1) as f32;
+                    let x = left + t * width;
+                    let norm = (*v / max_val).clamp(0.0, 1.0);
+                    let y = (top + pad_top) + (1.0 - norm) * usable_h;
+                    (x, y)
+                })
+                .collect();
+
+            let subdivided = monotone_cubic_subdivide(&raw_pts, 3);
+            let smooth_pts = clip_polyline_x(&subdivided, left, left + width);
+            if smooth_pts.len() < 2 {
+                return;
+            }
+
+            // Edge-to-edge area fill anchored cleanly to the bottom edge of the card
+            let mut fill_builder = PathBuilder::fill();
+            let first = smooth_pts[0];
+            let last = *smooth_pts.last().unwrap();
+            fill_builder.move_to(Point::new(px(first.0), px(bottom_y)));
+            for &(x, y) in &smooth_pts {
+                fill_builder.line_to(Point::new(px(x), px(y)));
+            }
+            fill_builder.line_to(Point::new(px(last.0), px(bottom_y)));
+            fill_builder.close();
+            if let Ok(path) = fill_builder.build() {
+                window.paint_path(path, fill_color);
+            }
+
+            // Subtle crisp top contour stroke
+            let mut stroke_builder = PathBuilder::stroke(px(1.5));
+            stroke_builder.move_to(Point::new(px(first.0), px(first.1)));
+            for &(x, y) in smooth_pts.iter().skip(1) {
+                stroke_builder.line_to(Point::new(px(x), px(y)));
+            }
+            if let Ok(path) = stroke_builder.build() {
+                window.paint_path(path, stroke_color);
+            }
+        },
+    )
+    .size_full()
+}
+
 /// Fritsch-Carlson Monotone Cubic Hermite spline subdivision.
 ///
 /// Produces smooth `C¹` polyline curves with zero overshoot at flat-to-spike

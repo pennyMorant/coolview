@@ -819,6 +819,27 @@ impl SystemBackend for LinuxBackend {
             }
         }
 
+        let cwd = fs::read_link(proc_dir.join("cwd"))
+            .ok()
+            .map(|p| p.to_string_lossy().into_owned());
+
+        let mut environ = Vec::new();
+        if let Ok(raw_env) = fs::read(proc_dir.join("environ")) {
+            for slice in raw_env.split(|&b| b == 0) {
+                if slice.is_empty() {
+                    continue;
+                }
+                let entry_str = String::from_utf8_lossy(slice);
+                if let Some((key, value)) = entry_str.split_once('=')
+                    && !key.is_empty()
+                {
+                    environ.push((key.to_string(), sanitize_env_var(key, value)));
+                }
+            }
+            environ.sort_by(|a, b| a.0.cmp(&b.0));
+            environ.truncate(40);
+        }
+
         Ok(ProcessMemoryDetail {
             id,
             rss_bytes: rollup.rss_bytes,
@@ -828,6 +849,8 @@ impl SystemBackend for LinuxBackend {
             swap_bytes: rollup.swap_bytes,
             open_fds,
             open_files_preview,
+            cwd,
+            environ,
         })
     }
 
@@ -1082,6 +1105,197 @@ impl ServiceController for LinuxServiceController {
     fn restart(&self, unit: &str, scope: ServiceScope) -> CoreResult<()> {
         run_systemctl_action("restart", unit, scope)
     }
+
+    fn read_service_logs(
+        &self,
+        unit: &str,
+        scope: ServiceScope,
+        lines: usize,
+    ) -> CoreResult<String> {
+        let mut cmd = Command::new("journalctl");
+        if scope == ServiceScope::User {
+            cmd.arg("--user");
+        }
+        let line_count = lines.clamp(10, 200).to_string();
+        cmd.args([
+            "-u",
+            unit,
+            "-n",
+            &line_count,
+            "--no-pager",
+            "-o",
+            "short-iso",
+        ]);
+        let output = cmd.output().map_err(|source| CoreError::Io {
+            context: format!("journalctl -u {unit}"),
+            source,
+        })?;
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        if !stdout.trim().is_empty() {
+            Ok(stdout)
+        } else {
+            Ok(String::from_utf8_lossy(&output.stderr).into_owned())
+        }
+    }
+
+    fn set_startup_enabled(&self, entry: &StartupEntry, enabled: bool) -> CoreResult<()> {
+        let user_dir = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
+            .map(|base| base.join("autostart"))
+            .ok_or_else(|| {
+                CoreError::Backend("cannot resolve user XDG autostart directory".into())
+            })?;
+        apply_xdg_autostart_toggle(&user_dir, entry, enabled)
+    }
+}
+
+/// Automatically masks sensitive environment variable values before returning them to the UI.
+fn sanitize_env_var(key: &str, value: &str) -> String {
+    const SENSITIVE_MARKERS: [&str; 8] = [
+        "KEY",
+        "TOKEN",
+        "SECRET",
+        "PASS",
+        "AUTH",
+        "CREDENTIAL",
+        "COOKIE",
+        "PRIVATE",
+    ];
+    let upper = key.to_ascii_uppercase();
+    if SENSITIVE_MARKERS
+        .iter()
+        .any(|marker| upper.contains(marker))
+    {
+        "••••••••".to_string()
+    } else {
+        value.to_string()
+    }
+}
+
+/// Toggles an XDG autostart `.desktop` entry by writing/updating a user-level override in
+/// `user_autostart_dir` with `Hidden=true` (disabled) or `Hidden=false` (enabled).
+fn apply_xdg_autostart_toggle(
+    user_autostart_dir: &Path,
+    entry: &StartupEntry,
+    enabled: bool,
+) -> CoreResult<()> {
+    let filename = Path::new(&entry.source_path)
+        .file_name()
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| {
+            CoreError::Backend(format!(
+                "invalid startup entry source path: {}",
+                entry.source_path
+            ))
+        })?;
+
+    fs::create_dir_all(user_autostart_dir).map_err(|source| CoreError::Io {
+        context: format!("create {}", user_autostart_dir.display()),
+        source,
+    })?;
+
+    let target_path = user_autostart_dir.join(filename);
+    let base_content = if target_path.exists() {
+        fs::read_to_string(&target_path).map_err(|source| CoreError::Io {
+            context: format!("read {}", target_path.display()),
+            source,
+        })?
+    } else if let Ok(orig) = fs::read_to_string(&entry.source_path) {
+        orig
+    } else {
+        format!(
+            "[Desktop Entry]\nType=Application\nName={}\nExec={}\n",
+            entry.name, entry.exec
+        )
+    };
+
+    let hidden_line = if enabled {
+        "Hidden=false"
+    } else {
+        "Hidden=true"
+    };
+    let gnome_enabled_line = if enabled {
+        "X-GNOME-Autostart-enabled=true"
+    } else {
+        "X-GNOME-Autostart-enabled=false"
+    };
+
+    let mut out_lines: Vec<String> = Vec::new();
+    let mut in_desktop_entry = false;
+    let mut saw_desktop_entry = false;
+    let mut wrote_hidden = false;
+
+    for raw_line in base_content.lines() {
+        let trimmed = raw_line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            if in_desktop_entry && !wrote_hidden {
+                out_lines.push(hidden_line.to_string());
+                wrote_hidden = true;
+            }
+            in_desktop_entry = trimmed == "[Desktop Entry]";
+            if in_desktop_entry {
+                saw_desktop_entry = true;
+            }
+            out_lines.push(raw_line.to_string());
+            continue;
+        }
+
+        if in_desktop_entry && let Some((key, _)) = trimmed.split_once('=') {
+            let key = key.trim();
+            if key == "Hidden" {
+                if !wrote_hidden {
+                    out_lines.push(hidden_line.to_string());
+                    wrote_hidden = true;
+                }
+                continue;
+            }
+            if key == "X-GNOME-Autostart-enabled" {
+                out_lines.push(gnome_enabled_line.to_string());
+                continue;
+            }
+        }
+
+        out_lines.push(raw_line.to_string());
+    }
+
+    if !saw_desktop_entry {
+        out_lines.push("[Desktop Entry]".to_string());
+        out_lines.push("Type=Application".to_string());
+        out_lines.push(format!("Name={}", entry.name));
+        out_lines.push(format!("Exec={}", entry.exec));
+        out_lines.push(hidden_line.to_string());
+    } else if !wrote_hidden {
+        out_lines.push(hidden_line.to_string());
+    }
+
+    let mut rendered = out_lines.join("\n");
+    rendered.push('\n');
+
+    let nonce = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let tmp_name = format!(
+        ".coolview-{}-{}-{nonce}.tmp",
+        filename.to_string_lossy(),
+        std::process::id()
+    );
+    let tmp_path = user_autostart_dir.join(tmp_name);
+
+    fs::write(&tmp_path, rendered.as_bytes()).map_err(|source| CoreError::Io {
+        context: format!("write {}", tmp_path.display()),
+        source,
+    })?;
+    fs::rename(&tmp_path, &target_path).map_err(|source| {
+        let _ = fs::remove_file(&tmp_path);
+        CoreError::Io {
+            context: format!("rename {} -> {}", tmp_path.display(), target_path.display()),
+            source,
+        }
+    })?;
+
+    Ok(())
 }
 
 /// Verifies that `id.pid` still exists and has the exact `start_time_ticks` before mutating it.
@@ -2647,5 +2861,82 @@ mod tests {
         let _ = fs::remove_dir_all(&root_parked);
         assert_eq!(topo_parked.physical_cores, 16);
         assert_eq!(topo_parked.logical_cores, 32);
+    }
+
+    #[test]
+    fn sanitize_env_var_masks_secrets_and_preserves_normal_vars() {
+        assert_eq!(sanitize_env_var("PATH", "/usr/bin:/bin"), "/usr/bin:/bin");
+        assert_eq!(sanitize_env_var("LANG", "en_US.UTF-8"), "en_US.UTF-8");
+        assert_eq!(
+            sanitize_env_var("WAYLAND_DISPLAY", "wayland-0"),
+            "wayland-0"
+        );
+
+        for secret_key in [
+            "OPENAI_API_KEY",
+            "github_token",
+            "AWS_SECRET_ACCESS_KEY",
+            "DB_PASSWORD",
+            "OAUTH_BEARER_AUTH",
+            "GOOGLE_APPLICATION_CREDENTIALS",
+            "SESSION_COOKIE",
+            "SSH_PRIVATE_PEM",
+        ] {
+            assert_eq!(
+                sanitize_env_var(secret_key, "super-sensitive-value"),
+                "••••••••",
+                "expected {secret_key} to be masked"
+            );
+        }
+    }
+
+    #[test]
+    fn apply_xdg_autostart_toggle_disables_and_reenables_system_entry() {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("coolview-xdg-autostart-{nonce}"));
+        let sys_dir = root.join("etc/xdg/autostart");
+        let user_dir = root.join("home/.config/autostart");
+        fs::create_dir_all(&sys_dir).expect("create system autostart dir");
+
+        let sys_file = sys_dir.join("demo-tray.desktop");
+        fs::write(
+            &sys_file,
+            "[Desktop Entry]\nType=Application\nName=Demo Tray\nExec=/usr/bin/demo-tray\n",
+        )
+        .expect("write system desktop file");
+
+        let entry = StartupEntry {
+            name: "Demo Tray".to_string(),
+            exec: "/usr/bin/demo-tray".to_string(),
+            source_path: sys_file.to_string_lossy().into_owned(),
+            enabled: true,
+            is_system_wide: true,
+        };
+
+        // Disable system entry -> creates user override with Hidden=true
+        apply_xdg_autostart_toggle(&user_dir, &entry, false).expect("disable entry");
+        let user_file = user_dir.join("demo-tray.desktop");
+        assert!(user_file.exists(), "user override desktop file must exist");
+        let disabled_content = fs::read_to_string(&user_file).expect("read disabled override");
+        let parsed_disabled =
+            parse_desktop_entry(&disabled_content, &user_file.to_string_lossy(), false)
+                .expect("parse disabled entry");
+        assert!(!parsed_disabled.enabled);
+        assert!(disabled_content.contains("Hidden=true"));
+
+        // Re-enable -> updates user override to Hidden=false
+        apply_xdg_autostart_toggle(&user_dir, &entry, true).expect("re-enable entry");
+        let enabled_content = fs::read_to_string(&user_file).expect("read enabled override");
+        let parsed_enabled =
+            parse_desktop_entry(&enabled_content, &user_file.to_string_lossy(), false)
+                .expect("parse enabled entry");
+        assert!(parsed_enabled.enabled);
+        assert!(enabled_content.contains("Hidden=false"));
+        assert!(!enabled_content.contains("Hidden=true"));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

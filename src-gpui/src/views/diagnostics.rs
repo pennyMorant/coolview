@@ -106,6 +106,17 @@ impl DiagnosticsView {
         let hover_border_strong = theme.border_strong;
         let text_primary = theme.text_primary;
         let transparent = theme.transparent;
+        let inspect_hover_bg = theme.primary_container;
+        let inspect_hover_fg = theme.on_primary_container;
+        let inspect_hover_border = theme
+            .accent
+            .opacity(if theme.is_dark { 0.28 } else { 0.22 });
+        let kill_hover_bg = theme.danger.opacity(0.16);
+        let kill_hover_fg = theme.danger;
+        let kill_hover_border = theme
+            .danger
+            .opacity(if theme.is_dark { 0.32 } else { 0.26 });
+        let telemetry = self.telemetry.clone();
         let current_proto = self.protocol_filter;
         let proto_chips = [
             (ProtocolFilter::All, t(lang, "全部", "All")),
@@ -300,6 +311,15 @@ impl DiagnosticsView {
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .child(t(lang, "归属进程", "Process")),
+            )
+            .child(
+                div()
+                    .w(px(64.0))
+                    .flex_shrink_0()
+                    .flex()
+                    .justify_end()
+                    .whitespace_nowrap()
+                    .child(t(lang, "操作", "Actions")),
             );
 
         let list_el = if sockets.is_empty() {
@@ -357,7 +377,7 @@ impl DiagnosticsView {
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .children(sockets.into_iter().map(|sock| {
+                .children(sockets.into_iter().enumerate().map(|(row_idx, sock)| {
                     let is_listen = sock.state.eq_ignore_ascii_case("LISTEN");
                     let is_established = sock.state.eq_ignore_ascii_case("ESTABLISHED");
                     let (st_fg, st_bg, st_dot, st_border) = if is_listen {
@@ -563,6 +583,84 @@ impl DiagnosticsView {
                                     .child(SharedString::from(pid_label)),
                             ),
                     )
+                    .child(match sock.pid {
+                        Some(pid) => {
+                            let inspect_telemetry = telemetry.clone();
+                            let kill_telemetry = telemetry.clone();
+                            div()
+                                .w(px(64.0))
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .justify_end()
+                                .gap(px(4.0))
+                                .child(
+                                    div()
+                                        .id(("sock-inspect", row_idx))
+                                        .w(px(24.0))
+                                        .h(px(24.0))
+                                        .rounded_full()
+                                        .bg(theme.surface_container)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(12.0))
+                                        .text_color(theme.text_secondary)
+                                        .hover(move |s| {
+                                            s.bg(inspect_hover_bg)
+                                                .border_color(inspect_hover_border)
+                                                .text_color(inspect_hover_fg)
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            inspect_telemetry.update(cx, |s, cx| {
+                                                s.inspect_process_by_pid(pid, cx);
+                                            });
+                                        })
+                                        .child(IconName::Search),
+                                )
+                                .child(
+                                    div()
+                                        .id(("sock-kill", row_idx))
+                                        .w(px(24.0))
+                                        .h(px(24.0))
+                                        .rounded_full()
+                                        .bg(theme.surface_container)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(12.0))
+                                        .text_color(theme.text_secondary)
+                                        .hover(move |s| {
+                                            s.bg(kill_hover_bg)
+                                                .border_color(kill_hover_border)
+                                                .text_color(kill_hover_fg)
+                                        })
+                                        .on_click(move |_, _, cx| {
+                                            kill_telemetry.update(cx, |s, cx| {
+                                                s.terminate_process_by_pid(pid, cx);
+                                            });
+                                        })
+                                        .child(IconName::X),
+                                )
+                        }
+                        None => div()
+                            .w(px(64.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_end()
+                            .text_size(px(12.0))
+                            .text_color(theme.text_muted)
+                            .child("—"),
+                    })
                 }))
         };
 

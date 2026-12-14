@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use coolview_app::{ActivePage, AppLanguage};
 use coolview_core::model::{
-    HostStaticInfo, ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin,
-    ProcessSignal, ProcessState, SystemSnapshot,
+    HostStaticInfo, NetworkSocketEntry, ProcessEntry, ProcessIdentity, ProcessMemoryDetail,
+    ProcessOrigin, ProcessSignal, ProcessState, SocketProtocol, SystemSnapshot,
 };
 use coolview_view_logic::{
     HeatLevel, MetricKind, OrderFreezeState, ProcessQuery, ProcessRowViewModel, ProcessScopeFilter,
@@ -25,7 +25,7 @@ use crate::state::TelemetryEntity;
 use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth};
 use crate::widgets::micro_bar::{micro_bar, tri_segment_bar};
-use crate::widgets::mini_sparkline::mini_sparkline;
+use crate::widgets::mini_sparkline::{ambient_sparkline, mini_sparkline};
 
 const PROC_BAR_SETTLE_SECS: f32 = 0.240;
 const PROC_BAR_TAU_SECS: f32 = 0.075;
@@ -203,6 +203,7 @@ pub struct ProcessesView {
     last_reorder_at: Instant,
     context_menu: Option<ProcessContextMenu>,
     studio_collapsed: bool,
+    xray_env_expanded: bool,
     damped_cpu_bars: HashMap<ProcessIdentity, f32>,
     last_snapshot_ts: u64,
     snapshot_changed_at: Option<Instant>,
@@ -225,6 +226,7 @@ impl ProcessesView {
             last_reorder_at: Instant::now(),
             context_menu: None,
             studio_collapsed: false,
+            xray_env_expanded: false,
             damped_cpu_bars: HashMap::new(),
             last_snapshot_ts: 0,
             snapshot_changed_at: None,
@@ -257,6 +259,7 @@ impl ProcessesView {
     }
 
     fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.xray_env_expanded = false;
         self.telemetry.update(cx, |state, cx| {
             state.select_process(None, cx);
         });
@@ -491,10 +494,10 @@ impl ProcessesView {
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let (card_min_h, pad_x, pad_y, label_sz, val_sz, sub_sz, spark_w, spark_h) = match density {
-            UiDensity::Spacious => (108.0, 18.0, 13.5, 13.0, 23.0, 12.0, 68.0, 26.0),
-            UiDensity::Standard => (96.0, 15.0, 11.5, 12.0, 20.5, 11.5, 56.0, 22.0),
-            UiDensity::Compact => (86.0, 12.5, 10.0, 11.5, 18.0, 11.0, 46.0, 18.0),
+        let (card_min_h, pad_x, pad_y, label_sz, val_sz, sub_sz, wave_h) = match density {
+            UiDensity::Spacious => (108.0, 18.0, 13.5, 13.0, 23.0, 12.0, 62.0),
+            UiDensity::Standard => (96.0, 15.0, 11.5, 12.0, 20.5, 11.5, 54.0),
+            UiDensity::Compact => (86.0, 12.5, 10.0, 11.5, 18.0, 11.0, 48.0),
         };
 
         let metric = ch.metric;
@@ -514,11 +517,12 @@ impl ProcessesView {
         } else {
             theme.text_primary
         };
-        let spark_stroke = ch.color.opacity(if theme.is_dark { 0.85 } else { 0.88 });
-        let spark_fill = ch.color.opacity(if theme.is_dark { 0.16 } else { 0.14 });
+        let wave_stroke = ch.color.opacity(if theme.is_dark { 0.48 } else { 0.52 });
+        let wave_fill = ch.color.opacity(if theme.is_dark { 0.11 } else { 0.10 });
 
         let mut cell = div()
             .id(("lumen-horizon-seg", idx))
+            .relative()
             .flex_1()
             .min_w_0()
             .min_h(px(card_min_h))
@@ -529,7 +533,6 @@ impl ProcessesView {
             .flex()
             .flex_col()
             .justify_between()
-            .gap(px(4.0))
             .hover(move |s| s.bg(hover_tint))
             .on_click(cx.listener(move |this, _ev, _window, cx| {
                 this.telemetry.update(cx, |s, cx| {
@@ -539,6 +542,24 @@ impl ProcessesView {
 
         if has_right_divider {
             cell = cell.border_r_1().border_color(theme.border_subtle);
+        }
+
+        if !is_placeholder {
+            cell = cell.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .right_0()
+                    .bottom_0()
+                    .h(px(wave_h))
+                    .overflow_hidden()
+                    .child(ambient_sparkline(
+                        ch.spark,
+                        ch.max_val,
+                        wave_stroke,
+                        wave_fill,
+                    )),
+            );
         }
 
         let top_row = div()
@@ -570,44 +591,18 @@ impl ProcessesView {
                     .child(SharedString::from(ch.label)),
             );
 
-        let mut mid_row = div()
+        let mid_row = div()
             .w_full()
             .min_w_0()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .font_family(mono_font_family())
-                    .text_size(px(val_sz))
-                    .line_height(gpui_kit::relative(1.2))
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(value_color)
-                    .whitespace_nowrap()
-                    .truncate()
-                    .child(SharedString::from(ch.value)),
-            );
-
-        if !is_placeholder {
-            mid_row = mid_row.child(
-                div()
-                    .w(px(spark_w))
-                    .h(px(spark_h))
-                    .flex_shrink_0()
-                    .overflow_hidden()
-                    .child(mini_sparkline(
-                        ch.spark,
-                        ch.max_val,
-                        spark_stroke,
-                        spark_fill,
-                        spark_h,
-                    )),
-            );
-        }
+            .overflow_hidden()
+            .font_family(mono_font_family())
+            .text_size(px(val_sz))
+            .line_height(gpui_kit::relative(1.2))
+            .font_weight(FontWeight::BOLD)
+            .text_color(value_color)
+            .whitespace_nowrap()
+            .truncate()
+            .child(SharedString::from(ch.value));
 
         let bottom_row = div()
             .w_full()
@@ -617,14 +612,24 @@ impl ProcessesView {
             .font_family(mono_font_family())
             .text_size(px(sub_sz))
             .line_height(gpui_kit::relative(1.3))
-            .text_color(theme.text_muted)
+            .text_color(theme.text_secondary)
             .truncate()
             .child(SharedString::from(ch.sub));
 
-        cell.child(top_row)
+        let foreground = div()
+            .relative()
+            .w_full()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(4.0))
+            .child(top_row)
             .child(mid_row)
-            .child(bottom_row)
-            .into_any_element()
+            .child(bottom_row);
+
+        cell.child(foreground).into_any_element()
     }
 
     fn render_lumen_horizon(
@@ -638,11 +643,11 @@ impl ProcessesView {
     ) -> impl IntoElement + use<> {
         let density = UiDensity::from_viewport(vw);
         let state = self.telemetry.read(cx);
-        let cpu_spark = state.recent_metric_sparkline(MetricKind::Cpu, 36);
-        let mem_spark = state.recent_metric_sparkline(MetricKind::Memory, 36);
-        let gpu_spark = state.recent_metric_sparkline(MetricKind::Gpu, 36);
-        let disk_spark = state.recent_metric_sparkline(MetricKind::Disk, 36);
-        let net_spark = state.recent_metric_sparkline(MetricKind::Network, 36);
+        let cpu_spark = state.recent_metric_sparkline(MetricKind::Cpu, 48);
+        let mem_spark = state.recent_metric_sparkline(MetricKind::Memory, 48);
+        let gpu_spark = state.recent_metric_sparkline(MetricKind::Gpu, 48);
+        let disk_spark = state.recent_metric_sparkline(MetricKind::Disk, 48);
+        let net_spark = state.recent_metric_sparkline(MetricKind::Network, 48);
 
         let cpu_spark_max =
             (cpu_spark.iter().copied().fold(0.0_f32, f32::max) * 1.5).clamp(15.0, 100.0);
@@ -2788,11 +2793,22 @@ impl ProcessesView {
             )
     }
 
+    fn socket_proto_label(proto: SocketProtocol) -> &'static str {
+        match proto {
+            SocketProtocol::Tcp => "TCP",
+            SocketProtocol::Tcp6 => "TCP6",
+            SocketProtocol::Udp => "UDP",
+            SocketProtocol::Udp6 => "UDP6",
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_xray_inspector(
         &self,
         entry: &ProcessEntry,
         detail: Option<&ProcessMemoryDetail>,
+        static_info: &HostStaticInfo,
+        proc_sockets: &[NetworkSocketEntry],
         sparkline_data: Vec<f32>,
         tier: TableTier,
         density: UiDensity,
@@ -2943,7 +2959,426 @@ impl ProcessesView {
             c
         };
 
-        let body = div()
+        // 4. Affinity & Control compact pill row (Pause / Resume + AMD Dual-CCD 1-click pin)
+        let has_dual_ccd =
+            static_info.cpu_ccd_labels.len() >= 2 && !static_info.cpu_physical_core_map.is_empty();
+        let pause_bg = if is_stopped {
+            theme.warn_container
+        } else {
+            theme.surface_high
+        };
+        let pause_fg = if is_stopped {
+            theme.status_warning
+        } else {
+            theme.text_primary
+        };
+        let pause_border = if is_stopped {
+            theme.status_warning.opacity(0.45)
+        } else {
+            theme.border_subtle
+        };
+
+        let mut control_pills = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .id("xray-pill-pause")
+                    .h(px(26.0))
+                    .px(px(9.0))
+                    .rounded_full()
+                    .bg(pause_bg)
+                    .border_1()
+                    .border_color(pause_border)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(pause_fg)
+                    .whitespace_nowrap()
+                    .hover(move |s| s.bg(btn_hover_bg).border_color(btn_hover_border))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.send_process_signal(id, ProcessSignal::Stop, cx);
+                        });
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.0))
+                            .line_height(relative(1.0))
+                            .child(IconName::Pause),
+                    )
+                    .child(t(lang, "挂起", "Pause")),
+            )
+            .child(
+                div()
+                    .id("xray-pill-resume")
+                    .h(px(26.0))
+                    .px(px(9.0))
+                    .rounded_full()
+                    .bg(theme.surface_high)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_primary)
+                    .whitespace_nowrap()
+                    .hover(move |s| s.bg(btn_hover_bg).border_color(btn_hover_border))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.send_process_signal(id, ProcessSignal::Cont, cx);
+                        });
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .text_size(px(11.0))
+                            .line_height(relative(1.0))
+                            .child(IconName::Play),
+                    )
+                    .child(t(lang, "恢复", "Resume")),
+            );
+
+        if has_dual_ccd {
+            for (ccd_idx, ccd_label) in static_info.cpu_ccd_labels.iter().enumerate() {
+                let ccd_threads: Vec<usize> = static_info
+                    .cpu_physical_core_map
+                    .iter()
+                    .filter(|m| m.ccd_index == ccd_idx)
+                    .flat_map(|m| m.threads.iter().copied())
+                    .collect();
+                if ccd_threads.is_empty() {
+                    continue;
+                }
+                let is_vcache = ccd_label.contains("3D V-Cache") || ccd_label.contains("V-Cache");
+                let (pill_fg, pill_bg) = if is_vcache || ccd_idx == 0 {
+                    (theme.cpu_blue, theme.cpu_blue_fill)
+                } else {
+                    (theme.mem_violet, theme.mem_violet_fill)
+                };
+                let pill_border = pill_fg.opacity(0.35);
+                let pill_hover_bg = pill_fg.opacity(if theme.is_dark { 0.24 } else { 0.16 });
+                let label_for_click = ccd_label.clone();
+                let label_for_ui = ccd_label.clone();
+                control_pills = control_pills.child(
+                    div()
+                        .id(("xray-pill-ccd", ccd_idx))
+                        .h(px(26.0))
+                        .px(px(9.0))
+                        .rounded_full()
+                        .bg(pill_bg)
+                        .border_1()
+                        .border_color(pill_border)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .cursor_pointer()
+                        .font_family(mono_font_family())
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(pill_fg)
+                        .whitespace_nowrap()
+                        .hover(move |s| s.bg(pill_hover_bg).border_color(pill_fg))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let threads = ccd_threads.clone();
+                            let label = label_for_click.clone();
+                            this.telemetry.update(cx, |s, cx| {
+                                s.set_process_cpu_affinity(id, &threads, &label, cx);
+                            });
+                        }))
+                        .child(SharedString::from(label_for_ui)),
+                );
+            }
+
+            let all_threads: Vec<usize> = static_info
+                .cpu_physical_core_map
+                .iter()
+                .flat_map(|m| m.threads.iter().copied())
+                .collect();
+            if !all_threads.is_empty() {
+                control_pills = control_pills.child(
+                    div()
+                        .id("xray-pill-all-cores")
+                        .h(px(26.0))
+                        .px(px(9.0))
+                        .rounded_full()
+                        .bg(theme.surface_high)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.0))
+                        .cursor_pointer()
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_secondary)
+                        .whitespace_nowrap()
+                        .hover(move |s| s.bg(btn_hover_bg).border_color(btn_hover_border))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let threads = all_threads.clone();
+                            this.telemetry.update(cx, |s, cx| {
+                                s.set_process_cpu_affinity(id, &threads, "All Cores", cx);
+                            });
+                        }))
+                        .child(t(lang, "全核", "All Cores")),
+                );
+            }
+        }
+
+        let affinity_card = xray_card(density.card_pad())
+            .child(Self::section_header_label(
+                IconName::Cpu,
+                t(lang, "CPU 亲和度与控制", "Affinity & Control"),
+                theme.text_muted,
+            ))
+            .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
+            .child(control_pills);
+
+        // 5. Cgroup v2 Slice, Cmdline, CWD & Environment (Deep X-Ray)
+        let mut context_card = xray_card(density.card_pad())
+            .child(Self::section_header_label(
+                IconName::Layers,
+                t(lang, "Cgroup v2 单元与启动命令", "Cgroup v2 Unit & Command"),
+                theme.text_muted,
+            ))
+            .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .font_family(mono_font_family())
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.accent)
+                    .truncate()
+                    .child(SharedString::from(cgroup_str)),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_lowest)
+                    .border_1()
+                    .border_color(if theme.is_dark {
+                        gpui_kit::hsla(
+                            theme.border_subtle.h,
+                            theme.border_subtle.s,
+                            theme.border_subtle.l,
+                            0.85,
+                        )
+                    } else {
+                        theme.border_subtle
+                    })
+                    .overflow_hidden()
+                    .font_family(mono_font_family())
+                    .text_size(px(11.5))
+                    .line_height(relative(1.45))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme.text_secondary)
+                    .child(SharedString::from(cmdline_str)),
+            );
+
+        if let Some(d) = detail {
+            if let Some(cwd) = d.cwd.as_deref().filter(|s| !s.is_empty()) {
+                let cwd_copy = cwd.to_string();
+                let cwd_display = cwd.to_string();
+                let copy_hover_fg = theme.text_primary;
+                context_card = context_card
+                    .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
+                    .child(
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(4.0))
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_muted)
+                                    .child(t(lang, "工作目录 (CWD)", "Working Dir")),
+                            )
+                            .child(
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.surface_lowest)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .whitespace_nowrap()
+                                            .font_family(mono_font_family())
+                                            .text_size(px(11.5))
+                                            .text_color(theme.text_secondary)
+                                            .truncate()
+                                            .child(SharedString::from(cwd_display)),
+                                    )
+                                    .child(
+                                        div()
+                                            .id("xray-copy-cwd")
+                                            .w(px(22.0))
+                                            .h(px(22.0))
+                                            .flex_shrink_0()
+                                            .rounded(px(SHAPE_SM))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .text_size(px(12.0))
+                                            .line_height(relative(1.0))
+                                            .text_color(theme.text_muted)
+                                            .hover(move |s| {
+                                                s.bg(hover_bg).text_color(copy_hover_fg)
+                                            })
+                                            .on_click(cx.listener(
+                                                move |_this, _ev, _window, cx| {
+                                                    cx.write_to_clipboard(
+                                                        gpui_kit::ClipboardItem::new_string(
+                                                            cwd_copy.clone(),
+                                                        ),
+                                                    );
+                                                },
+                                            ))
+                                            .child(IconName::Copy),
+                                    ),
+                            ),
+                    );
+            }
+
+            if !d.environ.is_empty() {
+                let env_count = d.environ.len();
+                let env_expanded = self.xray_env_expanded;
+                let env_header = div()
+                    .id("xray-env-toggle")
+                    .w_full()
+                    .py(px(4.0))
+                    .px(px(6.0))
+                    .rounded(px(SHAPE_SM))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(6.0))
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                        this.xray_env_expanded = !this.xray_env_expanded;
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.0))
+                            .min_w_0()
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(12.0))
+                                    .line_height(relative(1.0))
+                                    .text_color(theme.text_muted)
+                                    .child(if env_expanded {
+                                        IconName::ChevronUp
+                                    } else {
+                                        IconName::ChevronDown
+                                    }),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .whitespace_nowrap()
+                                    .child(format!(
+                                        "{} ({env_count})",
+                                        t(lang, "环境变量", "Environment")
+                                    )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_muted)
+                            .whitespace_nowrap()
+                            .child(t(lang, "已自动脱敏", "Secrets masked")),
+                    );
+
+                context_card = context_card
+                    .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
+                    .child(env_header);
+
+                if env_expanded {
+                    let env_rows = d.environ.iter().map(|(k, v)| {
+                        div()
+                            .w_full()
+                            .min_w_0()
+                            .font_family(mono_font_family())
+                            .text_size(px(11.0))
+                            .line_height(relative(1.4))
+                            .text_color(theme.text_secondary)
+                            .child(SharedString::from(format!("{k} = {v}")))
+                    });
+                    context_card = context_card.child(
+                        div()
+                            .id("xray-env-scroll")
+                            .w_full()
+                            .max_h(px(160.0))
+                            .overflow_y_scroll()
+                            .px(px(9.0))
+                            .py(px(7.0))
+                            .rounded(px(SHAPE_SM))
+                            .bg(theme.surface_lowest)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .children(env_rows),
+                    );
+                }
+            }
+        }
+
+        let mut body = div()
             .id("inspector-body-scroll")
             .flex_1()
             .min_h_0()
@@ -3150,55 +3585,118 @@ impl ProcessesView {
                             )),
                     ),
             )
-            // 4. Cgroup v2 Slice & Cmdline
-            .child(
-                xray_card(density.card_pad())
-                    .child(Self::section_header_label(
-                        IconName::Layers,
-                        t(lang, "Cgroup v2 单元与启动命令", "Cgroup v2 Unit & Command"),
-                        theme.text_muted,
-                    ))
-                    .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
-                    .child(
-                        div()
-                            .w_full()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .font_family(mono_font_family())
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.accent)
-                            .truncate()
-                            .child(SharedString::from(cgroup_str)),
+            // 4. Affinity & Control
+            .child(affinity_card);
+
+        // Optional Ports chip card when sockets match this PID
+        if !proc_sockets.is_empty() {
+            let mut seen_ports: Vec<(SocketProtocol, u16, bool)> = Vec::new();
+            for sock in proc_sockets {
+                let is_listen = sock.state.eq_ignore_ascii_case("LISTEN");
+                if let Some(existing) = seen_ports
+                    .iter_mut()
+                    .find(|(p, port, _)| *p == sock.protocol && *port == sock.local_port)
+                {
+                    if is_listen {
+                        existing.2 = true;
+                    }
+                } else {
+                    seen_ports.push((sock.protocol, sock.local_port, is_listen));
+                }
+            }
+            seen_ports.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.1.cmp(&b.1)));
+
+            let total_unique = seen_ports.len();
+            let max_chips = 16usize;
+            let mut port_chips = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .gap(px(5.0));
+
+            for (proto, port, is_listen) in seen_ports.into_iter().take(max_chips) {
+                let (chip_fg, chip_bg, chip_border) = if is_listen {
+                    (
+                        theme.net_cyan,
+                        theme.net_cyan_fill,
+                        theme.net_cyan.opacity(0.35),
                     )
+                } else {
+                    (
+                        theme.text_secondary,
+                        theme.surface_high,
+                        theme.border_subtle,
+                    )
+                };
+                port_chips = port_chips.child(
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(chip_bg)
+                        .border_1()
+                        .border_color(chip_border)
+                        .font_family(mono_font_family())
+                        .text_size(px(11.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(chip_fg)
+                        .whitespace_nowrap()
+                        .child(SharedString::from(format!(
+                            "{} :{port}",
+                            Self::socket_proto_label(proto)
+                        ))),
+                );
+            }
+
+            if total_unique > max_chips {
+                port_chips = port_chips.child(
+                    div()
+                        .px(px(7.0))
+                        .py(px(2.0))
+                        .rounded_full()
+                        .bg(theme.surface_high)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .font_family(mono_font_family())
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .whitespace_nowrap()
+                        .child(SharedString::from(format!("+{}", total_unique - max_chips))),
+                );
+            }
+
+            body = body.child(
+                xray_card(density.card_pad())
                     .child(
                         div()
-                            .w_full()
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(SHAPE_SM))
-                            .bg(theme.surface_lowest)
-                            .border_1()
-                            .border_color(if theme.is_dark {
-                                gpui_kit::hsla(
-                                    theme.border_subtle.h,
-                                    theme.border_subtle.s,
-                                    theme.border_subtle.l,
-                                    0.85,
-                                )
-                            } else {
-                                theme.border_subtle
-                            })
-                            .overflow_hidden()
-                            .font_family(mono_font_family())
-                            .text_size(px(11.5))
-                            .line_height(relative(1.45))
-                            .font_weight(FontWeight::NORMAL)
-                            .text_color(theme.text_secondary)
-                            .child(SharedString::from(cmdline_str)),
-                    ),
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(Self::section_header_label(
+                                IconName::Network,
+                                t(lang, "监听/活跃端口", "Ports"),
+                                theme.text_muted,
+                            ))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .font_family(mono_font_family())
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.net_cyan)
+                                    .child(SharedString::from(total_unique.to_string())),
+                            ),
+                    )
+                    .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
+                    .child(port_chips),
             );
+        }
+
+        // 5. Cgroup v2 Slice, Cmdline, CWD & Environment
+        body = body.child(context_card);
 
         let mut hero_icon_frame = div()
             .w(px(42.0))
@@ -3486,9 +3984,11 @@ impl ProcessesView {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_context_menu(
         &self,
         menu: &ProcessContextMenu,
+        static_info: &HostStaticInfo,
         tier: TableTier,
         window: &Window,
         lang: AppLanguage,
@@ -3501,8 +4001,15 @@ impl ProcessesView {
         let topbar_h = 56.0_f32;
         let view_w = (f32::from(viewport.width) - sidebar_w - 16.0).max(260.0);
         let view_h = (f32::from(viewport.height) - topbar_h - 16.0).max(240.0);
+        let has_dual_ccd =
+            static_info.cpu_ccd_labels.len() >= 2 && !static_info.cpu_physical_core_map.is_empty();
         let menu_w = 248.0_f32;
-        let menu_h = 342.0_f32;
+        let extra_ccd_h = if has_dual_ccd {
+            10.0 + ((static_info.cpu_ccd_labels.len() + 1) as f32) * 32.0
+        } else {
+            0.0
+        };
+        let menu_h = 342.0_f32 + extra_ccd_h;
 
         let raw_x = f32::from(menu.position.x) - sidebar_w;
         let raw_y = f32::from(menu.position.y) - topbar_h;
@@ -3552,6 +4059,226 @@ impl ProcessesView {
             );
         }
 
+        let mut menu_card = div()
+            .id("process-context-menu-card")
+            .absolute()
+            .left(px(left))
+            .top(px(top))
+            .w(px(menu_w))
+            .rounded(px(SHAPE_MD))
+            .bg(theme.surface_high)
+            .shadow_lg()
+            .border_1()
+            .border_color(theme.outline_variant)
+            .p(px(6.0))
+            .flex()
+            .flex_col()
+            .gap(px(2.0))
+            .on_click(|_ev, _window, cx| {
+                cx.stop_propagation();
+            })
+            .on_mouse_down(MouseButton::Right, |_ev, _window, cx| {
+                cx.stop_propagation();
+            })
+            .child(header)
+            .child(
+                div()
+                    .id("ctx-inspect")
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.studio_collapsed = false;
+                        this.telemetry.update(cx, |s, cx| {
+                            s.select_process(Some(id), cx);
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "查看 X-Ray 进程透视", "Inspect Process (X-Ray)")),
+            )
+            .child(
+                div()
+                    .id("ctx-sigterm")
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.send_process_signal(id, ProcessSignal::Term, cx);
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "优雅结束 (SIGTERM)", "Terminate (SIGTERM)")),
+            )
+            .child(
+                div()
+                    .id("ctx-sigkill")
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.danger)
+                    .hover(move |s| s.bg(danger_hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.send_process_signal(id, ProcessSignal::Kill, cx);
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "强制结束 (SIGKILL)", "Force Kill (SIGKILL)")),
+            )
+            .child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant))
+            .child(
+                div()
+                    .id("ctx-sigstop")
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.send_process_signal(id, ProcessSignal::Stop, cx);
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "挂起进程 (SIGSTOP)", "Pause Process (SIGSTOP)")),
+            )
+            .child(
+                div()
+                    .id("ctx-sigcont")
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.send_process_signal(id, ProcessSignal::Cont, cx);
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "恢复运行 (SIGCONT)", "Resume Process (SIGCONT)")),
+            )
+            .child(
+                div()
+                    .id("ctx-renice")
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.set_process_nice(id, 10, cx);
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(
+                        lang,
+                        "降低优先级 (Nice +10)",
+                        "Lower Priority (Nice +10)",
+                    )),
+            );
+
+        if has_dual_ccd {
+            menu_card = menu_card.child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant));
+            for (ccd_idx, ccd_label) in static_info.cpu_ccd_labels.iter().enumerate() {
+                let ccd_threads: Vec<usize> = static_info
+                    .cpu_physical_core_map
+                    .iter()
+                    .filter(|m| m.ccd_index == ccd_idx)
+                    .flat_map(|m| m.threads.iter().copied())
+                    .collect();
+                if ccd_threads.is_empty() {
+                    continue;
+                }
+                let label_click = ccd_label.clone();
+                let item_text = format!("{} {ccd_label}", t(lang, "绑定到", "Pin to"));
+                menu_card = menu_card.child(
+                    div()
+                        .id(("ctx-pin-ccd", ccd_idx))
+                        .px(px(10.0))
+                        .py(px(7.0))
+                        .rounded(px(SHAPE_SM))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_primary)
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            let threads = ccd_threads.clone();
+                            let label = label_click.clone();
+                            this.telemetry.update(cx, |s, cx| {
+                                s.set_process_cpu_affinity(id, &threads, &label, cx);
+                            });
+                            this.close_context_menu(cx);
+                        }))
+                        .child(SharedString::from(item_text)),
+                );
+            }
+
+            let all_threads: Vec<usize> = static_info
+                .cpu_physical_core_map
+                .iter()
+                .flat_map(|m| m.threads.iter().copied())
+                .collect();
+            if !all_threads.is_empty() {
+                menu_card = menu_card.child(
+                    div()
+                        .id("ctx-pin-all-cores")
+                        .px(px(10.0))
+                        .py(px(7.0))
+                        .rounded(px(SHAPE_SM))
+                        .cursor_pointer()
+                        .text_size(px(12.0))
+                        .text_color(theme.text_secondary)
+                        .hover(move |s| s.bg(hover_bg))
+                        .on_click(cx.listener(move |this, _ev, _window, cx| {
+                            let threads = all_threads.clone();
+                            this.telemetry.update(cx, |s, cx| {
+                                s.set_process_cpu_affinity(id, &threads, "All Cores", cx);
+                            });
+                            this.close_context_menu(cx);
+                        }))
+                        .child(t(lang, "恢复全核亲和度", "Pin to All Cores")),
+                );
+            }
+        }
+
+        menu_card = menu_card
+            .child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant))
+            .child(
+                div()
+                    .id("ctx-close")
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_muted)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(|this, _ev, _window, cx| {
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "关闭菜单", "Close Menu")),
+            );
+
         div()
             .id("process-context-menu-backdrop")
             .absolute()
@@ -3565,161 +4292,7 @@ impl ProcessesView {
                     this.close_context_menu(cx);
                 }),
             )
-            .child(
-                div()
-                    .id("process-context-menu-card")
-                    .absolute()
-                    .left(px(left))
-                    .top(px(top))
-                    .w(px(menu_w))
-                    .rounded(px(SHAPE_MD))
-                    .bg(theme.surface_high)
-                    .shadow_lg()
-                    .border_1()
-                    .border_color(theme.outline_variant)
-                    .p(px(6.0))
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.0))
-                    .on_click(|_ev, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .on_mouse_down(MouseButton::Right, |_ev, _window, cx| {
-                        cx.stop_propagation();
-                    })
-                    .child(header)
-                    .child(
-                        div()
-                            .id("ctx-inspect")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_primary)
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                this.studio_collapsed = false;
-                                this.telemetry.update(cx, |s, cx| {
-                                    s.select_process(Some(id), cx);
-                                });
-                                this.close_context_menu(cx);
-                            }))
-                            .child(t(lang, "查看 X-Ray 进程透视", "Inspect Process (X-Ray)")),
-                    )
-                    .child(
-                        div()
-                            .id("ctx-sigterm")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_primary)
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                this.telemetry.update(cx, |s, cx| {
-                                    s.send_process_signal(id, ProcessSignal::Term, cx);
-                                });
-                                this.close_context_menu(cx);
-                            }))
-                            .child(t(lang, "优雅结束 (SIGTERM)", "Terminate (SIGTERM)")),
-                    )
-                    .child(
-                        div()
-                            .id("ctx-sigkill")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.danger)
-                            .hover(move |s| s.bg(danger_hover_bg))
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                this.telemetry.update(cx, |s, cx| {
-                                    s.send_process_signal(id, ProcessSignal::Kill, cx);
-                                });
-                                this.close_context_menu(cx);
-                            }))
-                            .child(t(lang, "强制结束 (SIGKILL)", "Force Kill (SIGKILL)")),
-                    )
-                    .child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant))
-                    .child(
-                        div()
-                            .id("ctx-sigstop")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_primary)
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                this.telemetry.update(cx, |s, cx| {
-                                    s.send_process_signal(id, ProcessSignal::Stop, cx);
-                                });
-                                this.close_context_menu(cx);
-                            }))
-                            .child(t(lang, "暂停进程 (SIGSTOP)", "Pause Process (SIGSTOP)")),
-                    )
-                    .child(
-                        div()
-                            .id("ctx-sigcont")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_primary)
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                this.telemetry.update(cx, |s, cx| {
-                                    s.send_process_signal(id, ProcessSignal::Cont, cx);
-                                });
-                                this.close_context_menu(cx);
-                            }))
-                            .child(t(lang, "恢复运行 (SIGCONT)", "Resume Process (SIGCONT)")),
-                    )
-                    .child(
-                        div()
-                            .id("ctx-renice")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_primary)
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(move |this, _ev, _window, cx| {
-                                this.telemetry.update(cx, |s, cx| {
-                                    s.set_process_nice(id, 10, cx);
-                                });
-                                this.close_context_menu(cx);
-                            }))
-                            .child(t(
-                                lang,
-                                "降低优先级 (Nice +10)",
-                                "Lower Priority (Nice +10)",
-                            )),
-                    )
-                    .child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant))
-                    .child(
-                        div()
-                            .id("ctx-close")
-                            .px(px(10.0))
-                            .py(px(7.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .text_size(px(12.0))
-                            .text_color(theme.text_muted)
-                            .hover(move |s| s.bg(hover_bg))
-                            .on_click(cx.listener(|this, _ev, _window, cx| {
-                                this.close_context_menu(cx);
-                            }))
-                            .child(t(lang, "关闭菜单", "Close Menu")),
-                    ),
-            )
+            .child(menu_card)
     }
 }
 
@@ -3747,6 +4320,16 @@ impl Render for ProcessesView {
         let selected_detail = state.selected_detail.clone();
         let selected_sparkline = selected_id
             .map(|id| state.process_sparkline(id))
+            .unwrap_or_default();
+        let selected_sockets: Vec<NetworkSocketEntry> = selected_id
+            .map(|id| {
+                state
+                    .sockets_cache
+                    .iter()
+                    .filter(|s| s.pid == Some(id.pid))
+                    .cloned()
+                    .collect()
+            })
             .unwrap_or_default();
 
         // Memoize row sorting/grouping and metadata map so animation or hover frames
@@ -4075,6 +4658,8 @@ impl Render for ProcessesView {
                     .child(self.render_xray_inspector(
                         &entry,
                         selected_detail.as_ref(),
+                        &static_info,
+                        &selected_sockets,
                         selected_sparkline,
                         tier,
                         density,
@@ -4091,6 +4676,8 @@ impl Render for ProcessesView {
                 split_stage = split_stage.child(self.render_xray_inspector(
                     &entry,
                     selected_detail.as_ref(),
+                    &static_info,
+                    &selected_sockets,
                     selected_sparkline,
                     tier,
                     density,
@@ -4121,7 +4708,15 @@ impl Render for ProcessesView {
             .child(split_stage);
 
         if let Some(menu) = self.context_menu.clone() {
-            root = root.child(self.render_context_menu(&menu, tier, window, lang, &theme, cx));
+            root = root.child(self.render_context_menu(
+                &menu,
+                &static_info,
+                tier,
+                window,
+                lang,
+                &theme,
+                cx,
+            ));
         }
 
         root

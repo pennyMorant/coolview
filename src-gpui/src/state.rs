@@ -977,6 +977,46 @@ impl TelemetryState {
         cx.notify();
     }
 
+    pub fn set_process_cpu_affinity(
+        &mut self,
+        id: ProcessIdentity,
+        cores: &[usize],
+        label: &str,
+        cx: &mut Context<Self>,
+    ) {
+        match self.hub.set_cpu_affinity(id, cores) {
+            Ok(()) => {
+                self.status_message = Some(format!("Pinned PID {} to {label}", id.pid));
+            }
+            Err(err) => {
+                self.status_message = Some(format!("CPU affinity failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn inspect_process_by_pid(&mut self, pid: u32, cx: &mut Context<Self>) {
+        if let Some(proc_entry) = self.latest.processes.iter().find(|p| p.id.pid == pid) {
+            let id = proc_entry.id;
+            self.set_active_page(ActivePage::Processes, cx);
+            self.select_process(Some(id), cx);
+        } else {
+            self.status_message = Some(format!("PID {pid} not found in live process table"));
+            cx.notify();
+        }
+    }
+
+    pub fn terminate_process_by_pid(&mut self, pid: u32, cx: &mut Context<Self>) {
+        if let Some(proc_entry) = self.latest.processes.iter().find(|p| p.id.pid == pid) {
+            let id = proc_entry.id;
+            self.send_process_signal(id, ProcessSignal::Term, cx);
+            self.refresh_sockets();
+        } else {
+            self.status_message = Some(format!("PID {pid} no longer running"));
+            cx.notify();
+        }
+    }
+
     pub fn refresh_services(&mut self) {
         if let Ok(units) = self.hub.list_services() {
             self.services_cache = units;
@@ -984,6 +1024,36 @@ impl TelemetryState {
         if let Ok(entries) = self.hub.list_startup_entries() {
             self.startup_cache = entries;
         }
+    }
+
+    pub fn toggle_startup_entry(
+        &mut self,
+        entry: &StartupEntry,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) {
+        match self.hub.set_startup_enabled(entry, enabled) {
+            Ok(()) => {
+                let verb = if enabled { "Enabled" } else { "Disabled" };
+                self.status_message = Some(format!("{verb} autostart: {}", entry.name));
+                self.refresh_services();
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Autostart toggle failed: {err}"));
+            }
+        }
+        cx.notify();
+    }
+
+    pub fn read_service_logs(
+        &self,
+        unit: &str,
+        scope: ServiceScope,
+        lines: usize,
+    ) -> Result<String, String> {
+        self.hub
+            .read_service_logs(unit, scope, lines)
+            .map_err(|e| e.to_string())
     }
 
     pub fn control_service(

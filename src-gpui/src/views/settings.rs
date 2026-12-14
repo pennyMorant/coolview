@@ -90,6 +90,17 @@ impl SettingsSection {
 
 const MCP_CONFIG_SNIPPET: &str = r#"{ "command": "coolview", "args": ["--mcp"] }"#;
 
+fn build_mcp_config_json() -> String {
+    let exe_path = std::env::current_exe()
+        .ok()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|| "coolview".to_string());
+    let escaped_exe = exe_path.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "{{\n  \"mcpServers\": {{\n    \"coolview\": {{\n      \"command\": \"{escaped_exe}\",\n      \"args\": [\"--mcp\"]\n    }}\n  }}\n}}"
+    )
+}
+
 fn primary_button_hover(theme: ThemePalette) -> Hsla {
     let mut bg = theme.primary_container;
     bg.l = if theme.is_dark {
@@ -228,6 +239,8 @@ pub struct SettingsView {
     token_flash_task: Option<Task<()>>,
     mcp_copied_flash: bool,
     mcp_flash_task: Option<Task<()>>,
+    mcp_copied_feedback: bool,
+    mcp_feedback_task: Option<Task<()>>,
     _subs: Vec<Subscription>,
 }
 
@@ -290,6 +303,8 @@ impl SettingsView {
             token_flash_task: None,
             mcp_copied_flash: false,
             mcp_flash_task: None,
+            mcp_copied_feedback: false,
+            mcp_feedback_task: None,
             _subs: subs,
         }
     }
@@ -355,6 +370,20 @@ impl SettingsView {
             let _ = this.update(cx, |view, cx| {
                 view.mcp_copied_flash = false;
                 view.mcp_flash_task = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn copy_mcp_config_json(&mut self, mcp_json: String, cx: &mut Context<Self>) {
+        cx.write_to_clipboard(ClipboardItem::new_string(mcp_json));
+        self.mcp_copied_feedback = true;
+        self.mcp_feedback_task = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = this.update(cx, |view, cx| {
+                view.mcp_copied_feedback = false;
+                view.mcp_feedback_task = None;
                 cx.notify();
             });
         }));
@@ -1939,6 +1968,9 @@ impl SettingsView {
         let version_badge = build_info.display_badge();
         let install_label = install_kind.label().to_string();
         let config_path = AppSettings::config_path().display().to_string();
+        let mcp_json = build_mcp_config_json();
+        let mcp_json_for_copy = mcp_json.clone();
+        let mcp_copied_feedback = self.mcp_copied_feedback;
 
         div()
             .flex()
@@ -2291,6 +2323,172 @@ impl SettingsView {
                                 theme,
                             ))
                             .child(Self::render_font_stack_row(lang, theme)),
+                    ),
+            )
+            // Card 3: AI Diagnostics MCP (1-Click Config Copy)
+            .child(
+                settings_card(card_pad, card_hover, theme)
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_start()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .w(px(34.0))
+                                    .h(px(34.0))
+                                    .rounded(px(SHAPE_MD))
+                                    .bg(theme.primary_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(16.0))
+                                    .text_color(theme.on_primary_container)
+                                    .child(IconName::Bot),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(3.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .flex_wrap()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(15.0))
+                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .text_color(theme.text_primary)
+                                                    .child(t(
+                                                        lang,
+                                                        "AI 诊断协议 (MCP)",
+                                                        "AI Diagnostics (MCP)",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .px(px(7.0))
+                                                    .py(px(1.5))
+                                                    .rounded(px(SHAPE_SM))
+                                                    .bg(theme.primary_container)
+                                                    .border_1()
+                                                    .border_color(theme.border_subtle)
+                                                    .font_family(mono_font_family())
+                                                    .text_size(px(11.0))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.on_primary_container)
+                                                    .child("STDIO · Read-Only"),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.5))
+                                            .text_color(theme.text_muted)
+                                            .child(t(
+                                                lang,
+                                                "一键复制配置接入 Antigravity / Claude / Codex，让 AI 直接读取本机实时硬件、端口与失败服务日志。",
+                                                "Copy config for Antigravity / Claude / Codex so AI agents can inspect live telemetry, ports, and failed services.",
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .px(px(10.0))
+                            .py(px(8.0))
+                            .rounded(px(SHAPE_SM))
+                            .bg(theme.stage_bg)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .font_family(mono_font_family())
+                            .text_size(px(12.0))
+                            .text_color(theme.text_primary)
+                            .flex()
+                            .flex_col()
+                            .gap(px(1.0))
+                            .children(mcp_json.lines().map(|line| {
+                                div().min_w_0().child(SharedString::from(line.to_string()))
+                            })),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_end()
+                            .child(
+                                div()
+                                    .id("settings-copy-mcp-config")
+                                    .flex_shrink_0()
+                                    .h(px(34.0))
+                                    .px(px(14.0))
+                                    .rounded_full()
+                                    .cursor_pointer()
+                                    .bg(if mcp_copied_feedback {
+                                        theme.status_healthy_bg
+                                    } else {
+                                        theme.primary_container
+                                    })
+                                    .border_1()
+                                    .border_color(if mcp_copied_feedback {
+                                        theme.status_healthy
+                                    } else {
+                                        theme.border_subtle
+                                    })
+                                    .hover(move |s| {
+                                        if mcp_copied_feedback {
+                                            s
+                                        } else {
+                                            s.bg(primary_hover).border_color(card_hover)
+                                        }
+                                    })
+                                    .text_size(px(12.5))
+                                    .whitespace_nowrap()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if mcp_copied_feedback {
+                                        theme.status_healthy
+                                    } else {
+                                        theme.on_primary_container
+                                    })
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.0))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.copy_mcp_config_json(mcp_json_for_copy.clone(), cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.0))
+                                            .child(if mcp_copied_feedback {
+                                                IconName::Check
+                                            } else {
+                                                IconName::Copy
+                                            }),
+                                    )
+                                    .child(if mcp_copied_feedback {
+                                        t(lang, "已复制", "Copied")
+                                    } else {
+                                        t(lang, "复制 MCP 配置", "Copy MCP Config")
+                                    }),
+                            ),
                     ),
             )
     }

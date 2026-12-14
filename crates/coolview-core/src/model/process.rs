@@ -118,6 +118,10 @@ pub struct ProcessMemoryDetail {
     pub swap_bytes: u64,
     pub open_fds: usize,
     pub open_files_preview: Vec<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub environ: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

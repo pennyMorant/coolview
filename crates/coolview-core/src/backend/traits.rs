@@ -72,4 +72,11 @@ pub trait ServiceController: Send + Sync {
     fn start(&self, unit: &str, scope: ServiceScope) -> CoreResult<()>;
     fn stop(&self, unit: &str, scope: ServiceScope) -> CoreResult<()>;
     fn restart(&self, unit: &str, scope: ServiceScope) -> CoreResult<()>;
+    fn read_service_logs(
+        &self,
+        unit: &str,
+        scope: ServiceScope,
+        lines: usize,
+    ) -> CoreResult<String>;
+    fn set_startup_enabled(&self, entry: &StartupEntry, enabled: bool) -> CoreResult<()>;
 }

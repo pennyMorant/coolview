@@ -605,6 +605,20 @@ impl SystemBackend for MockBackend {
         let pss_bytes = proc.base_mem_private.saturating_add(shared_bytes / 3);
         let swap_bytes = proc.base_mem_private / 12;
 
+        let cwd = if proc.uid == 0 {
+            Some("/".to_string())
+        } else {
+            Some(format!("/home/{}/projects/coolview", proc.user))
+        };
+        let environ = vec![
+            ("GITHUB_TOKEN".into(), "••••••••".into()),
+            ("HOME".into(), format!("/home/{}", proc.user)),
+            ("LANG".into(), "en_US.UTF-8".into()),
+            ("PATH".into(), "/usr/local/bin:/usr/bin:/bin".into()),
+            ("WAYLAND_DISPLAY".into(), "wayland-0".into()),
+            ("XDG_SESSION_TYPE".into(), "wayland".into()),
+        ];
+
         Ok(ProcessMemoryDetail {
             id,
             rss_bytes: proc.base_mem_rss,
@@ -614,6 +628,8 @@ impl SystemBackend for MockBackend {
             swap_bytes,
             open_fds: proc.open_files.len() + 18,
             open_files_preview: proc.open_files.clone(),
+            cwd,
+            environ,
         })
     }
 
@@ -811,6 +827,37 @@ impl ServiceController for MockServiceController {
             .ok_or_else(|| CoreError::Backend(format!("unit not found: {unit}")))?;
         svc.active_state = "active".into();
         svc.sub_state = "running".into();
+        Ok(())
+    }
+
+    fn read_service_logs(
+        &self,
+        unit: &str,
+        scope: ServiceScope,
+        _lines: usize,
+    ) -> CoreResult<String> {
+        let scope_label = match scope {
+            ServiceScope::System => "system",
+            ServiceScope::User => "user",
+        };
+        Ok(format!(
+            "2026-04-12T08:10:01+0000 thinkpad-z16 systemd[1]: Starting {unit} ({scope_label})...\n\
+             2026-04-12T08:10:01+0000 thinkpad-z16 {unit}[1240]: Configuration loaded cleanly\n\
+             2026-04-12T08:10:02+0000 thinkpad-z16 {unit}[1240]: Listening on IPC socket\n\
+             2026-04-12T08:10:02+0000 thinkpad-z16 systemd[1]: Started {unit}.\n\
+             2026-04-12T08:14:30+0000 thinkpad-z16 {unit}[1240]: Health check passed (0 warnings)"
+        ))
+    }
+
+    fn set_startup_enabled(&self, entry: &StartupEntry, enabled: bool) -> CoreResult<()> {
+        if let Ok(mut st) = self.state.lock()
+            && let Some(item) = st
+                .startup_entries
+                .iter_mut()
+                .find(|s| s.source_path == entry.source_path || s.name == entry.name)
+        {
+            item.enabled = enabled;
+        }
         Ok(())
     }
 }

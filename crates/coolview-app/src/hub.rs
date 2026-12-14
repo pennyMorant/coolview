@@ -376,6 +376,10 @@ impl AppHub {
         self.process_controller.set_nice(id, nice)
     }
 
+    pub fn set_cpu_affinity(&self, id: ProcessIdentity, cores: &[usize]) -> CoreResult<()> {
+        self.process_controller.set_cpu_affinity(id, cores)
+    }
+
     pub fn list_sockets(&self) -> CoreResult<Vec<NetworkSocketEntry>> {
         let guard = self.lock_backend()?;
         guard.list_sockets()
@@ -415,6 +419,20 @@ impl AppHub {
             ServiceAction::Stop => self.service_controller.stop(unit, scope),
             ServiceAction::Restart => self.service_controller.restart(unit, scope),
         }
+    }
+
+    pub fn read_service_logs(
+        &self,
+        unit: &str,
+        scope: ServiceScope,
+        lines: usize,
+    ) -> CoreResult<String> {
+        self.service_controller
+            .read_service_logs(unit, scope, lines)
+    }
+
+    pub fn set_startup_enabled(&self, entry: &StartupEntry, enabled: bool) -> CoreResult<()> {
+        self.service_controller.set_startup_enabled(entry, enabled)
     }
 
     pub fn settings(&self) -> AppSettings {
