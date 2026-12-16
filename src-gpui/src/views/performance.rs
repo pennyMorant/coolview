@@ -12,7 +12,9 @@ use coolview_view_logic::{
 use gpui_kit::{
     AnyElement, Context, FontWeight, Hsla, InteractiveElement, IntoElement, MouseMoveEvent,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window,
-    assets::IconName, div, hsla, px,
+    assets::IconName,
+    component::tab::{Tab, TabBar},
+    div, hsla, px,
 };
 
 use crate::i18n::t;
@@ -22,8 +24,8 @@ use crate::theme::{
 };
 use crate::widgets::anim::{cubic_ease_out, exp_smooth, lerp_hsla, morph_series};
 use crate::widgets::macos_chrome::{
-    content_stage_sheet, floating_glass_sidebar, glass_cluster, glass_slider_bg,
-    sidebar_section_title,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_cluster,
+    glass_slider_bg, sidebar_section_title, subpage_transition,
 };
 use crate::widgets::micro_bar::{full_width_bar, perceptual_throughput_ratio};
 use crate::widgets::mini_sparkline::ambient_sparkline;
@@ -37,6 +39,7 @@ const BAR_SETTLE_SECS: f32 = 0.240;
 const BAR_TAU_SECS: f32 = 0.075;
 const AUTOSCALE_TAU_SECS: f32 = 0.22;
 
+#[derive(Clone)]
 struct ChannelCardData {
     metric: MetricKind,
     title: &'static str,
@@ -63,6 +66,8 @@ enum CpuMatrixStyle {
 pub struct PerformanceView {
     telemetry: TelemetryEntity,
     metric: MetricKind,
+    last_rendered_metric: MetricKind,
+    subpage_epoch: u64,
     range: TimeRange,
     cpu_matrix_mode: CpuMatrixMode,
     cpu_matrix_style: CpuMatrixStyle,
@@ -95,6 +100,8 @@ impl PerformanceView {
         Self {
             telemetry,
             metric: MetricKind::Cpu,
+            last_rendered_metric: MetricKind::Cpu,
+            subpage_epoch: 0,
             range: TimeRange::Live60s,
             cpu_matrix_mode: CpuMatrixMode::PhysicalCores,
             cpu_matrix_style: CpuMatrixStyle::SpectrumEq,
@@ -207,11 +214,14 @@ impl PerformanceView {
 
     fn render_chip(label: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> impl IntoElement {
         div()
-            .px(px(8.0))
-            .py(px(2.5))
+            .h(px(21.0))
+            .px(px(7.5))
             .rounded(px(SHAPE_SM))
             .bg(bg)
-            .text_size(px(11.5))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
@@ -226,10 +236,12 @@ impl PerformanceView {
         bg: Hsla,
     ) -> impl IntoElement {
         div()
-            .px(px(8.0))
-            .py(px(2.5))
+            .h(px(26.0))
+            .px(px(8.5))
             .rounded(px(SHAPE_SM))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.20))
             .flex()
             .flex_row()
             .items_center()
@@ -267,15 +279,16 @@ impl PerformanceView {
         theme: &ThemePalette,
     ) -> impl IntoElement {
         div()
-            .min_h(px(20.0))
+            .min_h(px(21.0))
+            .py(px(0.5))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .text_size(px(12.5))
             .child(
                 div()
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
                     .flex_shrink_0()
@@ -285,7 +298,8 @@ impl PerformanceView {
                 div()
                     .min_w_0()
                     .font_family(mono_font_family())
-                    .font_weight(FontWeight::MEDIUM)
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::SEMIBOLD)
                     .text_color(value_color)
                     .text_right()
                     .truncate()
@@ -304,7 +318,7 @@ impl PerformanceView {
         div()
             .flex()
             .flex_col()
-            .gap(px(4.5))
+            .gap(px(4.0))
             .child(
                 div()
                     .flex()
@@ -316,12 +330,14 @@ impl PerformanceView {
                     .child(
                         div()
                             .min_w_0()
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .truncate()
                             .child(label.into()),
                     )
                     .child(
                         div()
+                            .min_w(px(44.0))
                             .flex_shrink_0()
                             .font_family(mono_font_family())
                             .font_weight(FontWeight::SEMIBOLD)
@@ -405,19 +421,22 @@ impl PerformanceView {
         let is_placeholder_val = card.primary_value == "—" || card.primary_value == "N/A";
         let mono_font = mono_font_family();
         let hover_bg = theme.row_hover;
+        let hover_border = theme.border_subtle;
+        let active_border = card.stroke.opacity(if theme.is_dark { 0.34 } else { 0.28 });
 
         let mut el = div()
             .id(("hw-sidebar-channel", idx))
             .relative()
             .w_full()
-            .min_h(px(62.0))
-            .px(px(10.0))
+            .min_h(px(64.0))
+            .pl(px(12.0))
+            .pr(px(10.0))
             .pt(px(8.0))
             .pb(px(10.0))
             .rounded(px(SHAPE_SM))
             .border_1()
             .border_color(if active {
-                theme.border_subtle
+                active_border
             } else {
                 theme.transparent
             })
@@ -426,8 +445,14 @@ impl PerformanceView {
             .flex()
             .flex_col()
             .justify_between()
-            .gap(px(4.0))
-            .hover(move |s| if active { s } else { s.bg(hover_bg) })
+            .gap(px(4.5))
+            .hover(move |s| {
+                if active {
+                    s
+                } else {
+                    s.bg(hover_bg).border_color(hover_border)
+                }
+            })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.telemetry
                     .update(cx, |s, cx| s.set_performance_metric(metric, cx));
@@ -442,13 +467,19 @@ impl PerformanceView {
         }
 
         if !is_placeholder_val {
-            let spark_stroke = card.stroke.opacity(if active { 0.46 } else { 0.28 });
-            let spark_fill = card.stroke.opacity(if active {
-                if theme.is_dark { 0.14 } else { 0.10 }
+            let spark_stroke = card.stroke.opacity(if active {
+                if theme.is_dark { 0.44 } else { 0.40 }
             } else if theme.is_dark {
-                0.08
+                0.28
             } else {
-                0.055
+                0.24
+            });
+            let spark_fill = card.stroke.opacity(if active {
+                if theme.is_dark { 0.13 } else { 0.085 }
+            } else if theme.is_dark {
+                0.075
+            } else {
+                0.045
             });
             el = el.child(
                 div()
@@ -456,7 +487,7 @@ impl PerformanceView {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(px(28.0))
+                    .h(px(25.0))
                     .overflow_hidden()
                     .child(ambient_sparkline(
                         card.spark_values,
@@ -464,6 +495,19 @@ impl PerformanceView {
                         spark_stroke,
                         spark_fill,
                     )),
+            );
+        }
+
+        if active {
+            el = el.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top(px(7.0))
+                    .bottom(px(7.0))
+                    .w(px(2.5))
+                    .rounded_r(px(2.0))
+                    .bg(card.stroke),
             );
         }
 
@@ -533,8 +577,16 @@ impl PerformanceView {
                 .font_family(mono_font)
                 .text_size(px(10.5))
                 .line_height(gpui_kit::relative(1.25))
-                .font_weight(FontWeight::NORMAL)
-                .text_color(theme.text_muted)
+                .font_weight(if active {
+                    FontWeight::MEDIUM
+                } else {
+                    FontWeight::NORMAL
+                })
+                .text_color(if active {
+                    theme.text_secondary
+                } else {
+                    theme.text_muted
+                })
                 .truncate()
                 .child(SharedString::from(card.subtitle)),
         )
@@ -646,53 +698,24 @@ impl PerformanceView {
             (TimeRange::Hour24, "24h"),
         ];
         let active_range = self.range;
+        let selected_idx = ranges
+            .iter()
+            .position(|(r, _)| *r == active_range)
+            .unwrap_or(0);
+        let weak = cx.entity().downgrade();
 
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .p(px(2.0))
-            .rounded(px(SHAPE_MD))
-            .bg(theme.surface_lowest)
-            .border_1()
-            .border_color(theme.border_subtle)
+        let mut bar = TabBar::new("perf-time-range-tabs")
+            .segmented()
             .flex_shrink_0()
-            .children(ranges.into_iter().enumerate().map(|(idx, (r, label))| {
-                let active = active_range == r;
-                div()
-                    .id(("perf-range-pill", idx))
-                    .px(px(10.0))
-                    .py(px(4.0))
-                    .flex_shrink_0()
-                    .rounded(px(SHAPE_SM))
-                    .cursor_pointer()
-                    .font_family(mono_font_family())
-                    .text_size(px(12.0))
-                    .whitespace_nowrap()
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .bg(if active {
-                        theme.secondary_container
-                    } else {
-                        theme.transparent
-                    })
-                    .text_color(if active {
-                        theme.on_secondary_container
-                    } else {
-                        theme.text_secondary
-                    })
-                    .hover(|s| {
-                        if active {
-                            s.opacity(0.92)
-                        } else {
-                            s.bg(theme.surface_high).text_color(theme.text_primary)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            .h(px(30.0))
+            .bg(theme.glass_cluster_bg)
+            .rounded(px(SHAPE_MD))
+            .border_1()
+            .border_color(theme.glass_outer_edge)
+            .selected_index(selected_idx)
+            .on_click(move |ix, _window, cx| {
+                if let Some(&(r, _)) = ranges.get(*ix) {
+                    let _ = weak.update(cx, |this, cx| {
                         if this.range != r {
                             this.begin_morph();
                             this.range = r;
@@ -700,9 +723,33 @@ impl PerformanceView {
                             this.cached_series_key = None;
                             cx.notify();
                         }
-                    }))
-                    .child(label)
-            }))
+                    });
+                }
+            });
+        if !theme.is_dark {
+            bar = bar.shadow_xs();
+        }
+
+        for &(r, label) in &ranges {
+            let active = active_range == r;
+            bar = bar.child(
+                Tab::new().aria_label(label).child(
+                    div()
+                        .px(px(2.0))
+                        .font_family(mono_font_family())
+                        .text_size(px(11.5))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .whitespace_nowrap()
+                        .child(label),
+                ),
+            );
+        }
+
+        bar
     }
 
     /// Calibrated 5-tier thermal load ramp returning `(background, border, usage_text_fg)`
@@ -1322,14 +1369,16 @@ impl PerformanceView {
                                     .truncate()
                                     .child(SharedString::from(ccd_label)),
                             )
-                            .child(div().w(px(56.0)).flex_shrink_0().child(full_width_bar(
+                            .child(div().w(px(60.0)).flex_shrink_0().child(full_width_bar(
                                 ccd_ratio,
                                 ccd_accent,
-                                theme.surface_highest,
-                                5.0,
+                                theme.pill_track_bg,
+                                4.5,
                             )))
                             .child(
                                 div()
+                                    .min_w(px(40.0))
+                                    .text_right()
                                     .font_family(mono_font)
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -1383,12 +1432,15 @@ impl PerformanceView {
                     );
             }
 
+            let expand_hover_bg = theme.surface_high;
+            let expand_hover_border = theme.border_strong;
+            let expand_hover_fg = theme.text_primary;
             let expand_btn = div()
                 .id("cpu-cores-expand-toggle")
+                .h(px(26.0))
                 .px(px(9.0))
-                .py(px(3.0))
                 .rounded(px(SHAPE_SM))
-                .bg(theme.stage_bg)
+                .bg(theme.surface_container)
                 .border_1()
                 .border_color(theme.border_subtle)
                 .cursor_pointer()
@@ -1400,7 +1452,11 @@ impl PerformanceView {
                 .text_size(px(11.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.text_secondary)
-                .hover(|s| s.bg(theme.surface_high).text_color(theme.text_primary))
+                .hover(move |s| {
+                    s.bg(expand_hover_bg)
+                        .border_color(expand_hover_border)
+                        .text_color(expand_hover_fg)
+                })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.cpu_cores_expanded = true;
                     cx.notify();
@@ -1506,8 +1562,16 @@ impl PerformanceView {
             .flex_row()
             .flex_wrap()
             .items_center()
-            .gap(px(6.0))
+            .gap(px(7.0))
             .min_w_0()
+            .child(
+                div()
+                    .w(px(6.0))
+                    .h(px(6.0))
+                    .rounded_full()
+                    .bg(theme.cpu_blue)
+                    .flex_shrink_0(),
+            )
             .child(
                 div()
                     .text_size(px(12.5))
@@ -1524,12 +1588,14 @@ impl PerformanceView {
         if let Some((readout, accent)) = hover_readout {
             left_header = left_header.child(
                 div()
+                    .h(px(21.0))
                     .px(px(8.0))
-                    .py(px(2.0))
                     .rounded(px(SHAPE_XS))
                     .bg(accent.opacity(if theme.is_dark { 0.16 } else { 0.12 }))
                     .border_1()
                     .border_color(accent.opacity(0.32))
+                    .flex()
+                    .items_center()
                     .font_family(mono_font_family())
                     .text_size(px(11.0))
                     .font_weight(FontWeight::SEMIBOLD)
@@ -1540,6 +1606,9 @@ impl PerformanceView {
         } else {
             left_header = left_header.child(
                 div()
+                    .h(px(21.0))
+                    .flex()
+                    .items_center()
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
                     .whitespace_nowrap()
@@ -1551,12 +1620,15 @@ impl PerformanceView {
             );
         }
 
+        let collapse_hover_bg = theme.surface_high;
+        let collapse_hover_border = theme.border_strong;
+        let collapse_hover_fg = theme.text_primary;
         let collapse_btn = div()
             .id("cpu-cores-collapse-toggle")
+            .h(px(26.0))
             .px(px(9.0))
-            .py(px(3.0))
             .rounded(px(SHAPE_SM))
-            .bg(theme.stage_bg)
+            .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
             .cursor_pointer()
@@ -1568,7 +1640,11 @@ impl PerformanceView {
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(theme.text_secondary)
-            .hover(|s| s.bg(theme.surface_high).text_color(theme.text_primary))
+            .hover(move |s| {
+                s.bg(collapse_hover_bg)
+                    .border_color(collapse_hover_border)
+                    .text_color(collapse_hover_fg)
+            })
             .on_click(cx.listener(|this, _, _, cx| {
                 this.cpu_cores_expanded = false;
                 this.hovered_core_key = None;
@@ -3146,9 +3222,11 @@ impl PerformanceView {
                 let mono_font = mono_font_family();
                 div()
                     .px(px(10.0))
-                    .py(px(6.5))
+                    .py(px(6.0))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
                     .hover(|s| s.bg(theme.surface_high))
                     .flex()
                     .flex_row()
@@ -3174,7 +3252,7 @@ impl PerformanceView {
                             )
                             .child(
                                 div()
-                                    .text_size(px(12.5))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
@@ -3183,7 +3261,7 @@ impl PerformanceView {
                             .child(
                                 div()
                                     .font_family(mono_font)
-                                    .text_size(px(11.5))
+                                    .text_size(px(11.0))
                                     .text_color(theme.text_muted)
                                     .flex_shrink_0()
                                     .child(format!("#{}", p.id.pid)),
@@ -3194,10 +3272,12 @@ impl PerformanceView {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.0))
+                            .gap(px(8.0))
                             .flex_shrink_0()
                             .child(
                                 div()
+                                    .w(px(48.0))
+                                    .text_right()
                                     .font_family(mono_font)
                                     .text_size(px(12.0))
                                     .font_weight(FontWeight::SEMIBOLD)
@@ -3206,7 +3286,7 @@ impl PerformanceView {
                             )
                             .child(
                                 div()
-                                    .w(px(66.0))
+                                    .w(px(64.0))
                                     .flex()
                                     .justify_end()
                                     .font_family(mono_font)
@@ -3646,9 +3726,11 @@ impl PerformanceView {
                         let mono_font = mono_font_family();
                         div()
                             .px(px(10.0))
-                            .py(px(6.5))
+                            .py(px(6.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.stage_bg)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .hover(|s| s.bg(theme.surface_high))
                             .flex()
                             .flex_row()
@@ -3674,7 +3756,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.5))
+                                            .text_size(px(12.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .truncate()
@@ -3683,7 +3765,7 @@ impl PerformanceView {
                                     .child(
                                         div()
                                             .font_family(mono_font)
-                                            .text_size(px(11.5))
+                                            .text_size(px(11.0))
                                             .text_color(theme.text_muted)
                                             .flex_shrink_0()
                                             .child(format!("#{}", p.id.pid)),
@@ -3698,6 +3780,8 @@ impl PerformanceView {
                                     .flex_shrink_0()
                                     .child(
                                         div()
+                                            .w(px(62.0))
+                                            .text_right()
                                             .font_family(mono_font)
                                             .text_size(px(12.0))
                                             .font_weight(FontWeight::SEMIBOLD)
@@ -3706,7 +3790,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .w(px(86.0))
+                                            .w(px(84.0))
                                             .flex()
                                             .justify_end()
                                             .font_family(mono_font)
@@ -3904,9 +3988,11 @@ impl PerformanceView {
                         let mono_font = mono_font_family();
                         div()
                             .px(px(10.0))
-                            .py(px(6.5))
+                            .py(px(6.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.stage_bg)
+                            .border_1()
+                            .border_color(theme.border_subtle)
                             .hover(|s| s.bg(theme.surface_high))
                             .flex()
                             .flex_row()
@@ -3932,7 +4018,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(12.5))
+                                            .text_size(px(12.0))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .truncate()
@@ -3941,7 +4027,7 @@ impl PerformanceView {
                                     .child(
                                         div()
                                             .font_family(mono_font)
-                                            .text_size(px(11.5))
+                                            .text_size(px(11.0))
                                             .text_color(theme.text_muted)
                                             .flex_shrink_0()
                                             .child(format!("#{}", p.id.pid)),
@@ -3956,6 +4042,8 @@ impl PerformanceView {
                                     .flex_shrink_0()
                                     .child(
                                         div()
+                                            .w(px(48.0))
+                                            .text_right()
                                             .font_family(mono_font)
                                             .text_size(px(12.0))
                                             .font_weight(FontWeight::SEMIBOLD)
@@ -3964,7 +4052,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .w(px(66.0))
+                                            .w(px(64.0))
                                             .flex()
                                             .justify_end()
                                             .font_family(mono_font)
@@ -4832,6 +4920,12 @@ impl Render for PerformanceView {
             self.hover_ratio = None;
             self.cached_series_key = None;
             self.damped_bars.clear();
+        }
+
+        let active_metric = self.metric;
+        if active_metric != self.last_rendered_metric {
+            self.last_rendered_metric = active_metric;
+            self.subpage_epoch = self.subpage_epoch.wrapping_add(1);
         }
 
         let (
@@ -5804,7 +5898,7 @@ impl Render for PerformanceView {
                             .child(
                                 div()
                                     .w(px(3.0))
-                                    .h(px(30.0))
+                                    .h(px(32.0))
                                     .rounded(px(2.0))
                                     .bg(stroke_color)
                                     .flex_shrink_0(),
@@ -5815,10 +5909,11 @@ impl Render for PerformanceView {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(2.5))
+                                    .gap(px(2.0))
                                     .child(
                                         div()
                                             .text_size(px(15.0))
+                                            .line_height(gpui_kit::relative(1.2))
                                             .font_weight(FontWeight::BOLD)
                                             .text_color(theme.text_primary)
                                             .truncate()
@@ -5827,6 +5922,7 @@ impl Render for PerformanceView {
                                     .child(
                                         div()
                                             .text_size(px(12.0))
+                                            .line_height(gpui_kit::relative(1.25))
                                             .text_color(theme.text_muted)
                                             .truncate()
                                             .child(SharedString::from(pane_subtitle)),
@@ -5889,37 +5985,37 @@ impl Render for PerformanceView {
             self.frame_pace_task = None;
         }
 
-        let (sidebar_el, compact_switcher) = if show_sidebar {
-            let sidebar =
-                floating_glass_sidebar(212.0, &theme).child(
-                    div()
-                        .id("perf-channel-sidebar-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .p(px(7.0))
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .gap(px(4.0))
-                                .child(sidebar_section_title(
-                                    t(lang, "硬件遥测通道", "Hardware Channels"),
-                                    &theme,
-                                ))
-                                .children(channel_items.into_iter().enumerate().map(|(i, c)| {
-                                    self.render_sidebar_channel_card(i, c, &theme, cx)
-                                })),
-                        ),
-                );
-            (Some(sidebar), None)
+        let compact_switcher = if !show_sidebar {
+            Some(self.render_compact_channel_switcher(channel_items.clone(), &theme, cx))
         } else {
-            (
-                None,
-                Some(self.render_compact_channel_switcher(channel_items, &theme, cx)),
-            )
+            None
         };
+
+        let sidebar = floating_glass_sidebar(212.0, &theme).child(
+            div()
+                .id("perf-channel-sidebar-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scroll()
+                .p(px(7.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(sidebar_section_title(
+                            t(lang, "硬件遥测通道", "Hardware Channels"),
+                            &theme,
+                        ))
+                        .children(
+                            channel_items
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, c)| self.render_sidebar_channel_card(i, c, &theme, cx)),
+                        ),
+                ),
+        );
 
         let stage_inner: AnyElement = if is_desktop_dual {
             let right_w = (stage_vw * 0.37).clamp(360.0, 640.0);
@@ -5993,19 +6089,21 @@ impl Render for PerformanceView {
                 .into_any_element()
         };
 
-        let stage = content_stage_sheet(&theme).child(stage_inner);
+        let stage = content_stage_sheet(&theme).child(subpage_transition(
+            "perf-subpage",
+            self.subpage_epoch,
+            stage_inner,
+        ));
 
-        if let Some(sidebar) = sidebar_el {
-            div()
-                .size_full()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(sidebar)
-                .child(stage)
-                .into_any_element()
-        } else {
-            stage.into_any_element()
-        }
+        let sidebar_slot =
+            animated_sidebar_slot("perf-sidebar", 212.0, show_sidebar, window, cx, sidebar);
+
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .child(sidebar_slot)
+            .child(stage)
+            .into_any_element()
     }
 }

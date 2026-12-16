@@ -1,9 +1,14 @@
+use std::time::Duration;
+
 use gpui_kit::{
-    Background, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    SharedString, Stateful, Styled, assets::IconName, div, linear_color_stop, linear_gradient, px,
+    Animation, AnimationExt as _, AnyElement, App, Background, Div, FontWeight, Hsla,
+    InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, Styled, Window,
+    assets::IconName, base::spring, component::ActiveTheme as _, div, linear_color_stop,
+    linear_gradient, px,
 };
 
 use crate::theme::{SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family};
+use crate::widgets::anim::cubic_ease_out;
 
 /// macOS 27 (Golden Gate) subtle top-to-bottom optical Liquid Glass slider gradient.
 pub fn glass_slider_bg(theme: &ThemePalette) -> Background {
@@ -25,6 +30,7 @@ pub fn glass_cluster(theme: &ThemePalette) -> Div {
         .bg(theme.glass_cluster_bg)
         .border_1()
         .border_color(theme.glass_outer_edge)
+        .overflow_hidden()
         .flex()
         .flex_row()
         .items_center()
@@ -38,9 +44,7 @@ pub fn glass_cluster(theme: &ThemePalette) -> Div {
                 .h(px(1.0))
                 .bg(theme.glass_specular_rim),
         );
-    if !theme.is_dark {
-        cluster = cluster.shadow_xs();
-    }
+    cluster = cluster.shadow_xs();
     cluster
 }
 
@@ -70,7 +74,9 @@ pub fn floating_glass_sidebar(width_px: f32, theme: &ThemePalette) -> Div {
                 .h(px(1.0))
                 .bg(theme.glass_specular_rim),
         );
-    if !theme.is_dark {
+    if theme.is_dark {
+        rail = rail.shadow_xs();
+    } else {
         rail = rail.shadow_sm();
     }
     rail
@@ -120,9 +126,12 @@ pub fn sidebar_nav_row(
     let text_primary = theme.text_primary;
     let mut row = div()
         .id(id)
+        .relative()
+        .overflow_hidden()
         .h(px(30.0))
         .w_full()
-        .px(px(9.0))
+        .pl(px(10.0))
+        .pr(px(9.0))
         .rounded(px(SHAPE_SM))
         .cursor_pointer()
         .flex()
@@ -132,7 +141,7 @@ pub fn sidebar_nav_row(
         .gap(px(7.0))
         .border_1()
         .border_color(if active {
-            theme.border_subtle
+            theme.glass_outer_edge
         } else {
             theme.transparent
         })
@@ -150,7 +159,33 @@ pub fn sidebar_nav_row(
         });
 
     if active {
-        row = row.bg(glass_slider_bg(theme));
+        row = row
+            .bg(glass_slider_bg(theme))
+            .child(
+                // Subtle 1px top specular highlight on active glass row
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(8.0))
+                    .right(px(8.0))
+                    .h(px(1.0))
+                    .bg(if theme.is_dark {
+                        theme.glass_specular_rim
+                    } else {
+                        theme.glass_specular_rim.opacity(0.85)
+                    }),
+            )
+            .child(
+                // Crisp 2.5px × 14px leading accent indicator pill
+                div()
+                    .absolute()
+                    .left(px(3.0))
+                    .top(px(7.0))
+                    .w(px(2.5))
+                    .h(px(14.0))
+                    .rounded_full()
+                    .bg(theme.accent),
+            );
         if !theme.is_dark {
             row = row.shadow_xs();
         }
@@ -212,4 +247,78 @@ pub fn sidebar_nav_row(
     }
 
     row
+}
+
+/// Subtle `130ms` macOS-style vertical micro-glide (`5px -> 0px`) + high-floor fade (`0.80 -> 1.0`)
+/// for secondary sub-tab content switches. Keyed by `epoch` so it plays once per tab switch
+/// and incurs zero redraw cost during idle or 1Hz/60Hz telemetry updates.
+pub fn subpage_transition(
+    id_prefix: &'static str,
+    epoch: u64,
+    content: impl IntoElement,
+) -> AnyElement {
+    let wrapper = div()
+        .relative()
+        .flex_1()
+        .min_h_0()
+        .w_full()
+        .flex()
+        .flex_col()
+        .child(content);
+    if epoch == 0 {
+        wrapper.into_any_element()
+    } else {
+        wrapper
+            .with_animation(
+                (id_prefix, epoch),
+                Animation::new(Duration::from_millis(130)),
+                |el, delta| {
+                    let ease = cubic_ease_out(delta);
+                    let offset_y = (1.0 - ease) * 5.0;
+                    el.top(px(offset_y)).opacity(0.80 + 0.20 * ease)
+                },
+            )
+            .into_any_element()
+    }
+}
+
+/// Smooth GPUI spring-animated wrapper for the floating Liquid Glass left secondary sidebar.
+///
+/// Animates container width (`expanded_width <-> 0px`), right gap (`8px <-> 0px`), and opacity
+/// when toggling sidebar collapse/expand, while keeping the inner rail fixed at `expanded_width`
+/// so labels never reflow or wrap mid-flight.
+pub fn animated_sidebar_slot(
+    id: &'static str,
+    expanded_width: f32,
+    visible: bool,
+    window: &mut Window,
+    cx: &mut App,
+    sidebar: impl IntoElement,
+) -> AnyElement {
+    let target_w = if visible { px(expanded_width) } else { px(0.0) };
+    let current_w = spring(
+        (id, "w"),
+        target_w,
+        cx.theme().motion.spring_move,
+        window,
+        cx,
+    );
+    let w_f32: f32 = current_w.into();
+
+    if w_f32 <= 0.8 && !visible {
+        return div().w(px(0.0)).h_full().flex_shrink_0().into_any_element();
+    }
+
+    let ratio = (w_f32 / expanded_width.max(1.0)).clamp(0.0, 1.0);
+    let gap_px = 8.0 * ratio;
+
+    div()
+        .w(px(w_f32.max(0.0)))
+        .h_full()
+        .mr(px(gap_px))
+        .flex_shrink_0()
+        .overflow_hidden()
+        .opacity(0.35 + 0.65 * ratio)
+        .child(sidebar)
+        .into_any_element()
 }

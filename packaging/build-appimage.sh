@@ -1,17 +1,30 @@
 #!/usr/bin/env bash
-# Package Coolview release binary + desktop metadata into Coolview-x86_64.AppImage.
+# Package Coolview release binary + desktop metadata into Coolview-${ARCH}.AppImage (x86_64 or aarch64).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
-ARCH="${ARCH:-x86_64}"
+RAW_ARCH="${ARCH:-$(uname -m)}"
+case "${RAW_ARCH}" in
+    x86_64|amd64)
+        ARCH="x86_64"
+        ;;
+    aarch64|arm64)
+        ARCH="aarch64"
+        ;;
+    *)
+        echo "Error: Unsupported AppImage architecture '${RAW_ARCH}'. Expected 'x86_64' or 'aarch64'." >&2
+        exit 1
+        ;;
+esac
+
 BINARY_PATH="${BINARY_PATH:-${REPO_ROOT}/target/release/coolview}"
 DESKTOP_PATH="${REPO_ROOT}/packaging/coolview.desktop"
 ICON_PATH="${REPO_ROOT}/packaging/coolview.svg"
 ICON_DIR="${REPO_ROOT}/packaging/icons"
 BUILD_DIR="${BUILD_DIR:-${REPO_ROOT}/target/appimage}"
-APPDIR="${BUILD_DIR}/Coolview.AppDir"
+APPDIR="${BUILD_DIR}/Coolview-${ARCH}.AppDir"
 OUTPUT_APPIMAGE="${OUTPUT_APPIMAGE:-${REPO_ROOT}/Coolview-${ARCH}.AppImage}"
 
 if [[ ! -x "${BINARY_PATH}" ]]; then

@@ -32,9 +32,32 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  publish-linux-x86_64:
-    name: Build, Verify & Publish Linux Packages (x86_64)
-    runs-on: ubuntu-latest
+  build-linux:
+    name: Build & Verify Linux Packages (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            deb_arch: amd64
+            rpm_arch: x86_64
+            target_triple: x86_64-unknown-linux-gnu
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            deb_arch: arm64
+            rpm_arch: aarch64
+            target_triple: aarch64-unknown-linux-gnu
+    outputs:
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      version: ${{ steps.meta.outputs.version }}
+      base_ver: ${{ steps.meta.outputs.base_ver }}
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+      channel: ${{ steps.meta.outputs.channel }}
+      rolling: ${{ steps.meta.outputs.rolling }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+      title: ${{ steps.meta.outputs.title }}
 
     steps:
       - name: Checkout repository
@@ -130,6 +153,8 @@ jobs:
 
       - name: Cache Cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.arch }}
 
       - name: Verify formatting, Clippy, desktop entry, and unit tests
         env:
@@ -161,22 +186,26 @@ jobs:
       - name: Package Universal AppImage (.AppImage)
         run: |
           chmod +x packaging/build-appimage.sh
-          ARCH=x86_64 APPIMAGE_EXTRACT_AND_RUN=1 ./packaging/build-appimage.sh
+          ARCH=${{ matrix.arch }} APPIMAGE_EXTRACT_AND_RUN=1 ./packaging/build-appimage.sh
 
-      - name: Assemble release artifacts and SHA256SUMS.txt
+      - name: Assemble architecture release artifacts
         run: |
           mkdir -p dist
           VER="${{ steps.meta.outputs.version }}"
+          ARCH="${{ matrix.arch }}"
+          DEB_ARCH="${{ matrix.deb_arch }}"
+          RPM_ARCH="${{ matrix.rpm_arch }}"
+          TARGET_TRIPLE="${{ matrix.target_triple }}"
 
           DEB_SRC="$(find target -maxdepth 3 -name '*.deb' | head -n 1)"
           RPM_SRC="$(find target src-gpui/target -maxdepth 3 -name '*.rpm' 2>/dev/null | head -n 1)"
 
-          cp "${DEB_SRC}" "dist/coolview_${VER}_amd64.deb"
-          cp "${RPM_SRC}" "dist/coolview-${VER}.x86_64.rpm"
-          cp Coolview-x86_64.AppImage "dist/Coolview-${VER}-x86_64.AppImage"
-          chmod +x "dist/Coolview-${VER}-x86_64.AppImage"
+          cp "${DEB_SRC}" "dist/coolview_${VER}_${DEB_ARCH}.deb"
+          cp "${RPM_SRC}" "dist/coolview-${VER}.${RPM_ARCH}.rpm"
+          cp "Coolview-${ARCH}.AppImage" "dist/Coolview-${VER}-${ARCH}.AppImage"
+          chmod +x "dist/Coolview-${VER}-${ARCH}.AppImage"
 
-          STAGE_DIR="coolview-${VER}-x86_64-unknown-linux-gnu"
+          STAGE_DIR="coolview-${VER}-${TARGET_TRIPLE}"
           mkdir -p "${STAGE_DIR}"
           install -Dm755 target/release/coolview "${STAGE_DIR}/coolview"
           install -Dm644 packaging/coolview.desktop "${STAGE_DIR}/packaging/coolview.desktop"
@@ -189,71 +218,117 @@ jobs:
           tar -czf "dist/${STAGE_DIR}.tar.gz" "${STAGE_DIR}"
           rm -rf "${STAGE_DIR}"
 
-          (cd dist && sha256sum * > SHA256SUMS.txt)
+          ls -lh dist/
+
+      - name: Upload architecture workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: coolview-${{ steps.meta.outputs.version }}-linux-${{ matrix.arch }}
+          path: dist/*
+
+  publish-release:
+    name: Publish Multi-Arch Linux Release
+    needs: build-linux
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download x86_64 and aarch64 release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: coolview-${{ needs.build-linux.outputs.version }}-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Generate unified SHA256SUMS.txt
+        run: |
+          chmod +x dist/*.AppImage
+          (
+            cd dist
+            find . -maxdepth 1 -type f ! -name 'SHA256SUMS.txt' -printf '%f\n' \
+              | LC_ALL=C sort \
+              | xargs sha256sum > SHA256SUMS.txt
+          )
           ls -lh dist/
           cat dist/SHA256SUMS.txt
 
-      - name: Upload workflow artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: coolview-${{ steps.meta.outputs.version }}-linux-x86_64
-          path: dist/*
-
       - name: Publish Rolling Preview Pre-release
-        if: steps.meta.outputs.rolling == 'true'
+        if: needs.build-linux.outputs.rolling == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           gh release delete preview --cleanup-tag --yes || true
 
           NOTES_FILE="$(mktemp)"
           {
-            echo "Automated **Preview** build from \`main\` (\`${{ steps.meta.outputs.short_sha }}\`)."
+            echo "Automated **Preview** build from \`main\` (\`${{ needs.build-linux.outputs.short_sha }}\`) for **x86_64** and **ARM64 (aarch64)**."
             echo ""
             echo "### Quick Try (AppImage)"
+            echo "**x86_64:**"
             echo "\`\`\`bash"
             echo "curl -LO https://github.com/${{ github.repository }}/releases/download/preview/Coolview-preview-x86_64.AppImage"
             echo "chmod +x Coolview-preview-x86_64.AppImage"
             echo "./Coolview-preview-x86_64.AppImage"
             echo "\`\`\`"
             echo ""
+            echo "**ARM64 (aarch64):**"
+            echo "\`\`\`bash"
+            echo "curl -LO https://github.com/${{ github.repository }}/releases/download/preview/Coolview-preview-aarch64.AppImage"
+            echo "chmod +x Coolview-preview-aarch64.AppImage"
+            echo "./Coolview-preview-aarch64.AppImage"
+            echo "\`\`\`"
+            echo ""
             echo "### Debian / Ubuntu (\`.deb\`)"
+            echo "**x86_64 (amd64):**"
             echo "\`\`\`bash"
             echo "curl -LO https://github.com/${{ github.repository }}/releases/download/preview/coolview_preview_amd64.deb"
             echo "sudo apt install ./coolview_preview_amd64.deb"
             echo "\`\`\`"
             echo ""
+            echo "**ARM64 (arm64):**"
+            echo "\`\`\`bash"
+            echo "curl -LO https://github.com/${{ github.repository }}/releases/download/preview/coolview_preview_arm64.deb"
+            echo "sudo apt install ./coolview_preview_arm64.deb"
+            echo "\`\`\`"
+            echo ""
             echo "### Fedora / RHEL / openSUSE (\`.rpm\`)"
+            echo "**x86_64:**"
             echo "\`\`\`bash"
             echo "sudo dnf install https://github.com/${{ github.repository }}/releases/download/preview/coolview-preview.x86_64.rpm"
+            echo "\`\`\`"
+            echo ""
+            echo "**ARM64 (aarch64):**"
+            echo "\`\`\`bash"
+            echo "sudo dnf install https://github.com/${{ github.repository }}/releases/download/preview/coolview-preview.aarch64.rpm"
             echo "\`\`\`"
           } > "${NOTES_FILE}"
 
           gh release create preview dist/* \
             --target "${GITHUB_SHA}" \
-            --title "${{ steps.meta.outputs.title }}" \
+            --title "${{ needs.build-linux.outputs.title }}" \
             --prerelease \
             --notes-file "${NOTES_FILE}"
 
       - name: Publish Versioned Preview or Official Stable Release
-        if: steps.meta.outputs.rolling == 'false'
+        if: needs.build-linux.outputs.rolling == 'false'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
-          TAG="${{ steps.meta.outputs.tag_name }}"
+          TAG="${{ needs.build-linux.outputs.tag_name }}"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/* --clobber
           else
-            if [[ "${{ steps.meta.outputs.prerelease }}" == "true" ]]; then
+            if [[ "${{ needs.build-linux.outputs.prerelease }}" == "true" ]]; then
               gh release create "${TAG}" dist/* \
                 --target "${GITHUB_SHA}" \
-                --title "${{ steps.meta.outputs.title }}" \
+                --title "${{ needs.build-linux.outputs.title }}" \
                 --prerelease \
                 --generate-notes
             else
               gh release create "${TAG}" dist/* \
                 --target "${GITHUB_SHA}" \
-                --title "${{ steps.meta.outputs.title }}" \
+                --title "${{ needs.build-linux.outputs.title }}" \
                 --latest \
                 --generate-notes
             fi

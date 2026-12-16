@@ -6,6 +6,7 @@ use coolview_core::error::CoreError;
 use thiserror::Error;
 
 pub mod apps;
+pub mod cleaner;
 pub mod history_storage;
 pub mod hub;
 pub mod mcp;
@@ -35,6 +36,11 @@ pub use apps::{
     AppSource, InstalledApp, ResidualPath, UninstallResult, is_protected_package,
     preview_uninstall_command, scan_installed_apps, scan_installed_apps_with_mode,
     scan_residual_paths, uninstall_app,
+};
+pub use cleaner::{
+    CleanupCategory, CleanupRisk, CleanupRuleScan, CleanupRunItemResult, CleanupRunSummary,
+    audit_log_path, load_whitelist, run_cleanup_rules, safe_clear_dir_contents, save_whitelist,
+    scan_all_rules, toggle_whitelist_entry, validate_safe_delete_path, whitelist_path,
 };
 pub use history_storage::{DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence};
 pub use hub::{AppHub, ServiceAction};

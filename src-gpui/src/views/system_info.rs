@@ -195,28 +195,33 @@ impl SystemInfoView {
         theme: &ThemePalette,
     ) -> impl IntoElement {
         div()
-            .min_h(px(21.0))
+            .w_full()
+            .min_h(px(22.0))
+            .py(px(1.0))
             .flex()
             .flex_row()
             .items_center()
             .justify_between()
             .gap(px(12.0))
-            .text_size(px(12.5))
+            .text_size(px(12.0))
             .child(
                 div()
                     .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
                     .flex_shrink_0()
+                    .whitespace_nowrap()
                     .child(label),
             )
             .child(
                 div()
+                    .flex_1()
                     .min_w_0()
                     .font_family(mono_font_family())
-                    .text_size(px(12.5))
+                    .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
                     .text_right()
+                    .whitespace_nowrap()
                     .truncate()
                     .child(SharedString::from(value)),
             )
@@ -361,7 +366,7 @@ impl SystemInfoView {
         let mut kv_list = div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(Self::render_kv_row(
                 t(lang, "缓存拓扑 (L1/L2/L3)", "Cache (L1/L2/L3)"),
                 cache_text,
@@ -634,7 +639,7 @@ impl SystemInfoView {
         let mut kv_list = div()
             .flex()
             .flex_col()
-            .gap(px(8.0))
+            .gap(px(6.0))
             .child(Self::render_kv_row(
                 t(lang, "立即可用 (Available)", "Available"),
                 format_bytes(mem.available_bytes),
@@ -825,9 +830,13 @@ impl SystemInfoView {
                                         )
                                         .child(
                                             div()
+                                                .px(px(6.0))
+                                                .py(px(1.5))
+                                                .rounded(px(SHAPE_XS))
+                                                .bg(theme.mem_violet_fill)
                                                 .font_family(mono_font_family())
-                                                .text_size(px(11.5))
-                                                .font_weight(FontWeight::MEDIUM)
+                                                .text_size(px(11.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.mem_violet)
                                                 .flex_shrink_0()
                                                 .child(SharedString::from(cap_str)),
@@ -837,8 +846,9 @@ impl SystemInfoView {
                                     div()
                                         .font_family(mono_font_family())
                                         .text_size(px(11.5))
-                                        .font_weight(FontWeight::NORMAL)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_secondary)
+                                        .text_right()
                                         .flex_shrink_0()
                                         .child(SharedString::from(spec_right)),
                                 ),
@@ -850,7 +860,7 @@ impl SystemInfoView {
                                 .min_w_0()
                                 .w_full()
                                 .font_family(mono_font_family())
-                                .text_size(px(11.5))
+                                .text_size(px(11.0))
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(theme.text_muted)
                                 .truncate()
@@ -858,14 +868,23 @@ impl SystemInfoView {
                         );
                     }
 
+                    let populated_border =
+                        theme
+                            .mem_violet
+                            .opacity(if theme.is_dark { 0.28 } else { 0.24 });
+                    let populated_hover_border =
+                        theme
+                            .mem_violet
+                            .opacity(if theme.is_dark { 0.50 } else { 0.44 });
+                    let surface_high = theme.surface_high;
                     let row = div()
-                        .px(px(9.0))
+                        .px(px(9.5))
                         .py(px(6.5))
                         .rounded(px(SHAPE_SM))
                         .bg(theme.stage_bg)
                         .border_1()
-                        .border_color(theme.border_subtle)
-                        .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
+                        .border_color(populated_border)
+                        .hover(move |s| s.bg(surface_high).border_color(populated_hover_border))
                         .flex()
                         .flex_row()
                         .items_stretch()
@@ -883,12 +902,13 @@ impl SystemInfoView {
                     dimm_list = dimm_list.child(row);
                 } else {
                     let row = div()
-                        .px(px(9.0))
-                        .py(px(5.5))
+                        .px(px(9.5))
+                        .py(px(5.0))
                         .rounded(px(SHAPE_SM))
-                        .bg(theme.surface_low)
+                        .bg(theme.surface_lowest)
                         .border_1()
-                        .border_color(theme.border_subtle)
+                        .border_color(theme.border_subtle.opacity(0.65))
+                        .opacity(0.76)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -904,16 +924,16 @@ impl SystemInfoView {
                                 .child(
                                     div()
                                         .w(px(3.0))
-                                        .h(px(16.0))
+                                        .h(px(14.0))
                                         .rounded_full()
-                                        .bg(theme.surface_highest)
+                                        .bg(theme.border_subtle)
                                         .flex_shrink_0(),
                                 )
                                 .child(
                                     div()
                                         .font_family(mono_font_family())
                                         .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .font_weight(FontWeight::NORMAL)
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(SharedString::from(dimm.slot.clone())),
@@ -922,7 +942,7 @@ impl SystemInfoView {
                         .child(Self::render_chip(
                             t(lang, "空槽", "Empty"),
                             theme.text_muted,
-                            theme.surface_highest,
+                            theme.surface_high,
                         ));
 
                     dimm_list = dimm_list.child(row);
@@ -1084,7 +1104,8 @@ impl SystemInfoView {
 
                 gpu_list = gpu_list.child(
                     div()
-                        .p(px(10.0))
+                        .px(px(10.5))
+                        .py(px(9.5))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.stage_bg)
                         .border_1()
@@ -1092,14 +1113,14 @@ impl SystemInfoView {
                         .hover(|s| s.bg(theme.surface_high).border_color(theme.border_strong))
                         .flex()
                         .flex_col()
-                        .gap(px(6.5))
+                        .gap(px(7.0))
                         .child(
                             div()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(6.0))
+                                .gap(px(8.0))
                                 .child(
                                     div()
                                         .flex_1()
@@ -1116,6 +1137,7 @@ impl SystemInfoView {
                                         .text_size(px(12.5))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.gpu_emerald)
+                                        .text_right()
                                         .flex_shrink_0()
                                         .child(format_pct(gpu.busy_pct)),
                                 ),
@@ -1598,7 +1620,7 @@ impl SystemInfoView {
         density: UiDensity,
         two_col: bool,
     ) -> impl IntoElement {
-        let mut list = div().pb(px(4.0)).flex().flex_col().gap(px(5.0));
+        let mut list = div().pb(px(4.0)).flex().flex_col().gap(px(3.5));
 
         if let Some(ref bat) = snapshot.battery {
             let state_str = if bat.charging {
@@ -1729,14 +1751,18 @@ impl SystemInfoView {
                 };
 
                 let channel_label = format!("{} · {}", sensor.chip, sensor.label);
+                let sensor_hover_bg = theme.surface_high;
+                let sensor_hover_border = theme.border_subtle;
 
                 list = list.child(
                     div()
-                        .px(px(10.0))
-                        .py(px(6.5))
+                        .px(px(9.5))
+                        .py(px(5.0))
                         .rounded(px(SHAPE_SM))
                         .bg(theme.stage_bg)
-                        .hover(|s| s.bg(theme.surface_high))
+                        .border_1()
+                        .border_color(theme.transparent)
+                        .hover(move |s| s.bg(sensor_hover_bg).border_color(sensor_hover_border))
                         .flex()
                         .flex_row()
                         .items_center()
@@ -1749,18 +1775,18 @@ impl SystemInfoView {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(8.0))
+                                .gap(px(7.5))
                                 .child(
                                     div()
-                                        .w(px(44.0))
-                                        .py(px(2.0))
+                                        .w(px(42.0))
+                                        .py(px(1.5))
                                         .rounded(px(SHAPE_XS))
                                         .bg(tag_bg)
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .font_family(mono_font_family())
-                                        .text_size(px(10.5))
+                                        .text_size(px(10.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(tag_fg)
                                         .flex_shrink_0()
@@ -1770,7 +1796,7 @@ impl SystemInfoView {
                                     div()
                                         .flex_1()
                                         .min_w_0()
-                                        .text_size(px(12.5))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::NORMAL)
                                         .text_color(theme.text_secondary)
                                         .truncate()
@@ -1779,15 +1805,17 @@ impl SystemInfoView {
                         )
                         .child(
                             div()
+                                .min_w(px(78.0))
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(6.0))
+                                .justify_end()
+                                .gap(px(5.5))
                                 .flex_shrink_0()
                                 .children(temp_dot_color.map(|dot_col| {
                                     div()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
+                                        .w(px(5.5))
+                                        .h(px(5.5))
                                         .rounded_full()
                                         .bg(dot_col)
                                         .flex_shrink_0()
@@ -1795,9 +1823,11 @@ impl SystemInfoView {
                                 .child(
                                     div()
                                         .font_family(mono_font_family())
-                                        .text_size(px(12.5))
+                                        .text_size(px(12.0))
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(val_color)
+                                        .text_right()
+                                        .whitespace_nowrap()
                                         .child(SharedString::from(value_fmt)),
                                 ),
                         ),
@@ -2100,6 +2130,14 @@ impl Render for SystemInfoView {
             .rounded_full()
             .bg(theme.accent);
 
+        let specular_rim = div()
+            .absolute()
+            .top_0()
+            .left(px(12.0))
+            .right(px(12.0))
+            .h(px(1.0))
+            .bg(theme.glass_specular_rim);
+
         let mut host_banner = div()
             .relative()
             .flex_shrink_0()
@@ -2110,8 +2148,10 @@ impl Render for SystemInfoView {
             .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
+            .overflow_hidden()
             .flex()
             .gap(px(section_gap))
+            .child(specular_rim)
             .child(accent_bar);
 
         if !theme.is_dark {

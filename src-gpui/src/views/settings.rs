@@ -19,7 +19,8 @@ use crate::theme::{
 };
 use crate::tray::TrayCapabilities;
 use crate::widgets::macos_chrome::{
-    content_stage_sheet, floating_glass_sidebar, sidebar_nav_row, sidebar_section_title,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, sidebar_nav_row,
+    sidebar_section_title, subpage_transition,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,9 +116,7 @@ fn primary_button_hover(theme: ThemePalette) -> Hsla {
 }
 
 fn card_hover_border(theme: ThemePalette) -> Hsla {
-    theme
-        .accent
-        .opacity(if theme.is_dark { 0.24 } else { 0.22 })
+    theme.border_strong
 }
 
 fn settings_card(card_pad: f32, card_hover: Hsla, theme: ThemePalette) -> gpui_kit::Div {
@@ -189,8 +188,8 @@ where
     };
 
     let track = div()
-        .w(px(44.0))
-        .h(px(24.0))
+        .w(px(40.0))
+        .h(px(22.0))
         .p(px(2.0))
         .rounded_full()
         .bg(track_bg)
@@ -202,8 +201,8 @@ where
         .items_center()
         .child(
             div()
-                .w(px(18.0))
-                .h(px(18.0))
+                .w(px(16.0))
+                .h(px(16.0))
                 .rounded_full()
                 .bg(thumb_bg)
                 .border_1()
@@ -220,13 +219,16 @@ where
     div()
         .id(id)
         .flex_shrink_0()
-        .px(px(3.0))
-        .py(px(6.0))
+        .px(px(2.0))
+        .py(px(4.0))
         .cursor_pointer()
         .flex()
         .items_center()
         .justify_center()
-        .on_click(move |_ev, window, cx| on_toggle(window, cx))
+        .on_click(move |_ev, window, cx| {
+            cx.stop_propagation();
+            on_toggle(window, cx);
+        })
         .child(track)
 }
 
@@ -235,6 +237,8 @@ pub struct SettingsView {
     telemetry: TelemetryEntity,
     tray_caps: TrayCapabilities,
     active_section: SettingsSection,
+    last_active_section: SettingsSection,
+    subpage_epoch: u64,
     github_token_input: Entity<InputState>,
     last_token_placeholder: &'static str,
     token_visible: bool,
@@ -299,6 +303,8 @@ impl SettingsView {
             telemetry,
             tray_caps,
             active_section: SettingsSection::Appearance,
+            last_active_section: SettingsSection::Appearance,
+            subpage_epoch: 0,
             github_token_input,
             last_token_placeholder: initial_placeholder,
             token_visible: false,
@@ -398,7 +404,7 @@ impl SettingsView {
         lang: AppLanguage,
         theme: &ThemePalette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let mut inner = div()
             .id("settings-sidebar-scroll")
             .flex_1()
@@ -439,7 +445,7 @@ impl SettingsView {
         lang: AppLanguage,
         theme: ThemePalette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> impl IntoElement + use<> {
         let hover_bg = theme.row_hover;
         let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
@@ -541,6 +547,7 @@ impl SettingsView {
         let dark_mode = settings.dark_mode;
         let language = settings.language;
         let hover_bg = theme.row_hover;
+        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let transparent = theme.transparent;
@@ -558,7 +565,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(12.0))
             // Card 1: Theme
             .child(
                 settings_card(card_pad, card_hover, theme)
@@ -574,17 +581,17 @@ impl SettingsView {
                             .min_w(px(220.0))
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(px(3.5))
                             .child(
                                 div()
-                                    .text_size(px(15.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "深色 / 浅色外观", "Appearance (Dark / Light)")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.5))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -601,7 +608,7 @@ impl SettingsView {
                             .gap(px(2.0))
                             .p(px(3.0))
                             .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_low)
+                            .bg(theme.surface_lowest)
                             .border_1()
                             .border_color(theme.border_subtle)
                             .children(appearance_options.into_iter().enumerate().map(
@@ -610,12 +617,12 @@ impl SettingsView {
                                     let pill_text = label.to_string();
                                     let mut pill = div()
                                         .id(("settings-theme-pill", idx))
-                                        .h(px(30.0))
-                                        .px(px(12.0))
+                                        .h(px(28.0))
+                                        .px(px(11.0))
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_subtle
+                                            theme.border_strong
                                         } else {
                                             transparent
                                         })
@@ -645,7 +652,9 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg).text_color(text_primary)
+                                                s.bg(hover_bg)
+                                                    .border_color(hover_border)
+                                                    .text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -687,17 +696,17 @@ impl SettingsView {
                             .min_w(px(220.0))
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(px(3.5))
                             .child(
                                 div()
-                                    .text_size(px(15.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "界面显示语言", "Display Language")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.5))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -714,7 +723,7 @@ impl SettingsView {
                             .gap(px(2.0))
                             .p(px(3.0))
                             .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_low)
+                            .bg(theme.surface_lowest)
                             .border_1()
                             .border_color(theme.border_subtle)
                             .children(language_options.into_iter().enumerate().map(
@@ -723,12 +732,12 @@ impl SettingsView {
                                     let pill_text = label.to_string();
                                     let mut pill = div()
                                         .id(("settings-lang-pill", idx))
-                                        .h(px(30.0))
-                                        .px(px(12.0))
+                                        .h(px(28.0))
+                                        .px(px(11.0))
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_subtle
+                                            theme.border_strong
                                         } else {
                                             transparent
                                         })
@@ -757,7 +766,9 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg).text_color(text_primary)
+                                                s.bg(hover_bg)
+                                                    .border_color(hover_border)
+                                                    .text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -787,6 +798,7 @@ impl SettingsView {
         let current_interval = settings.sample_interval_ms;
         let chart_refresh_mode = settings.chart_refresh_mode;
         let hover_bg = theme.row_hover;
+        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let transparent = theme.transparent;
@@ -815,7 +827,7 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(12.0))
             // Card 1: Sampling Interval
             .child(
                 settings_card(card_pad, card_hover, theme)
@@ -831,17 +843,17 @@ impl SettingsView {
                             .min_w(px(220.0))
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(px(3.5))
                             .child(
                                 div()
-                                    .text_size(px(15.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "采样刷新周期", "Sampling Interval")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.5))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -858,7 +870,7 @@ impl SettingsView {
                             .gap(px(2.0))
                             .p(px(3.0))
                             .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_low)
+                            .bg(theme.surface_lowest)
                             .border_1()
                             .border_color(theme.border_subtle)
                             .children(interval_options.into_iter().enumerate().map(
@@ -867,12 +879,12 @@ impl SettingsView {
                                     let pill_text = label.to_string();
                                     let mut pill = div()
                                         .id(("settings-interval-pill", idx))
-                                        .h(px(30.0))
-                                        .px(px(12.0))
+                                        .h(px(28.0))
+                                        .px(px(11.0))
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_subtle
+                                            theme.border_strong
                                         } else {
                                             transparent
                                         })
@@ -902,7 +914,9 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg).text_color(text_primary)
+                                                s.bg(hover_bg)
+                                                    .border_color(hover_border)
+                                                    .text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -930,17 +944,17 @@ impl SettingsView {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .gap(px(4.0))
+                            .gap(px(3.5))
                             .child(
                                 div()
-                                    .text_size(px(15.0))
+                                    .text_size(px(14.5))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .child(t(lang, "实时曲线刷新模式", "Chart Refresh Mode")),
                             )
                             .child(
                                 div()
-                                    .text_size(px(13.0))
+                                    .text_size(px(12.5))
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
@@ -958,7 +972,7 @@ impl SettingsView {
                             .gap(px(2.0))
                             .p(px(3.0))
                             .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_low)
+                            .bg(theme.surface_lowest)
                             .border_1()
                             .border_color(theme.border_subtle)
                             .children(refresh_mode_options.into_iter().enumerate().map(
@@ -966,12 +980,12 @@ impl SettingsView {
                                     let active = chart_refresh_mode == mode_opt;
                                     let mut pill = div()
                                         .id(("settings-refresh-mode-pill", idx))
-                                        .h(px(30.0))
-                                        .px(px(12.0))
+                                        .h(px(28.0))
+                                        .px(px(11.0))
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_subtle
+                                            theme.border_strong
                                         } else {
                                             transparent
                                         })
@@ -1001,7 +1015,9 @@ impl SettingsView {
                                             if active {
                                                 s
                                             } else {
-                                                s.bg(hover_bg).text_color(text_primary)
+                                                s.bg(hover_bg)
+                                                    .border_color(hover_border)
+                                                    .text_color(text_primary)
                                             }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -1405,21 +1421,35 @@ impl SettingsView {
         };
 
         let telemetry_tray = self.telemetry.clone();
+        let telemetry_tray_row = self.telemetry.clone();
         let telemetry_mcp = self.telemetry.clone();
+        let telemetry_mcp_row = self.telemetry.clone();
         let mcp_copied = self.mcp_copied_flash;
 
         div()
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(12.0))
             // Card 1: Close to Tray
             .child(
                 settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .child(
                         div()
+                            .id("settings-close-to-tray-row-hit")
+                            .px(px(8.0))
+                            .mx(px(-8.0))
+                            .py(px(4.0))
+                            .rounded(px(SHAPE_SM))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(move |_ev, _window, cx| {
+                                telemetry_tray_row.update(cx, |s, cx| {
+                                    s.set_close_to_tray(!close_to_tray, cx);
+                                });
+                            })
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1431,10 +1461,10 @@ impl SettingsView {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.0))
+                                    .gap(px(3.5))
                                     .child(
                                         div()
-                                            .text_size(px(15.0))
+                                            .text_size(px(14.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(t(
@@ -1445,7 +1475,7 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(px(12.5))
                                             .text_color(theme.text_muted)
                                             .child(t(
                                                 lang,
@@ -1498,9 +1528,21 @@ impl SettingsView {
                 settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
-                    .gap(px(12.0))
+                    .gap(px(10.0))
                     .child(
                         div()
+                            .id("settings-mcp-row-hit")
+                            .px(px(8.0))
+                            .mx(px(-8.0))
+                            .py(px(4.0))
+                            .rounded(px(SHAPE_SM))
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg))
+                            .on_click(move |_ev, _window, cx| {
+                                telemetry_mcp_row.update(cx, |s, cx| {
+                                    s.set_mcp_enabled(!mcp_enabled, cx);
+                                });
+                            })
                             .flex()
                             .flex_row()
                             .items_center()
@@ -1512,7 +1554,7 @@ impl SettingsView {
                                     .min_w_0()
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.0))
+                                    .gap(px(3.5))
                                     .child(
                                         div()
                                             .flex()
@@ -1522,7 +1564,7 @@ impl SettingsView {
                                             .gap(px(8.0))
                                             .child(
                                                 div()
-                                                    .text_size(px(15.0))
+                                                    .text_size(px(14.5))
                                                     .font_weight(FontWeight::SEMIBOLD)
                                                     .text_color(theme.text_primary)
                                                     .child(t(
@@ -1545,7 +1587,7 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(px(12.5))
                                             .text_color(theme.text_muted)
                                             .child(t(
                                                 lang,
@@ -1740,6 +1782,7 @@ impl SettingsView {
         let auto_check_updates = settings.auto_check_updates;
         let update_channel = settings.update_channel;
         let hover_bg = theme.row_hover;
+        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let primary_hover = primary_button_hover(theme);
@@ -1898,13 +1941,13 @@ impl SettingsView {
         div()
             .flex()
             .flex_col()
-            .gap(px(14.0))
+            .gap(px(12.0))
             // Card 1: Release Channel + Auto-Check + Live Update Status
             .child(
                 settings_card(card_pad, card_hover, theme)
                     .flex()
                     .flex_col()
-                    .gap(px(14.0))
+                    .gap(px(12.0))
                     .child(
                         div()
                             .flex()
@@ -1919,10 +1962,10 @@ impl SettingsView {
                                     .min_w(px(220.0))
                                     .flex()
                                     .flex_col()
-                                    .gap(px(4.0))
+                                    .gap(px(3.5))
                                     .child(
                                         div()
-                                            .text_size(px(15.0))
+                                            .text_size(px(14.5))
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(theme.text_primary)
                                             .child(t(
@@ -1933,7 +1976,7 @@ impl SettingsView {
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(px(12.5))
                                             .text_color(theme.text_muted)
                                             .child(t(
                                                 lang,
@@ -1950,7 +1993,7 @@ impl SettingsView {
                                     .gap(px(2.0))
                                     .p(px(3.0))
                                     .rounded(px(SHAPE_MD))
-                                    .bg(theme.surface_low)
+                                    .bg(theme.surface_lowest)
                                     .border_1()
                                     .border_color(theme.border_subtle)
                                     .children(channel_options.into_iter().enumerate().map(
@@ -1959,12 +2002,12 @@ impl SettingsView {
                                             let pill_text = label.to_string();
                                             let mut pill = div()
                                                 .id(("settings-channel-pill", idx))
-                                                .h(px(30.0))
-                                                .px(px(12.0))
+                                                .h(px(28.0))
+                                                .px(px(11.0))
                                                 .rounded(px(SHAPE_SM))
                                                 .border_1()
                                                 .border_color(if active {
-                                                    theme.border_subtle
+                                                    theme.border_strong
                                                 } else {
                                                     transparent
                                                 })
@@ -1993,7 +2036,9 @@ impl SettingsView {
                                                     if active {
                                                         s
                                                     } else {
-                                                        s.bg(hover_bg).text_color(text_primary)
+                                                        s.bg(hover_bg)
+                                                            .border_color(hover_border)
+                                                            .text_color(text_primary)
                                                     }
                                                 })
                                                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -2330,87 +2375,138 @@ impl SettingsView {
                     )
                     .child(
                         div()
-                            .px(px(10.0))
-                            .py(px(8.0))
-                            .rounded(px(SHAPE_SM))
-                            .bg(theme.stage_bg)
+                            .rounded(px(SHAPE_MD))
+                            .bg(theme.surface_lowest)
                             .border_1()
                             .border_color(theme.border_subtle)
-                            .font_family(mono_font_family())
-                            .text_size(px(12.0))
-                            .text_color(theme.text_primary)
+                            .overflow_hidden()
                             .flex()
                             .flex_col()
-                            .gap(px(1.0))
-                            .children(mcp_json.lines().map(|line| {
-                                div().min_w_0().child(SharedString::from(line.to_string()))
-                            })),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_end()
                             .child(
                                 div()
-                                    .id("settings-copy-mcp-config")
-                                    .flex_shrink_0()
-                                    .h(px(34.0))
-                                    .px(px(14.0))
-                                    .rounded(px(SHAPE_SM))
-                                    .cursor_pointer()
-                                    .bg(if mcp_copied_feedback {
-                                        theme.status_healthy_bg
-                                    } else {
-                                        theme.primary_container
-                                    })
-                                    .border_1()
-                                    .border_color(if mcp_copied_feedback {
-                                        theme.status_healthy
-                                    } else {
-                                        theme.border_subtle
-                                    })
-                                    .hover(move |s| {
-                                        if mcp_copied_feedback {
-                                            s
-                                        } else {
-                                            s.bg(primary_hover).border_color(card_hover)
-                                        }
-                                    })
-                                    .text_size(px(12.5))
-                                    .whitespace_nowrap()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if mcp_copied_feedback {
-                                        theme.status_healthy
-                                    } else {
-                                        theme.on_primary_container
-                                    })
+                                    .px(px(12.0))
+                                    .py(px(7.5))
+                                    .bg(theme.surface_low)
+                                    .border_b_1()
+                                    .border_color(theme.border_subtle)
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .justify_center()
-                                    .gap(px(6.0))
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.copy_mcp_config_json(mcp_json_for_copy.clone(), cx);
-                                    }))
+                                    .justify_between()
+                                    .gap(px(8.0))
                                     .child(
                                         div()
                                             .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(7.0))
+                                            .min_w_0()
+                                            .child(
+                                                div()
+                                                    .flex_shrink_0()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_size(px(12.5))
+                                                    .text_color(theme.text_muted)
+                                                    .child(IconName::Terminal),
+                                            )
+                                            .child(
+                                                div()
+                                                    .font_family(mono_font_family())
+                                                    .text_size(px(11.5))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.text_secondary)
+                                                    .truncate()
+                                                    .child("claude_desktop_config.json / mcp.json"),
+                                            ),
+                                    )
+                                    .child({
+                                        let accent_hover = Hsla {
+                                            l: if theme.is_dark {
+                                                (theme.accent.l + 0.06).min(0.95)
+                                            } else {
+                                                (theme.accent.l - 0.06).max(0.15)
+                                            },
+                                            ..theme.accent
+                                        };
+                                        div()
+                                            .id("settings-copy-mcp-config")
+                                            .flex_shrink_0()
+                                            .h(px(28.0))
+                                            .px(px(12.0))
+                                            .rounded(px(SHAPE_SM))
+                                            .cursor_pointer()
+                                            .bg(if mcp_copied_feedback {
+                                                theme.status_healthy_bg
+                                            } else {
+                                                theme.accent
+                                            })
+                                            .border_1()
+                                            .border_color(if mcp_copied_feedback {
+                                                theme.status_healthy
+                                            } else {
+                                                theme.accent
+                                            })
+                                            .hover(move |s| {
+                                                if mcp_copied_feedback {
+                                                    s
+                                                } else {
+                                                    s.bg(accent_hover).border_color(accent_hover)
+                                                }
+                                            })
+                                            .text_size(px(12.0))
+                                            .whitespace_nowrap()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if mcp_copied_feedback {
+                                                theme.status_healthy
+                                            } else {
+                                                theme.on_accent
+                                            })
+                                            .flex()
+                                            .flex_row()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(13.0))
+                                            .gap(px(5.5))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.copy_mcp_config_json(
+                                                    mcp_json_for_copy.clone(),
+                                                    cx,
+                                                );
+                                            }))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .text_size(px(12.5))
+                                                    .child(if mcp_copied_feedback {
+                                                        IconName::Check
+                                                    } else {
+                                                        IconName::Copy
+                                                    }),
+                                            )
                                             .child(if mcp_copied_feedback {
-                                                IconName::Check
+                                                t(lang, "已复制", "Copied")
                                             } else {
-                                                IconName::Copy
-                                            }),
-                                    )
-                                    .child(if mcp_copied_feedback {
-                                        t(lang, "已复制", "Copied")
-                                    } else {
-                                        t(lang, "复制 MCP 配置", "Copy MCP Config")
+                                                t(lang, "复制", "Copy")
+                                            })
                                     }),
+                            )
+                            .child(
+                                div()
+                                    .px(px(12.0))
+                                    .py(px(10.0))
+                                    .font_family(mono_font_family())
+                                    .text_size(px(12.0))
+                                    .line_height(px(18.0))
+                                    .text_color(theme.text_primary)
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .children(mcp_json.lines().map(|line| {
+                                        div().min_w_0().child(SharedString::from(line.to_string()))
+                                    })),
                             ),
                     ),
             )
@@ -2581,10 +2677,15 @@ impl Render for SettingsView {
         let show_sidebar = vw >= 860.0 && !secondary_sidebar_collapsed;
         let density = UiDensity::from_viewport(vw);
         let card_pad = match density {
-            UiDensity::Compact => 16.0,
-            UiDensity::Standard => 20.0,
-            UiDensity::Spacious => 22.0,
+            UiDensity::Compact => 14.0,
+            UiDensity::Standard => 18.0,
+            UiDensity::Spacious => 20.0,
         };
+
+        if self.active_section != self.last_active_section {
+            self.last_active_section = self.active_section;
+            self.subpage_epoch = self.subpage_epoch.wrapping_add(1);
+        }
 
         let active = self.active_section;
         let section_body =
@@ -2629,11 +2730,11 @@ impl Render for SettingsView {
                 .max_w(px(860.0))
                 .flex()
                 .flex_col()
-                .gap(px(18.0))
+                .gap(px(16.0))
                 // Section Header
                 .child(
                     div()
-                        .pb(px(14.0))
+                        .pb(px(12.0))
                         .border_b_1()
                         .border_color(theme.border_subtle)
                         .flex()
@@ -2642,18 +2743,29 @@ impl Render for SettingsView {
                         .gap(px(12.0))
                         .child({
                             let mut badge = div()
+                                .relative()
+                                .overflow_hidden()
                                 .flex_shrink_0()
-                                .w(px(36.0))
-                                .h(px(36.0))
+                                .w(px(38.0))
+                                .h(px(38.0))
                                 .rounded(px(SHAPE_MD))
-                                .bg(theme.secondary_container)
+                                .bg(theme.primary_container)
                                 .border_1()
                                 .border_color(theme.border_subtle)
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .text_size(px(17.0))
-                                .text_color(theme.on_secondary_container)
+                                .text_size(px(17.5))
+                                .text_color(theme.on_primary_container)
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .top_0()
+                                        .left(px(5.0))
+                                        .right(px(5.0))
+                                        .h(px(1.0))
+                                        .bg(theme.glass_specular_rim),
+                                )
                                 .child(active.icon());
                             if !theme.is_dark {
                                 badge = badge.shadow_xs();
@@ -2666,7 +2778,7 @@ impl Render for SettingsView {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(3.0))
+                                .gap(px(2.5))
                                 .child(
                                     div()
                                         .text_size(px(19.0))
@@ -2686,20 +2798,24 @@ impl Render for SettingsView {
                 .child(section_body),
         );
 
-        if show_sidebar {
-            div()
-                .size_full()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(self.render_glass_sidebar(lang, &theme, cx))
-                .child(content_stage_sheet(&theme).child(right_content))
-        } else {
-            div().size_full().flex().child(
-                content_stage_sheet(&theme)
-                    .child(self.render_compact_section_strip(lang, theme, cx))
-                    .child(right_content),
-            )
-        }
+        let right_content =
+            subpage_transition("settings-subpage", self.subpage_epoch, right_content);
+        let sidebar = self.render_glass_sidebar(lang, &theme, cx);
+        let compact_strip =
+            (!show_sidebar).then(|| self.render_compact_section_strip(lang, theme, cx));
+
+        let stage = content_stage_sheet(&theme)
+            .children(compact_strip)
+            .child(right_content);
+
+        let sidebar_slot =
+            animated_sidebar_slot("settings-sidebar", 204.0, show_sidebar, window, cx, sidebar);
+
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .child(sidebar_slot)
+            .child(stage)
     }
 }

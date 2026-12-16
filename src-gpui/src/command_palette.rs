@@ -240,17 +240,17 @@ where
             .flex_shrink_0()
             .h(px(20.0))
             .min_w(px(20.0))
-            .px(px(6.0))
+            .px(px(5.5))
             .rounded(px(SHAPE_XS))
             .bg(bg)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(theme.glass_outer_edge)
             .flex()
             .items_center()
             .justify_center()
             .font_family(mono_font_family())
-            .text_size(px(10.5))
-            .font_weight(FontWeight::MEDIUM)
+            .text_size(px(10.0))
+            .font_weight(FontWeight::SEMIBOLD)
             .text_color(theme.text_secondary)
             .child(label)
     };
@@ -263,11 +263,11 @@ where
             .rounded(px(SHAPE_XS))
             .bg(bg)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(theme.glass_outer_edge)
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(11.5))
+            .text_size(px(11.0))
             .text_color(theme.text_secondary)
             .child(icon)
     };
@@ -286,6 +286,7 @@ where
             div()
                 .id("command-palette-card")
                 .relative()
+                .overflow_hidden()
                 .w(px(modal_w))
                 .max_h(px(modal_max_h))
                 .rounded(px(SHAPE_SHEET))
@@ -293,19 +294,29 @@ where
                 .border_1()
                 .border_color(theme.glass_outer_edge)
                 .shadow_xl()
-                .p(px(16.0))
+                .p(px(14.0))
                 .flex()
                 .flex_col()
-                .gap(px(10.0))
+                .gap(px(8.0))
                 .on_click(|_ev, _window, cx| {
                     cx.stop_propagation();
                 })
+                // 1px top specular light-refraction rim (matching floating_glass_sidebar)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(12.0))
+                        .right(px(12.0))
+                        .h(px(1.0))
+                        .bg(theme.glass_specular_rim),
+                )
                 // Header / Search preview bar (macOS 27 concentric input)
                 .child(
                     div()
                         .flex_shrink_0()
-                        .px(px(12.0))
-                        .py(px(6.0))
+                        .h(px(36.0))
+                        .px(px(11.0))
                         .rounded(px(SHAPE_SM))
                         .bg(theme.stage_bg)
                         .border_1()
@@ -340,10 +351,10 @@ where
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
-                        .pb(px(if is_empty { 0.0 } else { 4.0 }))
+                        .pb(px(if is_empty { 0.0 } else { 2.0 }))
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap(px(2.5))
                         .children(is_empty.then(|| {
                             div()
                                 .id("command-palette-empty")
@@ -407,9 +418,9 @@ where
                                 .id(item.id)
                                 .group(item.id)
                                 .relative()
-                                .px(px(12.0))
-                                .pl(px(14.0))
-                                .py(px(9.0))
+                                .pl(px(13.0))
+                                .pr(px(10.0))
+                                .py(px(7.5))
                                 .rounded(px(SHAPE_SM))
                                 .bg(if is_primary_match {
                                     theme.row_selected
@@ -418,7 +429,7 @@ where
                                 })
                                 .border_1()
                                 .border_color(if is_primary_match {
-                                    theme.border_subtle
+                                    theme.glass_outer_edge
                                 } else {
                                     transparent
                                 })
@@ -428,7 +439,7 @@ where
                                 .flex_row()
                                 .items_center()
                                 .justify_between()
-                                .gap(px(10.0))
+                                .gap(px(9.0))
                                 .on_click(move |_ev, window, cx| {
                                     on_select(cmd.clone(), window, cx);
                                 })
@@ -436,8 +447,8 @@ where
                                     div()
                                         .absolute()
                                         .left(px(4.0))
-                                        .top(px(10.0))
-                                        .bottom(px(10.0))
+                                        .top(px(8.0))
+                                        .bottom(px(8.0))
                                         .w(px(2.5))
                                         .rounded_full()
                                         .bg(if is_primary_match {
@@ -489,7 +500,7 @@ where
                                         .gap(px(2.0))
                                         .child(
                                             div()
-                                                .text_size(px(13.5))
+                                                .text_size(px(13.0))
                                                 .font_weight(FontWeight::SEMIBOLD)
                                                 .text_color(theme.text_primary)
                                                 .truncate()
@@ -498,7 +509,11 @@ where
                                         .child(
                                             div()
                                                 .text_size(px(11.5))
-                                                .text_color(theme.text_muted)
+                                                .text_color(if is_primary_match {
+                                                    theme.text_secondary
+                                                } else {
+                                                    theme.text_muted
+                                                })
                                                 .truncate()
                                                 .child(item.subtitle),
                                         ),

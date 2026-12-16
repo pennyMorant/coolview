@@ -119,12 +119,14 @@ where
                                 .child(
                                     div()
                                         .flex_shrink_0()
-                                        .px(px(7.0))
-                                        .py(px(2.0))
+                                        .px(px(6.5))
+                                        .py(px(1.5))
                                         .rounded(px(SHAPE_XS))
                                         .bg(theme.status_healthy_bg)
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.status_healthy)
                                         .child(t(lang, "SHA-256 强校验", "SHA-256 Verified")),
                                 ),
@@ -148,7 +150,7 @@ where
                     div()
                         .id("btn-update-install-now")
                         .w_full()
-                        .h(px(34.0))
+                        .h(px(32.0))
                         .px(px(14.0))
                         .rounded(px(SHAPE_SM))
                         .cursor_pointer()
@@ -284,7 +286,7 @@ where
                         )
                         .child(
                             div()
-                                .text_size(px(11.0))
+                                .text_size(px(11.5))
                                 .text_color(theme.text_secondary)
                                 .child(t(
                                     lang,
@@ -297,7 +299,7 @@ where
                     div()
                         .id("btn-update-relaunch")
                         .w_full()
-                        .h(px(34.0))
+                        .h(px(32.0))
                         .px(px(14.0))
                         .rounded(px(SHAPE_SM))
                         .cursor_pointer()
@@ -409,7 +411,7 @@ where
                     div()
                         .id("btn-update-recheck")
                         .w_full()
-                        .h(px(34.0))
+                        .h(px(32.0))
                         .px(px(14.0))
                         .rounded(px(SHAPE_SM))
                         .cursor_pointer()
@@ -446,7 +448,7 @@ where
                 div()
                     .id("btn-update-idle-check")
                     .w_full()
-                    .h(px(34.0))
+                    .h(px(32.0))
                     .px(px(14.0))
                     .rounded(px(SHAPE_SM))
                     .cursor_pointer()
@@ -496,7 +498,7 @@ where
                         .flex_row()
                         .items_start()
                         .gap(px(6.0))
-                        .text_size(px(11.0))
+                        .text_size(px(11.5))
                         .text_color(theme.status_warning)
                         .child(
                             div()
@@ -523,7 +525,7 @@ where
                             div()
                                 .id("btn-update-retry")
                                 .flex_1()
-                                .h(px(34.0))
+                                .h(px(32.0))
                                 .px(px(12.0))
                                 .rounded(px(SHAPE_SM))
                                 .cursor_pointer()
@@ -556,7 +558,7 @@ where
                         .child(
                             div()
                                 .id("btn-update-copy-err")
-                                .h(px(34.0))
+                                .h(px(32.0))
                                 .px(px(12.0))
                                 .rounded(px(SHAPE_SM))
                                 .cursor_pointer()
@@ -610,6 +612,7 @@ where
             div()
                 .id("update-popover-card")
                 .absolute()
+                .overflow_hidden()
                 .top(px(56.0))
                 .right(px(16.0))
                 .w(px(popover_w))
@@ -626,6 +629,16 @@ where
                 .on_click(|_ev, _window, cx| {
                     cx.stop_propagation();
                 })
+                // 1px top specular light-refraction rim (matching floating_glass_sidebar)
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(px(12.0))
+                        .right(px(12.0))
+                        .h(px(1.0))
+                        .bg(theme.glass_specular_rim),
+                )
                 // Header
                 .child(
                     div()
@@ -684,13 +697,15 @@ where
                                                 )
                                                 .child(
                                                     div()
-                                                        .px(px(7.0))
+                                                        .px(px(6.5))
                                                         .py(px(1.5))
                                                         .rounded(px(SHAPE_XS))
                                                         .bg(theme.primary_container)
+                                                        .border_1()
+                                                        .border_color(theme.border_subtle)
                                                         .font_family(mono_font_family())
-                                                        .text_size(px(11.0))
-                                                        .font_weight(FontWeight::MEDIUM)
+                                                        .text_size(px(10.5))
+                                                        .font_weight(FontWeight::SEMIBOLD)
                                                         .text_color(theme.on_primary_container)
                                                         .child(channel_badge),
                                                 ),
@@ -771,14 +786,17 @@ where
                             div()
                                 .id("update-popover-open-settings")
                                 .flex_shrink_0()
+                                .px(px(6.0))
+                                .py(px(3.0))
+                                .rounded(px(SHAPE_SM))
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .gap(px(2.0))
                                 .cursor_pointer()
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.accent)
-                                .hover(|s| s.opacity(0.80))
+                                .hover(move |s| s.bg(hover_bg))
                                 .on_click(move |_ev, window, cx| {
                                     action_settings(UpdatePopoverAction::OpenSettings, window, cx);
                                 })

@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use coolview_app::{
-    ActivePage, AppHub, AppLanguage, ChartRefreshMode, InstalledApp, ServiceAction,
-    UninstallResult, UpdateChannel, UpdateStatus,
+    ActivePage, AppHub, AppLanguage, ChartRefreshMode, CleanupRuleScan, CleanupRunSummary,
+    InstalledApp, ServiceAction, UninstallResult, UpdateChannel, UpdateStatus, run_cleanup_rules,
+    scan_all_rules, toggle_whitelist_entry,
 };
 use coolview_core::model::{
     FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
@@ -55,6 +56,12 @@ pub struct TelemetryState {
     pub apps_cache: Vec<InstalledApp>,
     pub apps_loading: bool,
     pub last_uninstall_result: Option<UninstallResult>,
+
+    // Safe Cleaner Engine state
+    pub cleaner_items: Vec<CleanupRuleScan>,
+    pub cleaner_scanning: bool,
+    pub cleaner_running: bool,
+    pub cleaner_last_summary: Option<CleanupRunSummary>,
 
     // Lazy App Center & Environment Manager state (zero work until ActivePage::Apps is opened)
     pub market_caps: Option<HostCapabilities>,
@@ -115,6 +122,10 @@ impl TelemetryState {
             apps_cache: Vec::new(),
             apps_loading: false,
             last_uninstall_result: None,
+            cleaner_items: Vec::new(),
+            cleaner_scanning: false,
+            cleaner_running: false,
+            cleaner_last_summary: None,
             market_caps: None,
             market_catalog: Vec::new(),
             market_flathub_results: Vec::new(),
@@ -1148,6 +1159,84 @@ impl TelemetryState {
                 MetricKind::Network => (p.net_rx_bps.saturating_add(p.net_tx_bps)) as f32,
             })
             .collect()
+    }
+
+    // -----------------------------------------------------------------------
+    // Safe Cleaner Engine (async scan / run / whitelist)
+    // -----------------------------------------------------------------------
+
+    /// Scan all curated Linux cleanup rules asynchronously on the background executor.
+    pub fn scan_cleaner(&mut self, cx: &mut Context<Self>) {
+        if self.cleaner_scanning || self.cleaner_running {
+            return;
+        }
+        self.cleaner_scanning = true;
+        cx.notify();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let scanned = cx
+                .background_executor()
+                .spawn(async move { scan_all_rules() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.cleaner_items = scanned;
+                state.cleaner_scanning = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Execute cleanup for the selected rule IDs in the background, then trigger a fresh scan.
+    pub fn run_cleaner(&mut self, rule_ids: Vec<String>, cx: &mut Context<Self>) {
+        if self.cleaner_running || rule_ids.is_empty() {
+            return;
+        }
+        self.cleaner_running = true;
+        cx.notify();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let summary = cx
+                .background_executor()
+                .spawn(async move { run_cleanup_rules(&rule_ids) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.cleaner_running = false;
+                state.cleaner_last_summary = Some(summary);
+                state.scan_cleaner(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Toggle persistent whitelist status for a rule ID and update local scan state.
+    pub fn toggle_cleaner_whitelist(&mut self, rule_id: String, cx: &mut Context<Self>) {
+        let target_id = rule_id.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { toggle_whitelist_entry(&target_id) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                match result {
+                    Ok(now_whitelisted) => {
+                        if let Some(item) = state
+                            .cleaner_items
+                            .iter_mut()
+                            .find(|item| item.id == rule_id)
+                        {
+                            item.whitelisted = now_whitelisted;
+                        }
+                    }
+                    Err(err) => {
+                        state.status_message = Some(format!("Failed to update whitelist: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 }
 

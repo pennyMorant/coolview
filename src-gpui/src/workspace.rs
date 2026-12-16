@@ -1,17 +1,18 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use coolview_app::{ActivePage, AppHub, AppLanguage, UpdateStatus};
-use coolview_view_logic::ProcessScopeFilter;
+use coolview_view_logic::{MetricKind, ProcessScopeFilter};
 use gpui_kit::{
-    AppContext, Context, Entity, FocusHandle, Focusable, FontWeight, Hsla, InteractiveElement,
-    IntoElement, KeyDownEvent, MouseButton, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Subscription, Window, WindowControlArea,
+    Animation, AnimationExt as _, AppContext, Context, Entity, FocusHandle, Focusable, FontWeight,
+    Hsla, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, Render,
+    SharedString, StatefulInteractiveElement, Styled, Subscription, Window, WindowControlArea,
     assets::IconName,
     component::{
         input::{Input, InputEvent, InputState},
         tab::{Tab, TabBar},
     },
-    div, px,
+    div, linear_color_stop, linear_gradient, px,
 };
 
 use crate::command_palette::{PaletteCommand, default_palette_items, render_command_palette};
@@ -24,6 +25,7 @@ use crate::views::{
     SystemInfoView, apps::AppsView, diagnostics::DiagnosticsView, performance::PerformanceView,
     processes::ProcessesView, services::ServicesView, settings::SettingsView,
 };
+use crate::widgets::anim::cubic_ease_out;
 use crate::widgets::brand_logo::brand_logo;
 use crate::widgets::macos_chrome::{content_stage_sheet, glass_cluster, glass_slider_bg};
 
@@ -74,6 +76,9 @@ pub struct WorkspaceView {
     palette_open: bool,
     palette_query: String,
     update_popover_open: bool,
+    last_active_page: ActivePage,
+    page_transition_epoch: u64,
+    page_slide_dir: f32,
     tray_caps: TrayCapabilities,
     _subscriptions: Vec<Subscription>,
 }
@@ -179,6 +184,9 @@ impl WorkspaceView {
             palette_open: false,
             palette_query: String::new(),
             update_popover_open: false,
+            last_active_page: ActivePage::Processes,
+            page_transition_epoch: 0,
+            page_slide_dir: 0.0,
             tray_caps,
             _subscriptions: subscriptions,
         }
@@ -458,6 +466,26 @@ impl WorkspaceView {
         }
     }
 
+    fn active_module_signal_color(
+        page: ActivePage,
+        perf_metric: MetricKind,
+        theme: &ThemePalette,
+    ) -> Hsla {
+        match page {
+            ActivePage::Processes => theme.cpu_blue,
+            ActivePage::Performance => match perf_metric {
+                MetricKind::Cpu => theme.cpu_blue,
+                MetricKind::Memory => theme.mem_violet,
+                MetricKind::Gpu => theme.gpu_emerald,
+                MetricKind::Disk => theme.disk_amber,
+                MetricKind::Network => theme.net_cyan,
+            },
+            ActivePage::Services => theme.gpu_emerald,
+            ActivePage::Diagnostics => theme.net_cyan,
+            ActivePage::SystemInfo | ActivePage::Apps | ActivePage::Settings => theme.accent,
+        }
+    }
+
     /// 48px macOS 27 (Golden Gate) Unified Toolbar:
     /// - Left (`flex_1`): Brand & contextual floating-sidebar toggle glass cluster + drag zone
     /// - Center (`flex_shrink_0`): Spring-animated `TabBar::segmented()` 6-module primary switcher
@@ -468,16 +496,21 @@ impl WorkspaceView {
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let (active_page, lang, dark_mode, sidebar_collapsed, update_status) = {
+        let (active_page, perf_metric, lang, dark_mode, sidebar_collapsed, update_status) = {
             let state = self.telemetry.read(cx);
             (
                 state.active_page,
+                state.performance_metric,
                 state.resolved_language,
                 state.dark_mode,
                 state.secondary_sidebar_collapsed,
                 state.update_status.clone(),
             )
         };
+
+        let module_signal = Self::active_module_signal_color(active_page, perf_metric, theme);
+        let ambient_tint = module_signal.opacity(if theme.is_dark { 0.19 } else { 0.16 });
+        let ambient_fade = module_signal.opacity(0.0);
 
         let has_sidebar = page_has_secondary_sidebar(active_page);
         let page_searchable = matches!(
@@ -543,9 +576,15 @@ impl WorkspaceView {
             let active_toggle = !sidebar_collapsed;
             let mut toggle_btn = div()
                 .id("topbar-toggle-secondary-sidebar")
-                .w(px(24.0))
+                .w(px(26.0))
                 .h(px(24.0))
                 .rounded(px(SHAPE_SM))
+                .border_1()
+                .border_color(if active_toggle {
+                    theme.glass_outer_edge
+                } else {
+                    theme.transparent
+                })
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -556,7 +595,13 @@ impl WorkspaceView {
                 } else {
                     theme.text_muted
                 })
-                .hover(move |s| s.bg(hover_bg).text_color(text_primary))
+                .hover(move |s| {
+                    if active_toggle {
+                        s
+                    } else {
+                        s.bg(hover_bg).text_color(text_primary)
+                    }
+                })
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.telemetry
                         .update(cx, |s, cx| s.toggle_secondary_sidebar(cx));
@@ -568,6 +613,9 @@ impl WorkspaceView {
                 });
             if active_toggle {
                 toggle_btn = toggle_btn.bg(glass_slider_bg(theme));
+                if !theme.is_dark {
+                    toggle_btn = toggle_btn.shadow_xs();
+                }
             }
             brand_cluster = brand_cluster
                 .child(div().w(px(1.0)).h(px(14.0)).bg(theme.border_subtle))
@@ -605,6 +653,7 @@ impl WorkspaceView {
         let telemetry_for_tabs = self.telemetry.clone();
         let mut tab_bar = TabBar::new("coolview-primary-segmented-nav")
             .segmented()
+            .h(px(32.0))
             .bg(theme.glass_cluster_bg)
             .rounded(px(SHAPE_MD))
             .border_1()
@@ -661,11 +710,26 @@ impl WorkspaceView {
         }
 
         let center_zone = div()
+            .relative()
+            .h(px(32.0))
+            .rounded(px(SHAPE_MD))
+            .overflow_hidden()
+            .shadow_xs()
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_center()
-            .child(tab_bar);
+            .child(tab_bar)
+            .child(
+                // 1px top specular highlight matching glass_cluster
+                div()
+                    .absolute()
+                    .top_0()
+                    .left(px(8.0))
+                    .right(px(8.0))
+                    .h(px(1.0))
+                    .bg(theme.glass_specular_rim),
+            );
 
         // Right: Draggable Spacer + Contextual Search + Utility Glass Cluster + Update Pill + CSD
         let settings_active = active_page == ActivePage::Settings;
@@ -674,6 +738,12 @@ impl WorkspaceView {
             .w(px(26.0))
             .h(px(24.0))
             .rounded(px(SHAPE_SM))
+            .border_1()
+            .border_color(if settings_active {
+                theme.glass_outer_edge
+            } else {
+                theme.transparent
+            })
             .cursor_pointer()
             .flex()
             .items_center()
@@ -882,8 +952,10 @@ impl WorkspaceView {
                 let border_strong = theme.border_strong;
                 let surface_high = theme.surface_high;
                 let focused_bg = theme.stage_bg;
-                let mut search_box = div()
+                div()
                     .id("stage-search-pill")
+                    .relative()
+                    .overflow_hidden()
                     .h(px(32.0))
                     .w(px(search_w))
                     .px(px(9.0))
@@ -899,6 +971,7 @@ impl WorkspaceView {
                     } else {
                         theme.glass_outer_edge
                     })
+                    .shadow_xs()
                     .hover(move |s| {
                         if search_focused {
                             s
@@ -919,6 +992,15 @@ impl WorkspaceView {
                             .read(cx)
                             .focus_handle(cx)
                             .focus(window, cx);
+                    }))
+                    .children((!search_focused).then(|| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .left(px(8.0))
+                            .right(px(8.0))
+                            .h(px(1.0))
+                            .bg(theme.glass_specular_rim)
                     }))
                     .child(
                         div()
@@ -969,11 +1051,7 @@ impl WorkspaceView {
                     .children(
                         (!has_query && !search_focused && vw >= 1220.0)
                             .then(|| Self::render_kbd_chip("/", theme.surface_container, theme)),
-                    );
-                if search_focused && !theme.is_dark {
-                    search_box = search_box.shadow_xs();
-                }
-                search_box
+                    )
             }))
             .children({
                 let pill_meta = match &update_status {
@@ -1060,7 +1138,10 @@ impl WorkspaceView {
             .child(utility_cluster)
             .child(csd_cluster);
 
+        let ambient_width = (vw * 0.34).clamp(200.0, 380.0);
+
         div()
+            .relative()
             .w_full()
             .h(px(48.0))
             .px(px(10.0))
@@ -1071,6 +1152,37 @@ impl WorkspaceView {
             .items_center()
             .justify_between()
             .gap(px(8.0))
+            .child(
+                // Whisper-soft macOS 27 contextual ambient top-edge reflection line
+                // tinted to the active module's signal color (feathered to zero, zero neon glow).
+                div()
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .right_0()
+                    .h(px(1.5))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .w(px(ambient_width))
+                            .h_full()
+                            .flex()
+                            .flex_row()
+                            .child(div().flex_1().h_full().bg(linear_gradient(
+                                90.0,
+                                linear_color_stop(ambient_fade, 0.0),
+                                linear_color_stop(ambient_tint, 1.0),
+                            )))
+                            .child(div().flex_1().h_full().bg(linear_gradient(
+                                90.0,
+                                linear_color_stop(ambient_tint, 0.0),
+                                linear_color_stop(ambient_fade, 1.0),
+                            ))),
+                    ),
+            )
             .child(left_zone)
             .child(center_zone)
             .child(right_zone)
@@ -1096,6 +1208,20 @@ impl Render for WorkspaceView {
             self.search_input.update(cx, |input, cx| {
                 input.set_placeholder(next_placeholder, window, cx);
             });
+        }
+
+        if active_page != self.last_active_page {
+            let prev_idx = PRIMARY_PAGES
+                .iter()
+                .position(|&p| p == self.last_active_page);
+            let next_idx = PRIMARY_PAGES.iter().position(|&p| p == active_page);
+            self.page_slide_dir = match (prev_idx, next_idx) {
+                (Some(a), Some(b)) if b > a => 1.0,
+                (Some(a), Some(b)) if b < a => -1.0,
+                _ => 0.0,
+            };
+            self.last_active_page = active_page;
+            self.page_transition_epoch = self.page_transition_epoch.wrapping_add(1);
         }
 
         let theme = ThemePalette::from_dark(dark_mode);
@@ -1137,6 +1263,39 @@ impl Render for WorkspaceView {
                 .into_any_element(),
         };
 
+        let transition_epoch = self.page_transition_epoch;
+        let slide_dir = self.page_slide_dir;
+        let animated_body = if transition_epoch == 0 {
+            div()
+                .size_full()
+                .flex()
+                .child(workspace_body)
+                .into_any_element()
+        } else {
+            div()
+                .size_full()
+                .relative()
+                .flex()
+                .child(workspace_body)
+                .with_animation(
+                    ("workspace-page-transition", transition_epoch),
+                    Animation::new(Duration::from_millis(160)),
+                    move |el, delta| {
+                        let ease = cubic_ease_out(delta);
+                        let offset_x = slide_dir * (1.0 - ease) * 10.0;
+                        let offset_y = if slide_dir == 0.0 {
+                            (1.0 - ease) * 5.0
+                        } else {
+                            0.0
+                        };
+                        el.left(px(offset_x))
+                            .top(px(offset_y))
+                            .opacity(0.72 + 0.28 * ease)
+                    },
+                )
+                .into_any_element()
+        };
+
         let is_windowed = radii.top_left > px(0.0)
             || radii.top_right > px(0.0)
             || radii.bottom_left > px(0.0)
@@ -1164,11 +1323,12 @@ impl Render for WorkspaceView {
                     .flex_1()
                     .min_h_0()
                     .w_full()
+                    .overflow_hidden()
                     .px(px(7.0))
                     .pb(px(7.0))
                     .flex()
                     .flex_row()
-                    .child(workspace_body),
+                    .child(animated_body),
             );
         if is_windowed {
             root = root.border_1().border_color(theme.glass_outer_edge);

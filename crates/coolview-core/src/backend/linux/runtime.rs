@@ -1343,6 +1343,11 @@ struct ResolvedCpuTopology {
 fn read_cpu_topology() -> ResolvedCpuTopology {
     let cpuinfo = fs::read_to_string("/proc/cpuinfo").unwrap_or_default();
     let (mut model, cpuinfo_physical, cpuinfo_logical) = parse_proc_cpuinfo_topology(&cpuinfo);
+    if model.is_empty()
+        && let Some(fallback) = query_lscpu_model_name().or_else(read_device_tree_model)
+    {
+        model = fallback;
+    }
     let cpu_root = Path::new("/sys/devices/system/cpu");
     let smt_active = read_sysfs_smt_active(cpu_root);
 
@@ -1705,6 +1710,47 @@ fn query_lscpu_topology() -> Option<(usize, usize, Vec<CpuPhysicalCoreMap>, Vec<
         }
     }
     None
+}
+
+fn parse_lscpu_model_name(output: &str) -> Option<String> {
+    let mut names: Vec<String> = Vec::new();
+    for line in output.lines() {
+        if let Some((key, val)) = line.split_once(':')
+            && key.trim().eq_ignore_ascii_case("model name")
+        {
+            let trimmed = val.trim();
+            if !trimmed.is_empty()
+                && trimmed != "-"
+                && !names.iter().any(|existing| existing == trimmed)
+            {
+                names.push(trimmed.to_string());
+            }
+        }
+    }
+    if names.is_empty() {
+        None
+    } else {
+        Some(names.join(" / "))
+    }
+}
+
+fn query_lscpu_model_name() -> Option<String> {
+    let out = Command::new("lscpu").env("LC_ALL", "C").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    parse_lscpu_model_name(&stdout)
+}
+
+fn read_device_tree_model() -> Option<String> {
+    let raw = fs::read_to_string("/proc/device-tree/model").ok()?;
+    let trimmed = raw.trim_matches(|c: char| c == '\0' || c.is_whitespace());
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
+    }
 }
 
 fn synthesize_physical_core_map(physical: usize, logical: usize) -> Vec<CpuPhysicalCoreMap> {
@@ -2118,6 +2164,8 @@ fn read_sysfs_cpu_topology_detailed(cpu_root: &Path) -> Option<SysfsCpuTopology>
 /// multi-CCD AMD CPUs can repeat `core id` across CCDs inside the same `physical id`.
 fn parse_proc_cpuinfo_topology(content: &str) -> (String, usize, usize) {
     let mut model = String::new();
+    let mut board_model = String::new();
+    let mut hardware = String::new();
     let mut logical = 0_usize;
     let mut physical_ids: HashSet<(String, String)> = HashSet::new();
     let mut socket_cpu_cores: HashMap<String, usize> = HashMap::new();
@@ -2167,7 +2215,11 @@ fn parse_proc_cpuinfo_topology(content: &str) -> (String, usize, usize) {
             let val = v.trim();
             match key {
                 "processor" => logical += 1,
-                "model name" if model.is_empty() => model = val.to_string(),
+                "model name" if model.is_empty() && !val.is_empty() => model = val.to_string(),
+                "Model" if board_model.is_empty() && !val.is_empty() => {
+                    board_model = val.to_string()
+                }
+                "Hardware" if hardware.is_empty() && !val.is_empty() => hardware = val.to_string(),
                 "physical id" => cur_phys = val.to_string(),
                 "core id" => cur_core = val.to_string(),
                 "cpu cores" => {
@@ -2186,6 +2238,14 @@ fn parse_proc_cpuinfo_topology(content: &str) -> (String, usize, usize) {
         &mut physical_ids,
         &mut socket_cpu_cores,
     );
+
+    if model.is_empty() {
+        if !board_model.is_empty() {
+            model = board_model;
+        } else if !hardware.is_empty() {
+            model = hardware;
+        }
+    }
 
     let sum_socket_cores: usize = socket_cpu_cores.values().sum();
     let physical = if sum_socket_cores > 0 {
@@ -2649,6 +2709,70 @@ mod tests {
         let (_, physical, logical) = parse_proc_cpuinfo_topology(&cpuinfo);
         assert_eq!(physical, 16);
         assert_eq!(logical, 16);
+    }
+
+    #[test]
+    fn cpuinfo_arm64_omitting_model_name_counts_cores_and_falls_back_cleanly() {
+        // Typical ARM64 Linux /proc/cpuinfo (e.g., AWS Graviton / Ubuntu 24.04 ARM64)
+        // omits `model name` and `Hardware` altogether.
+        let mut arm64_no_model = String::new();
+        for proc_id in 0..4_usize {
+            arm64_no_model.push_str(&format!(
+                "processor\t: {proc_id}\n\
+                 BogoMIPS\t: 50.00\n\
+                 Features\t: fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics\n\
+                 CPU implementer\t: 0x41\n\
+                 CPU architecture: 8\n\
+                 CPU variant\t: 0x3\n\
+                 CPU part\t: 0xd0c\n\
+                 CPU revision\t: 1\n\n"
+            ));
+        }
+        let (model, physical, logical) = parse_proc_cpuinfo_topology(&arm64_no_model);
+        assert!(model.is_empty());
+        assert_eq!(physical, 4);
+        assert_eq!(logical, 4);
+
+        // SBC /proc/cpuinfo (e.g., Raspberry Pi / Orange Pi) provides `Hardware` / `Model`.
+        let arm64_sbc = format!(
+            "{arm64_no_model}Hardware\t: BCM2835\nModel\t\t: Raspberry Pi 5 Model B Rev 1.0\n"
+        );
+        let (sbc_model, sbc_phys, sbc_log) = parse_proc_cpuinfo_topology(&arm64_sbc);
+        assert_eq!(sbc_model, "Raspberry Pi 5 Model B Rev 1.0");
+        assert_eq!(sbc_phys, 4);
+        assert_eq!(sbc_log, 4);
+
+        let arm64_hw_only = format!("{arm64_no_model}Hardware\t: Rockchip RK3588\n");
+        let (hw_model, _, _) = parse_proc_cpuinfo_topology(&arm64_hw_only);
+        assert_eq!(hw_model, "Rockchip RK3588");
+    }
+
+    #[test]
+    fn lscpu_model_name_parser_handles_arm64_single_and_big_little() {
+        let single = "\
+Architecture:           aarch64
+  CPU op-mode(s):       32-bit, 64-bit
+  Model name:           Neoverse-N1
+    Vendor ID:          ARM
+";
+        assert_eq!(
+            parse_lscpu_model_name(single).as_deref(),
+            Some("Neoverse-N1")
+        );
+
+        let big_little = "\
+Architecture:           aarch64
+  Model name:           Cortex-A55
+  Model name:           Cortex-A76
+  Model name:           Cortex-A76
+";
+        assert_eq!(
+            parse_lscpu_model_name(big_little).as_deref(),
+            Some("Cortex-A55 / Cortex-A76")
+        );
+
+        let placeholder = "Architecture: aarch64\nModel name: -\n";
+        assert_eq!(parse_lscpu_model_name(placeholder), None);
     }
 
     #[test]

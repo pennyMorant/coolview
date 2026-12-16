@@ -12,8 +12,8 @@ use crate::theme::{
     SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
 };
 use crate::widgets::macos_chrome::{
-    content_stage_sheet, floating_glass_sidebar, glass_slider_bg, sidebar_nav_row,
-    sidebar_section_title,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_slider_bg,
+    sidebar_nav_row, sidebar_section_title, subpage_transition,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,6 +33,8 @@ enum ServiceUnitFilter {
 pub struct ServicesView {
     telemetry: TelemetryEntity,
     active_tab: ServicesTab,
+    last_active_tab: ServicesTab,
+    subpage_epoch: u64,
     unit_filter: ServiceUnitFilter,
     search_query: String,
     selected_log_unit: Option<(String, ServiceScope)>,
@@ -44,6 +46,8 @@ impl ServicesView {
         Self {
             telemetry,
             active_tab: ServicesTab::SystemdUnits,
+            last_active_tab: ServicesTab::SystemdUnits,
+            subpage_epoch: 0,
             unit_filter: ServiceUnitFilter::All,
             search_query: String::new(),
             selected_log_unit: None,
@@ -89,13 +93,14 @@ impl ServicesView {
             UiDensity::Spacious => 22.0,
         };
         let hover_border = theme.border_strong;
+        let icon_border = icon_fg.opacity(if theme.is_dark { 0.24 } else { 0.18 });
         let card = div()
             .relative()
             .overflow_hidden()
             .flex_1()
             .min_w_0()
             .p(px(density.card_pad()))
-            .pb(px(density.card_pad() + 2.0))
+            .pb(px(density.card_pad() + 3.0))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .border_1()
@@ -104,10 +109,10 @@ impl ServicesView {
             .flex()
             .flex_col()
             .justify_between()
-            .gap(px(8.0))
+            .gap(px(6.5))
             .child(
                 div()
-                    .h(px(20.0))
+                    .h(px(22.0))
                     .flex()
                     .flex_row()
                     .items_center()
@@ -117,7 +122,7 @@ impl ServicesView {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .text_size(px(12.0))
+                            .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_muted)
                             .truncate()
@@ -125,10 +130,12 @@ impl ServicesView {
                     )
                     .child(
                         div()
-                            .w(px(20.0))
-                            .h(px(20.0))
+                            .w(px(22.0))
+                            .h(px(22.0))
                             .rounded(px(SHAPE_SM))
                             .bg(icon_bg)
+                            .border_1()
+                            .border_color(icon_border)
                             .flex()
                             .items_center()
                             .justify_center()
@@ -142,7 +149,7 @@ impl ServicesView {
                 div()
                     .font_family(mono_font_family())
                     .text_size(px(value_size))
-                    .line_height(px(value_size))
+                    .line_height(px(value_size * 1.05))
                     .font_weight(FontWeight::BOLD)
                     .text_color(value_color)
                     .truncate()
@@ -154,9 +161,9 @@ impl ServicesView {
                     .left(px(12.0))
                     .right(px(12.0))
                     .bottom(px(0.0))
-                    .h(px(2.0))
-                    .rounded(px(SHAPE_XS))
-                    .bg(accent_color),
+                    .h(px(2.5))
+                    .rounded_t(px(2.0))
+                    .bg(accent_color.opacity(0.85)),
             );
         if theme.is_dark {
             card
@@ -448,14 +455,21 @@ impl ServicesView {
         let btn_hover_bg = theme.surface_high;
         let btn_hover_border = theme.border_strong;
         let btn_hover_fg = theme.text_primary;
+        let close_hover_bg = theme
+            .danger
+            .opacity(if theme.is_dark { 0.20 } else { 0.12 });
+        let close_hover_border = theme
+            .danger
+            .opacity(if theme.is_dark { 0.38 } else { 0.30 });
+        let close_hover_fg = theme.danger;
 
         let mut drawer = div()
             .flex_shrink_0()
-            .max_h(px(230.0))
+            .max_h(px(240.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.surface_lowest)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(theme.border_strong)
             .overflow_hidden()
             .flex()
             .flex_col()
@@ -463,7 +477,8 @@ impl ServicesView {
                 div()
                     .flex_shrink_0()
                     .px(px(12.0))
-                    .py(px(8.0))
+                    .py(px(7.5))
+                    .bg(theme.surface_container)
                     .border_b_1()
                     .border_color(theme.border_subtle)
                     .flex()
@@ -477,22 +492,17 @@ impl ServicesView {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(6.0))
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .text_size(px(13.0))
-                                    .text_color(theme.accent)
-                                    .child(IconName::Terminal),
-                            )
+                            .gap(px(7.0))
+                            .child(Self::render_header_badge(
+                                IconName::Terminal,
+                                theme.accent,
+                                theme.primary_container,
+                            ))
                             .child(
                                 div()
                                     .min_w_0()
                                     .font_family(mono_font)
-                                    .text_size(px(12.5))
+                                    .text_size(px(12.0))
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
@@ -501,18 +511,36 @@ impl ServicesView {
                             .child(
                                 div()
                                     .flex_shrink_0()
+                                    .h(px(19.0))
                                     .px(px(6.0))
-                                    .py(px(1.5))
                                     .rounded(px(SHAPE_XS))
-                                    .bg(theme.surface_container)
+                                    .bg(theme.surface_lowest)
                                     .border_1()
                                     .border_color(theme.border_subtle)
+                                    .flex()
+                                    .items_center()
                                     .font_family(mono_font)
                                     .text_size(px(10.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_muted)
                                     .whitespace_nowrap()
                                     .child(scope_label),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .h(px(19.0))
+                                    .px(px(6.0))
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(theme.primary_container)
+                                    .flex()
+                                    .items_center()
+                                    .font_family(mono_font)
+                                    .text_size(px(10.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.on_primary_container)
+                                    .whitespace_nowrap()
+                                    .child("journalctl"),
                             ),
                     )
                     .child(
@@ -528,14 +556,14 @@ impl ServicesView {
                                     .h(px(24.0))
                                     .px(px(8.0))
                                     .rounded(px(SHAPE_SM))
-                                    .bg(theme.surface_container)
+                                    .bg(theme.surface_lowest)
                                     .border_1()
                                     .border_color(theme.border_subtle)
                                     .cursor_pointer()
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap(px(4.0))
+                                    .gap(px(4.5))
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_secondary)
@@ -562,7 +590,7 @@ impl ServicesView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(11.0))
+                                            .text_size(px(11.5))
                                             .child(IconName::RefreshCw),
                                     )
                                     .child(t(lang, "刷新", "Refresh")),
@@ -573,14 +601,14 @@ impl ServicesView {
                                     .h(px(24.0))
                                     .px(px(8.0))
                                     .rounded(px(SHAPE_SM))
-                                    .bg(theme.surface_container)
+                                    .bg(theme.surface_lowest)
                                     .border_1()
                                     .border_color(theme.border_subtle)
                                     .cursor_pointer()
                                     .flex()
                                     .flex_row()
                                     .items_center()
-                                    .gap(px(4.0))
+                                    .gap(px(4.5))
                                     .text_size(px(11.5))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_secondary)
@@ -600,7 +628,7 @@ impl ServicesView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(11.0))
+                                            .text_size(px(11.5))
                                             .child(IconName::Copy),
                                     )
                                     .child(t(lang, "复制", "Copy")),
@@ -611,7 +639,7 @@ impl ServicesView {
                                     .h(px(24.0))
                                     .px(px(8.0))
                                     .rounded(px(SHAPE_SM))
-                                    .bg(theme.surface_container)
+                                    .bg(theme.surface_lowest)
                                     .border_1()
                                     .border_color(theme.border_subtle)
                                     .cursor_pointer()
@@ -624,9 +652,9 @@ impl ServicesView {
                                     .text_color(theme.text_secondary)
                                     .whitespace_nowrap()
                                     .hover(move |s| {
-                                        s.bg(btn_hover_bg)
-                                            .border_color(btn_hover_border)
-                                            .text_color(btn_hover_fg)
+                                        s.bg(close_hover_bg)
+                                            .border_color(close_hover_border)
+                                            .text_color(close_hover_fg)
                                     })
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.selected_log_unit = None;
@@ -638,7 +666,7 @@ impl ServicesView {
                                             .flex()
                                             .items_center()
                                             .justify_center()
-                                            .text_size(px(11.0))
+                                            .text_size(px(11.5))
                                             .child(IconName::X),
                                     )
                                     .child(t(lang, "关闭", "Close")),
@@ -651,11 +679,11 @@ impl ServicesView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(12.0))
+                    .px(px(14.0))
                     .py(px(10.0))
                     .font_family(mono_font)
                     .text_size(px(11.5))
-                    .line_height(gpui_kit::relative(1.45))
+                    .line_height(gpui_kit::relative(1.55))
                     .text_color(if has_logs {
                         theme.text_secondary
                     } else {
@@ -980,7 +1008,7 @@ impl ServicesView {
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
+                        .gap(px(6.5))
                         .min_w_0()
                         .child(
                             div()
@@ -990,12 +1018,13 @@ impl ServicesView {
                                 .flex()
                                 .items_center()
                                 .justify_center()
-                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(status_fg)),
+                                .child(div().w(px(6.5)).h(px(6.5)).rounded_full().bg(status_fg)),
                         )
                         .child(
                             div()
                                 .min_w_0()
-                                .text_size(px(13.0))
+                                .font_family(mono_font)
+                                .text_size(px(12.5))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(unit_name_color)
                                 .truncate()
@@ -1004,14 +1033,16 @@ impl ServicesView {
                         .child(
                             div()
                                 .flex_shrink_0()
-                                .px(px(6.0))
-                                .py(px(1.5))
+                                .h(px(18.0))
+                                .px(px(5.5))
                                 .rounded(px(SHAPE_XS))
                                 .bg(theme.surface_container)
                                 .border_1()
                                 .border_color(theme.border_subtle)
+                                .flex()
+                                .items_center()
                                 .font_family(mono_font)
-                                .text_size(px(11.0))
+                                .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_muted)
                                 .whitespace_nowrap()
@@ -1022,14 +1053,16 @@ impl ServicesView {
                         title_row = title_row.child(
                             div()
                                 .flex_shrink_0()
-                                .px(px(6.0))
-                                .py(px(1.5))
+                                .h(px(18.0))
+                                .px(px(5.5))
                                 .rounded(px(SHAPE_XS))
                                 .bg(theme.surface_container)
                                 .border_1()
                                 .border_color(theme.border_subtle)
+                                .flex()
+                                .items_center()
                                 .font_family(mono_font)
-                                .text_size(px(11.0))
+                                .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
                                 .whitespace_nowrap()
@@ -1041,14 +1074,16 @@ impl ServicesView {
                         title_row = title_row.child(
                             div()
                                 .flex_shrink_0()
-                                .px(px(6.0))
-                                .py(px(1.5))
+                                .h(px(18.0))
+                                .px(px(5.5))
                                 .rounded(px(SHAPE_XS))
                                 .bg(theme.surface_container)
                                 .border_1()
                                 .border_color(theme.border_subtle)
+                                .flex()
+                                .items_center()
                                 .font_family(mono_font)
-                                .text_size(px(11.0))
+                                .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
                                 .whitespace_nowrap()
@@ -1056,7 +1091,18 @@ impl ServicesView {
                         );
                     }
 
-                    div()
+                    let selected_row_bg =
+                        theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.10 } else { 0.065 });
+                    let selected_row_border =
+                        theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.34 } else { 0.26 });
+
+                    let mut row = div()
+                        .relative()
+                        .overflow_hidden()
                         .min_h(px(48.0))
                         .flex_shrink_0()
                         .flex()
@@ -1067,252 +1113,287 @@ impl ServicesView {
                         .py(px(7.0))
                         .rounded(px(SHAPE_SM))
                         .border_1()
-                        .border_color(transparent)
-                        .hover(move |s| s.bg(hover_bg).border_color(hover_border))
-                        .gap(px(10.0))
-                        .child(
+                        .border_color(if is_log_selected {
+                            selected_row_border
+                        } else {
+                            transparent
+                        })
+                        .gap(px(10.0));
+
+                    if is_log_selected {
+                        row = row.bg(selected_row_bg).child(
                             div()
-                                .flex_1()
-                                .min_w_0()
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.0))
-                                .child(title_row)
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .pl(px(14.0))
-                                        .text_size(px(12.0))
-                                        .text_color(theme.text_muted)
-                                        .truncate()
-                                        .child(SharedString::from(unit.description)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(128.0))
-                                .flex_shrink_0()
-                                .flex()
-                                .justify_end()
-                                .child(
-                                    div()
-                                        .min_w_0()
-                                        .max_w_full()
-                                        .px(px(7.0))
-                                        .py(px(2.0))
-                                        .rounded(px(SHAPE_XS))
-                                        .bg(status_bg)
-                                        .border_1()
-                                        .border_color(status_border)
-                                        .font_family(mono_font)
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(status_fg)
-                                        .truncate()
-                                        .child(format!(
-                                            "{} ({})",
-                                            unit.active_state, unit.sub_state
-                                        )),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(actions_col_w))
-                                .flex_shrink_0()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_end()
-                                .gap(px(5.0))
-                                .child(
-                                    div()
-                                        .id(("svc-start", idx))
-                                        .h(px(26.0))
-                                        .px(px(9.0))
-                                        .rounded(px(SHAPE_SM))
-                                        .bg(start_bg)
-                                        .border_1()
-                                        .border_color(start_bd)
-                                        .cursor_pointer()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(4.0))
-                                        .text_size(px(11.5))
-                                        .font_weight(if !is_active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::MEDIUM
-                                        })
-                                        .text_color(start_fg)
-                                        .whitespace_nowrap()
-                                        .hover(move |s| {
-                                            s.bg(start_hover_bg)
-                                                .border_color(start_hover_border)
-                                                .text_color(start_hover_fg)
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.telemetry.update(cx, |s, cx| {
-                                                s.control_service(
-                                                    &unit_name_start,
-                                                    scope,
-                                                    ServiceAction::Start,
-                                                    cx,
-                                                );
-                                            });
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(11.0))
-                                                .child(IconName::Play),
-                                        )
-                                        .child(t(lang, "启动", "Start")),
-                                )
-                                .child(
-                                    div()
-                                        .id(("svc-restart", idx))
-                                        .h(px(26.0))
-                                        .px(px(9.0))
-                                        .rounded(px(SHAPE_SM))
-                                        .bg(restart_bg)
-                                        .border_1()
-                                        .border_color(restart_bd)
-                                        .cursor_pointer()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(4.0))
-                                        .text_size(px(11.5))
-                                        .font_weight(if is_active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::MEDIUM
-                                        })
-                                        .text_color(restart_fg)
-                                        .whitespace_nowrap()
-                                        .hover(move |s| {
-                                            s.bg(restart_hover_bg)
-                                                .border_color(restart_hover_border)
-                                                .text_color(restart_hover_fg)
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.telemetry.update(cx, |s, cx| {
-                                                s.control_service(
-                                                    &unit_name_restart,
-                                                    scope,
-                                                    ServiceAction::Restart,
-                                                    cx,
-                                                );
-                                            });
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(11.0))
-                                                .child(IconName::RefreshCw),
-                                        )
-                                        .child(t(lang, "重启", "Restart")),
-                                )
-                                .child(
-                                    div()
-                                        .id(("svc-stop", idx))
-                                        .h(px(26.0))
-                                        .px(px(9.0))
-                                        .rounded(px(SHAPE_SM))
-                                        .bg(stop_bg)
-                                        .border_1()
-                                        .border_color(stop_bd)
-                                        .cursor_pointer()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(4.0))
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(stop_fg)
-                                        .whitespace_nowrap()
-                                        .hover(move |s| {
-                                            s.bg(stop_hover_bg)
-                                                .border_color(stop_hover_border)
-                                                .text_color(stop_hover_fg)
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.telemetry.update(cx, |s, cx| {
-                                                s.control_service(
-                                                    &unit_name_stop,
-                                                    scope,
-                                                    ServiceAction::Stop,
-                                                    cx,
-                                                );
-                                            });
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(11.0))
-                                                .child(IconName::Pause),
-                                        )
-                                        .child(t(lang, "停止", "Stop")),
-                                )
-                                .child(
-                                    div()
-                                        .id(("svc-logs", idx))
-                                        .h(px(26.0))
-                                        .px(px(9.0))
-                                        .rounded(px(SHAPE_SM))
-                                        .bg(logs_bg)
-                                        .border_1()
-                                        .border_color(logs_bd)
-                                        .cursor_pointer()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(4.0))
-                                        .text_size(px(11.5))
-                                        .font_weight(if is_log_selected {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::MEDIUM
-                                        })
-                                        .text_color(logs_fg)
-                                        .whitespace_nowrap()
-                                        .hover(move |s| {
-                                            s.bg(logs_hover_bg)
-                                                .border_color(logs_hover_border)
-                                                .text_color(logs_hover_fg)
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            let text = match this
-                                                .telemetry
-                                                .read(cx)
-                                                .read_service_logs(&unit_name_logs, scope, 80)
-                                            {
-                                                Ok(logs) => logs,
-                                                Err(err) => err,
-                                            };
-                                            this.selected_log_unit =
-                                                Some((unit_name_logs.clone(), scope));
-                                            this.service_log_text = text;
-                                            cx.notify();
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(11.0))
-                                                .child(IconName::Terminal),
-                                        )
-                                        .child(t(lang, "日志", "Logs")),
-                                ),
-                        )
+                                .absolute()
+                                .left_0()
+                                .top(px(6.0))
+                                .bottom(px(6.0))
+                                .w(px(2.5))
+                                .rounded_r(px(2.0))
+                                .bg(theme.accent),
+                        );
+                    } else {
+                        row = row.hover(move |s| s.bg(hover_bg).border_color(hover_border));
+                    }
+
+                    row.child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.5))
+                            .child(title_row)
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .pl(px(14.5))
+                                    .text_size(px(11.5))
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(SharedString::from(unit.description)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(128.0))
+                            .flex_shrink_0()
+                            .flex()
+                            .justify_end()
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .max_w_full()
+                                    .h(px(21.0))
+                                    .px(px(7.0))
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(status_bg)
+                                    .border_1()
+                                    .border_color(status_border)
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(5.0))
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .w(px(5.5))
+                                            .h(px(5.5))
+                                            .rounded_full()
+                                            .bg(status_fg),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .font_family(mono_font)
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(status_fg)
+                                            .truncate()
+                                            .child(format!(
+                                                "{} ({})",
+                                                unit.active_state, unit.sub_state
+                                            )),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(actions_col_w))
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(5.0))
+                            .child(
+                                div()
+                                    .id(("svc-start", idx))
+                                    .h(px(26.0))
+                                    .px(px(9.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(start_bg)
+                                    .border_1()
+                                    .border_color(start_bd)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(11.5))
+                                    .font_weight(if !is_active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(start_fg)
+                                    .whitespace_nowrap()
+                                    .hover(move |s| {
+                                        s.bg(start_hover_bg)
+                                            .border_color(start_hover_border)
+                                            .text_color(start_hover_fg)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.control_service(
+                                                &unit_name_start,
+                                                scope,
+                                                ServiceAction::Start,
+                                                cx,
+                                            );
+                                        });
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .child(IconName::Play),
+                                    )
+                                    .child(t(lang, "启动", "Start")),
+                            )
+                            .child(
+                                div()
+                                    .id(("svc-restart", idx))
+                                    .h(px(26.0))
+                                    .px(px(9.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(restart_bg)
+                                    .border_1()
+                                    .border_color(restart_bd)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(11.5))
+                                    .font_weight(if is_active {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(restart_fg)
+                                    .whitespace_nowrap()
+                                    .hover(move |s| {
+                                        s.bg(restart_hover_bg)
+                                            .border_color(restart_hover_border)
+                                            .text_color(restart_hover_fg)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.control_service(
+                                                &unit_name_restart,
+                                                scope,
+                                                ServiceAction::Restart,
+                                                cx,
+                                            );
+                                        });
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .child(IconName::RefreshCw),
+                                    )
+                                    .child(t(lang, "重启", "Restart")),
+                            )
+                            .child(
+                                div()
+                                    .id(("svc-stop", idx))
+                                    .h(px(26.0))
+                                    .px(px(9.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(stop_bg)
+                                    .border_1()
+                                    .border_color(stop_bd)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(stop_fg)
+                                    .whitespace_nowrap()
+                                    .hover(move |s| {
+                                        s.bg(stop_hover_bg)
+                                            .border_color(stop_hover_border)
+                                            .text_color(stop_hover_fg)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.control_service(
+                                                &unit_name_stop,
+                                                scope,
+                                                ServiceAction::Stop,
+                                                cx,
+                                            );
+                                        });
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .child(IconName::Pause),
+                                    )
+                                    .child(t(lang, "停止", "Stop")),
+                            )
+                            .child(
+                                div()
+                                    .id(("svc-logs", idx))
+                                    .h(px(26.0))
+                                    .px(px(9.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(logs_bg)
+                                    .border_1()
+                                    .border_color(logs_bd)
+                                    .cursor_pointer()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.0))
+                                    .text_size(px(11.5))
+                                    .font_weight(if is_log_selected {
+                                        FontWeight::SEMIBOLD
+                                    } else {
+                                        FontWeight::MEDIUM
+                                    })
+                                    .text_color(logs_fg)
+                                    .whitespace_nowrap()
+                                    .hover(move |s| {
+                                        s.bg(logs_hover_bg)
+                                            .border_color(logs_hover_border)
+                                            .text_color(logs_hover_fg)
+                                    })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let text = match this.telemetry.read(cx).read_service_logs(
+                                            &unit_name_logs,
+                                            scope,
+                                            80,
+                                        ) {
+                                            Ok(logs) => logs,
+                                            Err(err) => err,
+                                        };
+                                        this.selected_log_unit =
+                                            Some((unit_name_logs.clone(), scope));
+                                        this.service_log_text = text;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(11.0))
+                                            .child(IconName::Terminal),
+                                    )
+                                    .child(t(lang, "日志", "Logs")),
+                            ),
+                    )
                 }))
                 .into_any_element()
         };
@@ -1558,13 +1639,39 @@ impl ServicesView {
                 .children(startups.into_iter().enumerate().map(|(idx, entry)| {
                     let entry_clone = entry.clone();
                     let enabled = entry.enabled;
+                    let toggle_border = if enabled {
+                        theme
+                            .status_healthy
+                            .opacity(if theme.is_dark { 0.36 } else { 0.28 })
+                    } else {
+                        theme.border_subtle
+                    };
+                    let toggle_hover_bg = if enabled {
+                        theme
+                            .status_healthy
+                            .opacity(if theme.is_dark { 0.26 } else { 0.16 })
+                    } else {
+                        theme.surface_highest
+                    };
+                    let toggle_hover_border = if enabled {
+                        theme
+                            .status_healthy
+                            .opacity(if theme.is_dark { 0.56 } else { 0.44 })
+                    } else {
+                        theme.border_strong
+                    };
+                    let toggle_hover_fg = if enabled {
+                        theme.status_healthy
+                    } else {
+                        theme.text_primary
+                    };
                     let mut card = div()
                         .flex()
                         .flex_row()
                         .items_center()
                         .justify_between()
-                        .gap(px(10.0))
-                        .px(px(12.0))
+                        .gap(px(12.0))
+                        .px(px(13.0))
                         .py(px(10.0))
                         .rounded(px(SHAPE_MD))
                         .bg(card_bg)
@@ -1577,21 +1684,46 @@ impl ServicesView {
                                 .min_w_0()
                                 .flex()
                                 .flex_col()
-                                .gap(px(2.5))
+                                .gap(px(3.0))
                                 .child(
                                     div()
                                         .min_w_0()
-                                        .text_size(px(13.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .truncate()
-                                        .child(SharedString::from(entry.name)),
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(
+                                            div()
+                                                .flex_shrink_0()
+                                                .w(px(6.5))
+                                                .h(px(6.5))
+                                                .rounded_full()
+                                                .bg(if enabled {
+                                                    theme.status_healthy
+                                                } else {
+                                                    theme.border_strong
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if enabled {
+                                                    theme.text_primary
+                                                } else {
+                                                    theme.text_secondary
+                                                })
+                                                .truncate()
+                                                .child(SharedString::from(entry.name)),
+                                        ),
                                 )
                                 .child(
                                     div()
                                         .min_w_0()
+                                        .pl(px(13.5))
                                         .font_family(mono_font_family())
-                                        .text_size(px(11.5))
+                                        .text_size(px(11.0))
                                         .text_color(theme.text_muted)
                                         .truncate()
                                         .child(format!("{} · {}", entry.exec, entry.source_path)),
@@ -1601,8 +1733,8 @@ impl ServicesView {
                             div()
                                 .id(("autostart-toggle", idx))
                                 .flex_shrink_0()
-                                .h(px(26.0))
-                                .px(px(9.0))
+                                .h(px(27.0))
+                                .px(px(10.0))
                                 .rounded(px(SHAPE_SM))
                                 .bg(if enabled {
                                     theme.status_healthy_bg
@@ -1610,21 +1742,29 @@ impl ServicesView {
                                     theme.surface_high
                                 })
                                 .border_1()
-                                .border_color(theme.border_subtle)
+                                .border_color(toggle_border)
                                 .cursor_pointer()
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(5.5))
+                                .gap(px(6.0))
                                 .text_size(px(11.5))
-                                .font_weight(FontWeight::MEDIUM)
+                                .font_weight(if enabled {
+                                    FontWeight::SEMIBOLD
+                                } else {
+                                    FontWeight::MEDIUM
+                                })
                                 .text_color(if enabled {
                                     theme.status_healthy
                                 } else {
-                                    theme.text_muted
+                                    theme.text_secondary
                                 })
                                 .whitespace_nowrap()
-                                .hover(move |s| s.border_color(hover_border).bg(hover_bg))
+                                .hover(move |s| {
+                                    s.bg(toggle_hover_bg)
+                                        .border_color(toggle_hover_border)
+                                        .text_color(toggle_hover_fg)
+                                })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| {
                                         s.toggle_startup_entry(&entry_clone, !enabled, cx);
@@ -1733,201 +1873,157 @@ impl Render for ServicesView {
             &theme,
         );
 
+        if self.active_tab != self.last_active_tab {
+            self.last_active_tab = self.active_tab;
+            self.subpage_epoch = self.subpage_epoch.wrapping_add(1);
+        }
+
         let show_sidebar = vw >= 860.0 && !secondary_sidebar_collapsed;
 
-        if show_sidebar {
-            let neutral_badge = (theme.text_muted, theme.surface_high);
-            let active_badge = if active_units > 0 {
-                (theme.status_healthy, theme.status_healthy_bg)
-            } else {
-                neutral_badge
-            };
-            let failed_badge = if failed_count > 0 {
-                (theme.status_critical, theme.err_container)
-            } else {
-                neutral_badge
-            };
-
-            let sidebar_nav = div()
-                .id("svc-sidebar-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(
-                    div()
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .gap(px(3.0))
-                        .child(sidebar_section_title(
-                            t(lang, "服务与自启", "Services & Startup"),
-                            &theme,
-                        ))
-                        .child(
-                            sidebar_nav_row(
-                                "svc-nav-systemd",
-                                IconName::ServerCog,
-                                t(lang, "系统服务", "Systemd Units"),
-                                Some((total_units.to_string(), neutral_badge.0, neutral_badge.1)),
-                                active_tab == ServicesTab::SystemdUnits,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_tab = ServicesTab::SystemdUnits;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            sidebar_nav_row(
-                                "svc-nav-autostart",
-                                IconName::Zap,
-                                t(lang, "开机自启", "Autostart"),
-                                Some((
-                                    format!("{enabled_startups}/{total_startups}"),
-                                    neutral_badge.0,
-                                    neutral_badge.1,
-                                )),
-                                active_tab == ServicesTab::Autostart,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_tab = ServicesTab::Autostart;
-                                cx.notify();
-                            })),
-                        )
-                        .child(div().h(px(6.0)))
-                        .child(sidebar_section_title(
-                            t(lang, "单元状态筛选", "Unit Filter"),
-                            &theme,
-                        ))
-                        .child(
-                            sidebar_nav_row(
-                                "svc-filter-all",
-                                IconName::Layers,
-                                t(lang, "全部", "All"),
-                                Some((total_units.to_string(), neutral_badge.0, neutral_badge.1)),
-                                active_tab == ServicesTab::SystemdUnits
-                                    && unit_filter == ServiceUnitFilter::All,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.unit_filter = ServiceUnitFilter::All;
-                                this.active_tab = ServicesTab::SystemdUnits;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            sidebar_nav_row(
-                                "svc-filter-active",
-                                IconName::Play,
-                                t(lang, "运行中", "Active"),
-                                Some((active_units.to_string(), active_badge.0, active_badge.1)),
-                                active_tab == ServicesTab::SystemdUnits
-                                    && unit_filter == ServiceUnitFilter::Active,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.unit_filter = ServiceUnitFilter::Active;
-                                this.active_tab = ServicesTab::SystemdUnits;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            sidebar_nav_row(
-                                "svc-filter-failed",
-                                IconName::TriangleAlert,
-                                t(lang, "异常失败", "Failed"),
-                                Some((failed_count.to_string(), failed_badge.0, failed_badge.1)),
-                                active_tab == ServicesTab::SystemdUnits
-                                    && unit_filter == ServiceUnitFilter::Failed,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.unit_filter = ServiceUnitFilter::Failed;
-                                this.active_tab = ServicesTab::SystemdUnits;
-                                cx.notify();
-                            })),
-                        )
-                        .child(
-                            sidebar_nav_row(
-                                "svc-filter-user",
-                                IconName::Box,
-                                t(lang, "用户级", "User Only"),
-                                Some((user_units.to_string(), neutral_badge.0, neutral_badge.1)),
-                                active_tab == ServicesTab::SystemdUnits
-                                    && unit_filter == ServiceUnitFilter::UserOnly,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.unit_filter = ServiceUnitFilter::UserOnly;
-                                this.active_tab = ServicesTab::SystemdUnits;
-                                cx.notify();
-                            })),
-                        ),
-                );
-
-            let sidebar = floating_glass_sidebar(200.0, &theme)
-                .p(px(8.0))
-                .gap(px(8.0))
-                .child(sidebar_nav)
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .pt(px(8.0))
-                        .border_t_1()
-                        .border_color(theme.border_subtle)
-                        .child(self.render_refresh_button(lang, &theme, cx)),
-                );
-
-            let stage_body = match active_tab {
-                ServicesTab::SystemdUnits => {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(self.render_systemd_pane(
-                            filtered_units,
-                            true,
-                            false,
-                            true,
-                            lang,
-                            &theme,
-                            cx,
-                        ))
-                }
-                ServicesTab::Autostart => {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(self.render_autostart_studio(
-                            filtered_startups,
-                            failed_units,
-                            true,
-                            true,
-                            density,
-                            lang,
-                            &theme,
-                            cx,
-                        ))
-                }
-            };
-
-            let stage = content_stage_sheet(&theme)
-                .p(px(density.card_pad()))
-                .gap(px(density.section_gap()))
-                .child(kpi_row)
-                .child(stage_body);
-
-            div()
-                .size_full()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(sidebar)
-                .child(stage)
+        let neutral_badge = (theme.text_muted, theme.surface_high);
+        let active_badge = if active_units > 0 {
+            (theme.status_healthy, theme.status_healthy_bg)
         } else {
-            // Compact or collapsed secondary sidebar: full-width content stage with macOS 27 segmented controls
+            neutral_badge
+        };
+        let failed_badge = if failed_count > 0 {
+            (theme.status_critical, theme.err_container)
+        } else {
+            neutral_badge
+        };
+
+        let sidebar_nav = div()
+            .id("svc-sidebar-scroll")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
+                    .child(sidebar_section_title(
+                        t(lang, "服务与自启", "Services & Startup"),
+                        &theme,
+                    ))
+                    .child(
+                        sidebar_nav_row(
+                            "svc-nav-systemd",
+                            IconName::ServerCog,
+                            t(lang, "系统服务", "Systemd Units"),
+                            Some((total_units.to_string(), neutral_badge.0, neutral_badge.1)),
+                            active_tab == ServicesTab::SystemdUnits,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_tab = ServicesTab::SystemdUnits;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        sidebar_nav_row(
+                            "svc-nav-autostart",
+                            IconName::Zap,
+                            t(lang, "开机自启", "Autostart"),
+                            Some((
+                                format!("{enabled_startups}/{total_startups}"),
+                                neutral_badge.0,
+                                neutral_badge.1,
+                            )),
+                            active_tab == ServicesTab::Autostart,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_tab = ServicesTab::Autostart;
+                            cx.notify();
+                        })),
+                    )
+                    .child(div().h(px(6.0)))
+                    .child(sidebar_section_title(
+                        t(lang, "单元状态筛选", "Unit Filter"),
+                        &theme,
+                    ))
+                    .child(
+                        sidebar_nav_row(
+                            "svc-filter-all",
+                            IconName::Layers,
+                            t(lang, "全部", "All"),
+                            Some((total_units.to_string(), neutral_badge.0, neutral_badge.1)),
+                            active_tab == ServicesTab::SystemdUnits
+                                && unit_filter == ServiceUnitFilter::All,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.unit_filter = ServiceUnitFilter::All;
+                            this.active_tab = ServicesTab::SystemdUnits;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        sidebar_nav_row(
+                            "svc-filter-active",
+                            IconName::Play,
+                            t(lang, "运行中", "Active"),
+                            Some((active_units.to_string(), active_badge.0, active_badge.1)),
+                            active_tab == ServicesTab::SystemdUnits
+                                && unit_filter == ServiceUnitFilter::Active,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.unit_filter = ServiceUnitFilter::Active;
+                            this.active_tab = ServicesTab::SystemdUnits;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        sidebar_nav_row(
+                            "svc-filter-failed",
+                            IconName::TriangleAlert,
+                            t(lang, "异常失败", "Failed"),
+                            Some((failed_count.to_string(), failed_badge.0, failed_badge.1)),
+                            active_tab == ServicesTab::SystemdUnits
+                                && unit_filter == ServiceUnitFilter::Failed,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.unit_filter = ServiceUnitFilter::Failed;
+                            this.active_tab = ServicesTab::SystemdUnits;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        sidebar_nav_row(
+                            "svc-filter-user",
+                            IconName::Box,
+                            t(lang, "用户级", "User Only"),
+                            Some((user_units.to_string(), neutral_badge.0, neutral_badge.1)),
+                            active_tab == ServicesTab::SystemdUnits
+                                && unit_filter == ServiceUnitFilter::UserOnly,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.unit_filter = ServiceUnitFilter::UserOnly;
+                            this.active_tab = ServicesTab::SystemdUnits;
+                            cx.notify();
+                        })),
+                    ),
+            );
+
+        let sidebar = floating_glass_sidebar(200.0, &theme)
+            .p(px(8.0))
+            .gap(px(8.0))
+            .child(sidebar_nav)
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .pt(px(8.0))
+                    .border_t_1()
+                    .border_color(theme.border_subtle)
+                    .child(self.render_refresh_button(lang, &theme, cx)),
+            );
+
+        let compact_top_bar = (!show_sidebar).then(|| {
             let tabs = [
                 (
                     ServicesTab::SystemdUnits,
@@ -2043,47 +2139,59 @@ impl Render for ServicesView {
             }
             right_controls = right_controls.child(self.render_refresh_button(lang, &theme, cx));
             top_bar = top_bar.child(right_controls);
+            top_bar
+        });
 
-            let body = match active_tab {
-                ServicesTab::SystemdUnits => {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(self.render_systemd_pane(
-                            filtered_units,
-                            false,
-                            false,
-                            false,
-                            lang,
-                            &theme,
-                            cx,
-                        ))
-                }
-                ServicesTab::Autostart => {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(self.render_autostart_studio(
-                            filtered_startups,
-                            failed_units,
-                            false,
-                            false,
-                            density,
-                            lang,
-                            &theme,
-                            cx,
-                        ))
-                }
-            };
+        let stage_body = match active_tab {
+            ServicesTab::SystemdUnits => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_systemd_pane(
+                        filtered_units,
+                        show_sidebar,
+                        false,
+                        show_sidebar,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+            ServicesTab::Autostart => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_autostart_studio(
+                        filtered_startups,
+                        failed_units,
+                        show_sidebar,
+                        show_sidebar,
+                        density,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+        };
+        let stage_body = subpage_transition("services-subpage", self.subpage_epoch, stage_body);
 
-            content_stage_sheet(&theme)
-                .p(px(density.card_pad()))
-                .gap(px(density.section_gap()))
-                .child(kpi_row)
-                .child(top_bar)
-                .child(body)
-        }
+        let stage = content_stage_sheet(&theme)
+            .p(px(density.card_pad()))
+            .gap(px(density.section_gap()))
+            .child(kpi_row)
+            .children(compact_top_bar)
+            .child(stage_body);
+
+        let sidebar_slot =
+            animated_sidebar_slot("services-sidebar", 200.0, show_sidebar, window, cx, sidebar);
+
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .child(sidebar_slot)
+            .child(stage)
     }
 }

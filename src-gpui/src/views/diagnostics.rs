@@ -1,6 +1,8 @@
-use coolview_app::AppLanguage;
+use std::collections::HashSet;
+
+use coolview_app::{AppLanguage, CleanupCategory, CleanupRisk, CleanupRuleScan, CleanupRunSummary};
 use coolview_core::model::{FileLockMatch, NetworkSocketEntry, PsiMetrics, SocketProtocol};
-use coolview_view_logic::format_pct;
+use coolview_view_logic::{format_bytes, format_pct};
 use gpui_kit::{
     Context, ExternalPaths, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
@@ -9,10 +11,12 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family};
+use crate::theme::{
+    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
+};
 use crate::widgets::macos_chrome::{
-    content_stage_sheet, floating_glass_sidebar, glass_slider_bg, sidebar_nav_row,
-    sidebar_section_title,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_slider_bg,
+    sidebar_nav_row, sidebar_section_title, subpage_transition,
 };
 use crate::widgets::micro_bar::full_width_bar;
 
@@ -20,6 +24,7 @@ use crate::widgets::micro_bar::full_width_bar;
 enum DiagnosticsTab {
     Sockets,
     FileLocks,
+    Cleaner,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,9 +37,14 @@ enum ProtocolFilter {
 pub struct DiagnosticsView {
     telemetry: TelemetryEntity,
     active_tab: DiagnosticsTab,
+    last_active_tab: DiagnosticsTab,
+    subpage_epoch: u64,
     protocol_filter: ProtocolFilter,
     file_path_input: String,
     port_filter: String,
+    cleaner_selected: HashSet<String>,
+    cleaner_seeded: bool,
+    cleaner_expanded_preview: HashSet<String>,
 }
 
 impl DiagnosticsView {
@@ -42,9 +52,14 @@ impl DiagnosticsView {
         Self {
             telemetry,
             active_tab: DiagnosticsTab::Sockets,
+            last_active_tab: DiagnosticsTab::Sockets,
+            subpage_epoch: 0,
             protocol_filter: ProtocolFilter::All,
             file_path_input: "/var/log/syslog".into(),
             port_filter: String::new(),
+            cleaner_selected: HashSet::new(),
+            cleaner_seeded: false,
+            cleaner_expanded_preview: HashSet::new(),
         }
     }
 
@@ -231,16 +246,20 @@ impl DiagnosticsView {
         let row_hover = theme.row_hover;
         let hover_border = theme.border_subtle;
         let transparent = theme.transparent;
-        let inspect_hover_bg = theme.primary_container;
-        let inspect_hover_fg = theme.on_primary_container;
+        let inspect_hover_bg = theme
+            .accent
+            .opacity(if theme.is_dark { 0.22 } else { 0.14 });
+        let inspect_hover_fg = theme.accent;
         let inspect_hover_border = theme
             .accent
-            .opacity(if theme.is_dark { 0.28 } else { 0.22 });
-        let kill_hover_bg = theme.danger.opacity(0.16);
+            .opacity(if theme.is_dark { 0.42 } else { 0.34 });
+        let kill_hover_bg = theme
+            .danger
+            .opacity(if theme.is_dark { 0.22 } else { 0.14 });
         let kill_hover_fg = theme.danger;
         let kill_hover_border = theme
             .danger
-            .opacity(if theme.is_dark { 0.32 } else { 0.26 });
+            .opacity(if theme.is_dark { 0.42 } else { 0.34 });
         let telemetry = self.telemetry.clone();
 
         let header = if show_title || show_refresh {
@@ -331,7 +350,7 @@ impl DiagnosticsView {
             )
             .child(
                 div()
-                    .w(px(172.0))
+                    .w(px(180.0))
                     .flex_shrink_0()
                     .whitespace_nowrap()
                     .child(t(lang, "归属进程", "Process")),
@@ -442,7 +461,7 @@ impl DiagnosticsView {
 
                     let mono_font = mono_font_family();
                     let mut row = div()
-                        .h(px(38.0))
+                        .h(px(39.0))
                         .flex_shrink_0()
                         .flex()
                         .flex_row()
@@ -461,8 +480,8 @@ impl DiagnosticsView {
                                 .items_center()
                                 .child(
                                     div()
-                                        .w(px(46.0))
-                                        .h(px(20.0))
+                                        .w(px(48.0))
+                                        .h(px(21.0))
                                         .rounded(px(SHAPE_XS))
                                         .bg(proto_bg)
                                         .border_1()
@@ -471,8 +490,8 @@ impl DiagnosticsView {
                                         .items_center()
                                         .justify_center()
                                         .font_family(mono_font)
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::BOLD)
                                         .text_color(proto_fg)
                                         .whitespace_nowrap()
                                         .child(Self::protocol_label(sock.protocol)),
@@ -486,7 +505,7 @@ impl DiagnosticsView {
                                 .flex_row()
                                 .items_center()
                                 .font_family(mono_font)
-                                .text_size(px(12.5))
+                                .text_size(px(12.0))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -513,7 +532,7 @@ impl DiagnosticsView {
                                 .flex_row()
                                 .items_center()
                                 .font_family(mono_font)
-                                .text_size(px(12.5))
+                                .text_size(px(12.0))
                                 .child(
                                     div()
                                         .min_w_0()
@@ -542,7 +561,7 @@ impl DiagnosticsView {
                                 div()
                                     .min_w_0()
                                     .max_w_full()
-                                    .h(px(20.0))
+                                    .h(px(21.0))
                                     .px(px(7.0))
                                     .rounded(px(SHAPE_XS))
                                     .bg(st_bg)
@@ -555,8 +574,8 @@ impl DiagnosticsView {
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .w(px(6.0))
-                                            .h(px(6.0))
+                                            .w(px(5.5))
+                                            .h(px(5.5))
                                             .rounded_full()
                                             .bg(st_dot),
                                     )
@@ -564,8 +583,8 @@ impl DiagnosticsView {
                                         div()
                                             .min_w_0()
                                             .font_family(mono_font)
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(st_fg)
                                             .truncate()
                                             .child(SharedString::from(sock.state)),
@@ -574,7 +593,7 @@ impl DiagnosticsView {
                     )
                     .child(
                         div()
-                            .w(px(172.0))
+                            .w(px(180.0))
                             .flex_shrink_0()
                             .flex()
                             .flex_row()
@@ -594,14 +613,16 @@ impl DiagnosticsView {
                             .child(
                                 div()
                                     .flex_shrink_0()
+                                    .h(px(19.0))
                                     .px(px(5.5))
-                                    .py(px(1.0))
                                     .rounded(px(SHAPE_XS))
                                     .bg(theme.surface_container)
                                     .border_1()
                                     .border_color(theme.border_subtle)
+                                    .flex()
+                                    .items_center()
                                     .font_family(mono_font)
-                                    .text_size(px(11.0))
+                                    .text_size(px(10.5))
                                     .text_color(theme.text_muted)
                                     .whitespace_nowrap()
                                     .child(SharedString::from(pid_label)),
@@ -618,12 +639,12 @@ impl DiagnosticsView {
                                 .flex_row()
                                 .items_center()
                                 .justify_end()
-                                .gap(px(4.0))
+                                .gap(px(5.0))
                                 .child(
                                     div()
                                         .id(("sock-inspect", row_idx))
-                                        .w(px(24.0))
-                                        .h(px(24.0))
+                                        .w(px(26.0))
+                                        .h(px(26.0))
                                         .rounded(px(SHAPE_SM))
                                         .bg(theme.surface_container)
                                         .border_1()
@@ -649,8 +670,8 @@ impl DiagnosticsView {
                                 .child(
                                     div()
                                         .id(("sock-kill", row_idx))
-                                        .w(px(24.0))
-                                        .h(px(24.0))
+                                        .w(px(26.0))
+                                        .h(px(26.0))
                                         .rounded(px(SHAPE_SM))
                                         .bg(theme.surface_container)
                                         .border_1()
@@ -764,6 +785,7 @@ impl DiagnosticsView {
             .max(psi.mem_some_avg10)
             .max(psi.io_some_avg10);
         let (psi_status, psi_fg, psi_bg) = theme.psi_health(max_psi, lang);
+        let psi_badge_border = psi_fg.opacity(if theme.is_dark { 0.28 } else { 0.22 });
         let mono_font = mono_font_family();
 
         let metric_row = |label: &'static str, val: f32, color: Hsla| {
@@ -771,7 +793,7 @@ impl DiagnosticsView {
             div()
                 .flex()
                 .flex_col()
-                .gap(px(3.0))
+                .gap(px(3.5))
                 .child(
                     div()
                         .flex()
@@ -784,11 +806,12 @@ impl DiagnosticsView {
                                 .flex()
                                 .flex_row()
                                 .items_center()
-                                .gap(px(5.0))
-                                .child(div().w(px(6.0)).h(px(6.0)).rounded_full().bg(color))
+                                .gap(px(5.5))
+                                .child(div().w(px(5.5)).h(px(5.5)).rounded_full().bg(color))
                                 .child(
                                     div()
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .font_family(mono_font)
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.text_secondary)
                                         .child(label),
                                 ),
@@ -802,38 +825,41 @@ impl DiagnosticsView {
                                 .child(format_pct(val)),
                         ),
                 )
-                .child(full_width_bar(ratio, color, theme.pill_track_bg, 3.5))
+                .child(full_width_bar(ratio, color, theme.pill_track_bg, 4.0))
         };
 
-        div()
+        let mut card = div()
             .flex_shrink_0()
-            .p(px(9.0))
+            .p(px(10.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
             .flex()
             .flex_col()
-            .gap(px(6.5))
+            .gap(px(7.0))
             .child(
                 div()
                     .flex()
                     .flex_row()
                     .items_center()
                     .justify_between()
-                    .gap(px(4.0))
+                    .gap(px(5.0))
+                    .pb(px(5.5))
+                    .border_b_1()
+                    .border_color(theme.border_subtle)
                     .child(
                         div()
                             .min_w_0()
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(5.0))
+                            .gap(px(5.5))
                             .child(
                                 div()
                                     .flex_shrink_0()
-                                    .w(px(6.0))
-                                    .h(px(6.0))
+                                    .w(px(6.5))
+                                    .h(px(6.5))
                                     .rounded_full()
                                     .bg(psi_fg),
                             )
@@ -844,16 +870,20 @@ impl DiagnosticsView {
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(theme.text_primary)
                                     .truncate()
-                                    .child(t(lang, "PSI 压力", "Linux PSI")),
+                                    .child(t(lang, "PSI 压力 · 10s", "PSI · avg10")),
                             ),
                     )
                     .child(
                         div()
                             .flex_shrink_0()
-                            .px(px(5.0))
-                            .py(px(1.0))
+                            .h(px(18.0))
+                            .px(px(6.0))
                             .rounded(px(SHAPE_XS))
                             .bg(psi_bg)
+                            .border_1()
+                            .border_color(psi_badge_border)
+                            .flex()
+                            .items_center()
                             .text_size(px(10.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(psi_fg)
@@ -863,7 +893,12 @@ impl DiagnosticsView {
             )
             .child(metric_row("CPU", psi.cpu_some_avg10, theme.cpu_blue))
             .child(metric_row("MEM", psi.mem_some_avg10, theme.mem_violet))
-            .child(metric_row("I/O", psi.io_some_avg10, theme.disk_amber))
+            .child(metric_row("I/O", psi.io_some_avg10, theme.disk_amber));
+
+        if !theme.is_dark {
+            card = card.shadow_xs();
+        }
+        card
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -977,17 +1012,16 @@ impl DiagnosticsView {
                             .flex_1()
                             .min_w_0()
                             .h(px(34.0))
-                            .px(px(11.0))
+                            .px(px(10.5))
                             .rounded(px(SHAPE_SM))
-                            .bg(card_bg)
+                            .bg(theme.surface_lowest)
                             .border_1()
                             .border_color(theme.border_subtle)
+                            .hover(move |s| s.border_color(hover_border_strong))
                             .flex()
+                            .flex_row()
                             .items_center()
-                            .font_family(mono_font_family())
-                            .text_size(px(12.5))
-                            .text_color(theme.text_primary)
-                            .truncate()
+                            .gap(px(8.0))
                             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                                 if ev.keystroke.key == "backspace" {
                                     this.file_path_input.pop();
@@ -1002,21 +1036,42 @@ impl DiagnosticsView {
                                     cx.notify();
                                 }
                             }))
-                            .child(SharedString::from(self.file_path_input.clone())),
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(13.0))
+                                    .text_color(theme.text_muted)
+                                    .child(IconName::HardDrive),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .font_family(mono_font_family())
+                                    .text_size(px(12.0))
+                                    .text_color(theme.text_primary)
+                                    .truncate()
+                                    .child(SharedString::from(self.file_path_input.clone())),
+                            ),
                     )
                     .child(
                         div()
                             .id("diag-query-locks")
                             .h(px(34.0))
-                            .px(px(14.0))
+                            .px(px(13.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.accent)
                             .border_1()
                             .border_color(theme.accent)
                             .cursor_pointer()
                             .flex()
+                            .flex_row()
                             .items_center()
                             .justify_center()
+                            .gap(px(5.0))
                             .text_size(px(12.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(theme.on_accent)
@@ -1028,17 +1083,29 @@ impl DiagnosticsView {
                                     s.query_file_locks(&path, cx);
                                 });
                             }))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(12.0))
+                                    .child(IconName::Search),
+                            )
                             .child(t(lang, "查询", "Query")),
                     ),
             )
-            // Quick-path 8px chips
+            // Quick-path chips
             .child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
                 quick_paths.into_iter().enumerate().map(|(idx, p)| {
                     let is_active = active_input == p;
+                    let active_chip_border =
+                        theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.36 } else { 0.28 });
                     let mut chip = div()
                         .id(("quick-lock-path", idx))
+                        .h(px(25.0))
                         .px(px(9.0))
-                        .py(px(3.5))
                         .rounded(px(SHAPE_SM))
                         .bg(if is_active {
                             theme.secondary_container
@@ -1047,13 +1114,15 @@ impl DiagnosticsView {
                         })
                         .border_1()
                         .border_color(if is_active {
-                            theme.border_strong
+                            active_chip_border
                         } else {
                             theme.border_subtle
                         })
                         .cursor_pointer()
+                        .flex()
+                        .items_center()
                         .font_family(mono_font_family())
-                        .text_size(px(11.5))
+                        .text_size(px(11.0))
                         .whitespace_nowrap()
                         .font_weight(if is_active {
                             FontWeight::SEMIBOLD
@@ -1088,7 +1157,7 @@ impl DiagnosticsView {
                 .flex_1()
                 .min_h_0()
                 .rounded(px(SHAPE_MD))
-                .bg(card_bg)
+                .bg(theme.surface_lowest)
                 .border_1()
                 .border_color(theme.border_strong)
                 .flex()
@@ -1100,14 +1169,14 @@ impl DiagnosticsView {
                 .child({
                     let ring_bg = theme
                         .accent
-                        .opacity(if theme.is_dark { 0.08 } else { 0.06 });
+                        .opacity(if theme.is_dark { 0.09 } else { 0.06 });
                     let ring_border = theme
                         .accent
-                        .opacity(if theme.is_dark { 0.22 } else { 0.16 });
+                        .opacity(if theme.is_dark { 0.24 } else { 0.18 });
                     let badge_border =
                         theme
                             .accent
-                            .opacity(if theme.is_dark { 0.30 } else { 0.22 });
+                            .opacity(if theme.is_dark { 0.34 } else { 0.24 });
                     div()
                         .w(px(48.0))
                         .h(px(48.0))
@@ -1170,6 +1239,7 @@ impl DiagnosticsView {
             }
             dropzone
         } else {
+            let mono_font = mono_font_family();
             div()
                 .id("file-locks-scroll")
                 .flex_1()
@@ -1181,7 +1251,8 @@ impl DiagnosticsView {
                 .gap(px(6.0))
                 .children(locks.into_iter().map(|lock| {
                     let mut card = div()
-                        .p(px(density.card_pad()))
+                        .px(px(12.0))
+                        .py(px(10.0))
                         .rounded(px(SHAPE_MD))
                         .bg(card_bg)
                         .border_1()
@@ -1189,7 +1260,7 @@ impl DiagnosticsView {
                         .hover(move |s| s.bg(hover_bg).border_color(hover_border_strong))
                         .flex()
                         .flex_col()
-                        .gap(px(4.0))
+                        .gap(px(6.0))
                         .child(
                             div()
                                 .flex()
@@ -1204,7 +1275,7 @@ impl DiagnosticsView {
                                         .flex()
                                         .flex_row()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(px(6.5))
                                         .child(
                                             div()
                                                 .min_w_0()
@@ -1217,14 +1288,16 @@ impl DiagnosticsView {
                                         .child(
                                             div()
                                                 .flex_shrink_0()
+                                                .h(px(19.0))
                                                 .px(px(5.5))
-                                                .py(px(1.0))
                                                 .rounded(px(SHAPE_XS))
-                                                .bg(theme.surface_container)
+                                                .bg(theme.surface_lowest)
                                                 .border_1()
                                                 .border_color(theme.border_subtle)
-                                                .font_family(mono_font_family())
-                                                .text_size(px(11.0))
+                                                .flex()
+                                                .items_center()
+                                                .font_family(mono_font)
+                                                .text_size(px(10.5))
                                                 .text_color(theme.text_muted)
                                                 .whitespace_nowrap()
                                                 .child(format!("PID {}", lock.id.pid)),
@@ -1233,20 +1306,23 @@ impl DiagnosticsView {
                                 .child(
                                     div()
                                         .flex_shrink_0()
+                                        .h(px(20.0))
                                         .px(px(7.0))
-                                        .py(px(1.5))
                                         .rounded(px(SHAPE_XS))
                                         .bg(theme.warn_container)
                                         .border_1()
                                         .border_color(
                                             theme.status_warning.opacity(if theme.is_dark {
-                                                0.22
+                                                0.26
                                             } else {
-                                                0.18
+                                                0.20
                                             }),
                                         )
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
+                                        .flex()
+                                        .items_center()
+                                        .font_family(mono_font)
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::SEMIBOLD)
                                         .text_color(theme.status_warning)
                                         .whitespace_nowrap()
                                         .child(SharedString::from(lock.lock_mode)),
@@ -1255,11 +1331,38 @@ impl DiagnosticsView {
                         .child(
                             div()
                                 .min_w_0()
-                                .font_family(mono_font_family())
-                                .text_size(px(11.5))
-                                .text_color(theme.text_muted)
-                                .truncate()
-                                .child(format!("{} · {}", lock.fd_or_map, lock.matched_path)),
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .h(px(18.0))
+                                        .px(px(5.5))
+                                        .rounded(px(SHAPE_XS))
+                                        .bg(theme.surface_lowest)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .flex()
+                                        .items_center()
+                                        .font_family(mono_font)
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_secondary)
+                                        .whitespace_nowrap()
+                                        .child(SharedString::from(lock.fd_or_map)),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .font_family(mono_font)
+                                        .text_size(px(11.5))
+                                        .text_color(theme.text_muted)
+                                        .truncate()
+                                        .child(SharedString::from(lock.matched_path)),
+                                ),
                         );
                     if !theme.is_dark {
                         card = card.shadow_xs();
@@ -1366,6 +1469,1095 @@ impl DiagnosticsView {
             studio.child(locks_section)
         }
     }
+
+    fn activate_cleaner_tab(&mut self, cx: &mut Context<Self>) {
+        self.active_tab = DiagnosticsTab::Cleaner;
+        let should_scan = {
+            let state = self.telemetry.read(cx);
+            state.cleaner_items.is_empty() && !state.cleaner_scanning
+        };
+        if should_scan {
+            self.telemetry.update(cx, |s, cx| {
+                s.scan_cleaner(cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn render_cleaner_rule_card(
+        &self,
+        item: &CleanupRuleScan,
+        card_idx: usize,
+        cleaner_running: bool,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mono_font = mono_font_family();
+        let rule_id = item.id;
+        let whitelisted = item.whitelisted;
+        let is_selected = !whitelisted && self.cleaner_selected.contains(rule_id);
+        let is_expanded = self.cleaner_expanded_preview.contains(rule_id);
+        let checkbox_disabled = whitelisted || cleaner_running;
+
+        let hover_border_strong = theme.border_strong;
+        let hover_btn_bg = theme.surface_high;
+        let hover_text_primary = theme.text_primary;
+
+        let card_bg = if whitelisted {
+            theme.surface_low
+        } else {
+            theme.surface_container
+        };
+        let card_border = if is_selected {
+            theme
+                .accent
+                .opacity(if theme.is_dark { 0.34 } else { 0.28 })
+        } else {
+            theme.border_subtle
+        };
+
+        let checkbox_bg = if is_selected {
+            theme.accent
+        } else if whitelisted {
+            theme.surface_high
+        } else {
+            theme.surface_lowest
+        };
+        let checkbox_border = if is_selected {
+            theme.accent
+        } else if whitelisted {
+            theme.border_subtle
+        } else {
+            theme.border_strong
+        };
+
+        let mut checkbox = div()
+            .id(("cleaner-check", card_idx))
+            .w(px(18.0))
+            .h(px(18.0))
+            .mt(px(2.0))
+            .flex_shrink_0()
+            .rounded(px(SHAPE_XS))
+            .bg(checkbox_bg)
+            .border_1()
+            .border_color(checkbox_border)
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(11.5))
+            .text_color(theme.on_accent);
+
+        if is_selected {
+            checkbox = checkbox.child(IconName::Check);
+        }
+
+        if !checkbox_disabled {
+            let toggle_id = rule_id.to_string();
+            checkbox = checkbox
+                .cursor_pointer()
+                .hover(move |s| s.border_color(hover_border_strong))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    if !this.cleaner_selected.remove(&toggle_id) {
+                        this.cleaner_selected.insert(toggle_id.clone());
+                    }
+                    cx.notify();
+                }));
+        }
+
+        // Badges: No Root / pkexec, Moderate risk, Whitelisted
+        let (root_label, root_fg, root_bg, root_border) = if item.requires_root {
+            (
+                "pkexec",
+                theme.cpu_blue,
+                theme.cpu_blue_fill,
+                theme
+                    .cpu_blue
+                    .opacity(if theme.is_dark { 0.24 } else { 0.18 }),
+            )
+        } else {
+            (
+                t(lang, "零 root", "No Root"),
+                theme.status_healthy,
+                theme.status_healthy_bg,
+                theme
+                    .status_healthy
+                    .opacity(if theme.is_dark { 0.24 } else { 0.18 }),
+            )
+        };
+
+        let mut title_row = div()
+            .min_w_0()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.0))
+            .child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(if whitelisted {
+                        theme.text_muted
+                    } else {
+                        theme.text_primary
+                    })
+                    .child(t(lang, item.title_zh, item.title_en)),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(18.0))
+                    .px(px(6.0))
+                    .rounded(px(SHAPE_XS))
+                    .bg(root_bg)
+                    .border_1()
+                    .border_color(root_border)
+                    .flex()
+                    .items_center()
+                    .font_family(mono_font)
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(root_fg)
+                    .whitespace_nowrap()
+                    .child(root_label),
+            );
+
+        if item.risk == CleanupRisk::Moderate {
+            title_row = title_row.child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(18.0))
+                    .px(px(6.0))
+                    .rounded(px(SHAPE_XS))
+                    .bg(theme.warn_container)
+                    .border_1()
+                    .border_color(theme.status_warning.opacity(if theme.is_dark {
+                        0.28
+                    } else {
+                        0.22
+                    }))
+                    .flex()
+                    .items_center()
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.status_warning)
+                    .whitespace_nowrap()
+                    .child(t(lang, "中度风险", "Moderate")),
+            );
+        }
+
+        if whitelisted {
+            title_row = title_row.child(
+                div()
+                    .flex_shrink_0()
+                    .h(px(18.0))
+                    .px(px(6.0))
+                    .rounded(px(SHAPE_XS))
+                    .bg(theme.primary_container)
+                    .border_1()
+                    .border_color(
+                        theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.28 } else { 0.22 }),
+                    )
+                    .flex()
+                    .items_center()
+                    .text_size(px(10.0))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.on_primary_container)
+                    .whitespace_nowrap()
+                    .child(t(lang, "已加白名单", "Whitelisted")),
+            );
+        }
+
+        let preview_id = rule_id.to_string();
+        let preview_btn = div()
+            .id(("cleaner-preview-toggle", card_idx))
+            .h(px(24.0))
+            .px(px(7.5))
+            .rounded(px(SHAPE_XS))
+            .bg(if is_expanded {
+                theme.secondary_container
+            } else {
+                theme.surface_lowest
+            })
+            .border_1()
+            .border_color(if is_expanded {
+                theme.border_strong
+            } else {
+                theme.border_subtle
+            })
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .text_size(px(11.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if is_expanded {
+                theme.on_secondary_container
+            } else {
+                theme.text_secondary
+            })
+            .whitespace_nowrap()
+            .hover(move |s| {
+                s.bg(hover_btn_bg)
+                    .border_color(hover_border_strong)
+                    .text_color(hover_text_primary)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !this.cleaner_expanded_preview.remove(&preview_id) {
+                    this.cleaner_expanded_preview.insert(preview_id.clone());
+                }
+                cx.notify();
+            }))
+            .child(t(lang, "预览", "Preview"))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.5))
+                    .child(if is_expanded {
+                        IconName::ChevronUp
+                    } else {
+                        IconName::ChevronDown
+                    }),
+            );
+
+        let wl_id = rule_id.to_string();
+        let whitelist_btn = div()
+            .id(("cleaner-whitelist-toggle", card_idx))
+            .h(px(24.0))
+            .px(px(7.5))
+            .rounded(px(SHAPE_XS))
+            .bg(if whitelisted {
+                theme.primary_container
+            } else {
+                theme.surface_lowest
+            })
+            .border_1()
+            .border_color(if whitelisted {
+                theme
+                    .accent
+                    .opacity(if theme.is_dark { 0.32 } else { 0.24 })
+            } else {
+                theme.border_subtle
+            })
+            .cursor_pointer()
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(4.0))
+            .text_size(px(11.0))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if whitelisted {
+                theme.on_primary_container
+            } else {
+                theme.text_secondary
+            })
+            .whitespace_nowrap()
+            .hover(move |s| {
+                s.bg(hover_btn_bg)
+                    .border_color(hover_border_strong)
+                    .text_color(hover_text_primary)
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if !whitelisted {
+                    this.cleaner_selected.remove(&wl_id);
+                }
+                let id_for_state = wl_id.clone();
+                this.telemetry.update(cx, |s, cx| {
+                    s.toggle_cleaner_whitelist(id_for_state, cx);
+                });
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(11.0))
+                    .child(IconName::Shield),
+            )
+            .child(if whitelisted {
+                t(lang, "恢复", "Restore")
+            } else {
+                t(lang, "白名单", "Whitelist")
+            });
+
+        let size_str = format_bytes(item.size_bytes);
+        let items_str = if item.item_count > 0 {
+            format!("{} {}", item.item_count, t(lang, "项", "items"))
+        } else {
+            t(lang, "命令清理", "Command").to_string()
+        };
+
+        let preview_well =
+            is_expanded.then(|| {
+                let targets = item.preview_targets.clone();
+                div()
+                    .w_full()
+                    .mt(px(4.0))
+                    .px(px(10.0))
+                    .py(px(8.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_lowest)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.5))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(5.5))
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_muted)
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(11.5))
+                                    .child(IconName::Terminal),
+                            )
+                            .child(t(
+                                lang,
+                                "Dry-Run 预览路径与执行命令",
+                                "Dry-Run Preview Paths & Commands",
+                            )),
+                    )
+                    .child(if targets.is_empty() {
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
+                            .child(t(lang, "当前无待清理目标", "No active targets found"))
+                    } else {
+                        div().w_full().flex().flex_col().gap(px(3.0)).children(
+                            targets.into_iter().map(|line| {
+                                div()
+                                    .w_full()
+                                    .min_w_0()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_secondary)
+                                    .truncate()
+                                    .child(SharedString::from(line))
+                            }),
+                        )
+                    })
+            });
+
+        let mut card =
+            div()
+                .w_full()
+                .px(px(12.0))
+                .py(px(10.0))
+                .rounded(px(SHAPE_MD))
+                .bg(card_bg)
+                .border_1()
+                .border_color(card_border)
+                .hover(move |s| s.border_color(hover_border_strong))
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_row()
+                        .items_start()
+                        .justify_between()
+                        .gap(px(12.0))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .flex()
+                                .flex_row()
+                                .items_start()
+                                .gap(px(10.0))
+                                .child(checkbox)
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(3.5))
+                                        .child(title_row)
+                                        .child(
+                                            div()
+                                                .text_size(px(12.0))
+                                                .text_color(if whitelisted {
+                                                    theme.text_muted
+                                                } else {
+                                                    theme.text_secondary
+                                                })
+                                                .child(t(lang, item.desc_zh, item.desc_en)),
+                                        )
+                                        .child(
+                                            div()
+                                                .min_w_0()
+                                                .flex()
+                                                .flex_row()
+                                                .items_center()
+                                                .gap(px(4.5))
+                                                .text_size(px(11.0))
+                                                .text_color(theme.text_muted)
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .flex()
+                                                        .items_center()
+                                                        .justify_center()
+                                                        .text_size(px(11.0))
+                                                        .text_color(theme.status_healthy)
+                                                        .child(IconName::Shield),
+                                                )
+                                                .child(div().min_w_0().flex_1().truncate().child(
+                                                    t(lang, item.protected_zh, item.protected_en),
+                                                )),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .flex_col()
+                                .items_end()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .items_end()
+                                        .gap(px(1.0))
+                                        .child(
+                                            div()
+                                                .font_family(mono_font)
+                                                .text_size(px(13.0))
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(if whitelisted {
+                                                    theme.text_muted
+                                                } else if item.size_bytes > 0 {
+                                                    theme.text_primary
+                                                } else {
+                                                    theme.text_secondary
+                                                })
+                                                .whitespace_nowrap()
+                                                .child(size_str),
+                                        )
+                                        .child(
+                                            div()
+                                                .font_family(mono_font)
+                                                .text_size(px(10.5))
+                                                .text_color(theme.text_muted)
+                                                .whitespace_nowrap()
+                                                .child(items_str),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_row()
+                                        .items_center()
+                                        .gap(px(5.0))
+                                        .child(preview_btn)
+                                        .child(whitelist_btn),
+                                ),
+                        ),
+                )
+                .children(preview_well);
+
+        if !theme.is_dark && !whitelisted {
+            card = card.shadow_xs();
+        }
+        card
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_cleaner_pane(
+        &self,
+        items: &[CleanupRuleScan],
+        cleaner_scanning: bool,
+        cleaner_running: bool,
+        last_summary: Option<&CleanupRunSummary>,
+        density: UiDensity,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mono_font = mono_font_family();
+        let total_reclaimable: u64 = items
+            .iter()
+            .filter(|item| item.available && !item.whitelisted)
+            .map(|item| item.size_bytes)
+            .sum();
+
+        let selected_ids: Vec<String> = items
+            .iter()
+            .filter(|item| {
+                item.available && !item.whitelisted && self.cleaner_selected.contains(item.id)
+            })
+            .map(|item| item.id.to_string())
+            .collect();
+        let selected_count = selected_ids.len();
+        let selected_bytes: u64 = items
+            .iter()
+            .filter(|item| {
+                item.available && !item.whitelisted && self.cleaner_selected.contains(item.id)
+            })
+            .map(|item| item.size_bytes)
+            .sum();
+
+        let rescan_disabled = cleaner_scanning || cleaner_running;
+        let clean_disabled = selected_count == 0 || cleaner_scanning || cleaner_running;
+
+        let hover_refresh_bg = theme.surface_highest;
+        let hover_border_strong = theme.border_strong;
+        let accent_hover_bg = Hsla {
+            l: if theme.is_dark {
+                (theme.accent.l + 0.06).min(1.0)
+            } else {
+                (theme.accent.l - 0.06).max(0.0)
+            },
+            ..theme.accent
+        };
+
+        let mut rescan_btn = div()
+            .id("diag-cleaner-rescan")
+            .h(px(32.0))
+            .px(px(11.0))
+            .rounded(px(SHAPE_SM))
+            .bg(if rescan_disabled {
+                theme.surface_high
+            } else {
+                theme.secondary_container
+            })
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.5))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if rescan_disabled {
+                theme.text_muted
+            } else {
+                theme.on_secondary_container
+            })
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .child(IconName::RefreshCw),
+            )
+            .child(if cleaner_scanning {
+                t(lang, "扫描中…", "Scanning…")
+            } else {
+                t(lang, "重新扫描", "Rescan")
+            });
+
+        if !rescan_disabled {
+            rescan_btn = rescan_btn
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_refresh_bg).border_color(hover_border_strong))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.telemetry.update(cx, |s, cx| {
+                        s.scan_cleaner(cx);
+                    });
+                }));
+        }
+
+        let clean_label = if cleaner_running {
+            t(lang, "清理中…", "Cleaning…").to_string()
+        } else if selected_count > 0 {
+            format!(
+                "{} ({selected_count})",
+                t(lang, "清理选中项", "Clean Selected")
+            )
+        } else {
+            t(lang, "清理选中项", "Clean Selected").to_string()
+        };
+
+        let mut clean_btn = div()
+            .id("diag-cleaner-run")
+            .h(px(32.0))
+            .px(px(13.0))
+            .rounded(px(SHAPE_SM))
+            .bg(if clean_disabled {
+                theme.surface_high
+            } else {
+                theme.accent
+            })
+            .border_1()
+            .border_color(if clean_disabled {
+                theme.border_subtle
+            } else {
+                theme.accent
+            })
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.5))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(if clean_disabled {
+                theme.text_muted
+            } else {
+                theme.on_accent
+            })
+            .whitespace_nowrap()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .child(IconName::Trash),
+            )
+            .child(clean_label);
+
+        if !clean_disabled {
+            let run_ids = selected_ids.clone();
+            clean_btn = clean_btn
+                .cursor_pointer()
+                .hover(move |s| s.bg(accent_hover_bg).border_color(accent_hover_bg))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let ids = run_ids.clone();
+                    this.telemetry.update(cx, |s, cx| {
+                        s.run_cleaner(ids, cx);
+                    });
+                }));
+        }
+
+        // Top Hero Summary Bar
+        let mut hero_bar = div()
+            .flex_shrink_0()
+            .px(px(14.0))
+            .py(px(12.0))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap(px(12.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(16.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(Self::render_header_badge(
+                                        IconName::Trash,
+                                        theme.accent,
+                                        theme.primary_container,
+                                    ))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .gap(px(1.0))
+                                            .child(
+                                                div()
+                                                    .text_size(px(10.5))
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(theme.text_muted)
+                                                    .child(t(
+                                                        lang,
+                                                        "预计可释放空间",
+                                                        "Total Reclaimable",
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .font_family(mono_font)
+                                                    .text_size(px(16.0))
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(theme.text_primary)
+                                                    .whitespace_nowrap()
+                                                    .child(format_bytes(total_reclaimable)),
+                                            ),
+                                    ),
+                            )
+                            .child(div().w(px(1.0)).h(px(26.0)).bg(theme.border_subtle))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.text_muted)
+                                            .child(t(lang, "已选待清理", "Selected to Clean")),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(16.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme.accent)
+                                            .whitespace_nowrap()
+                                            .child(format_bytes(selected_bytes)),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(t(
+                                lang,
+                                "先扫描预览路径与命令，白名单保护永不误删",
+                                "Preview-first dry-run · Allow-then-Deny path guard",
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(rescan_btn)
+                    .child(clean_btn),
+            );
+
+        if !theme.is_dark {
+            hero_bar = hero_bar.shadow_xs();
+        }
+
+        // Optional Execution Result Banner
+        let result_banner = last_summary.map(|summary| {
+            let ok_count = summary.results.iter().filter(|r| r.ok).count();
+            let fail_count = summary.results.len().saturating_sub(ok_count);
+            let all_ok = fail_count == 0;
+            let (fg, bg) = if all_ok {
+                (theme.status_healthy, theme.status_healthy_bg)
+            } else {
+                (theme.status_warning, theme.warn_container)
+            };
+            let banner_border = fg.opacity(if theme.is_dark { 0.28 } else { 0.22 });
+            let audit_label = summary
+                .audit_log_path
+                .as_ref()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|| "cleaner_audit.log".to_string());
+            let counts_str = if fail_count > 0 {
+                format!(
+                    "{} {} · {} {}",
+                    ok_count,
+                    t(lang, "项成功", "succeeded"),
+                    fail_count,
+                    t(lang, "项失败", "failed")
+                )
+            } else {
+                format!("{} {}", ok_count, t(lang, "项成功", "succeeded"))
+            };
+
+            div()
+                .flex_shrink_0()
+                .px(px(12.0))
+                .py(px(9.0))
+                .rounded(px(SHAPE_MD))
+                .bg(bg)
+                .border_1()
+                .border_color(banner_border)
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_size(px(13.5))
+                                .text_color(fg)
+                                .child(if all_ok {
+                                    IconName::Check
+                                } else {
+                                    IconName::TriangleAlert
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(t(lang, "本次共释放", "Freed")),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font)
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(fg)
+                                .whitespace_nowrap()
+                                .child(format_bytes(summary.total_freed_bytes)),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.5))
+                                .text_color(theme.text_secondary)
+                                .whitespace_nowrap()
+                                .child(counts_str),
+                        ),
+                )
+                .child(
+                    div()
+                        .min_w_0()
+                        .max_w(px(320.0))
+                        .font_family(mono_font)
+                        .text_size(px(10.5))
+                        .text_color(theme.text_muted)
+                        .truncate()
+                        .child(SharedString::from(audit_label)),
+                )
+        });
+
+        // Scrollable 3-Category Rule List
+        let available_items: Vec<&CleanupRuleScan> =
+            items.iter().filter(|item| item.available).collect();
+
+        let categories = [
+            (
+                CleanupCategory::UserSafe,
+                t(
+                    lang,
+                    "日常安全清理 (零 root)",
+                    "Everyday Safe Cleanup (Zero Root)",
+                ),
+            ),
+            (
+                CleanupCategory::SystemPackages,
+                t(lang, "系统包缓存与日志", "System Packages & Logs"),
+            ),
+            (
+                CleanupCategory::DevCaches,
+                t(
+                    lang,
+                    "开发者构建缓存 (按需勾选)",
+                    "Developer Caches (Opt-In)",
+                ),
+            ),
+        ];
+
+        let mut card_counter: usize = 0;
+        let mut sections = Vec::new();
+
+        for (cat, cat_title) in categories {
+            let cat_items: Vec<&CleanupRuleScan> = available_items
+                .iter()
+                .copied()
+                .filter(|item| item.category == cat)
+                .collect();
+            if cat_items.is_empty() {
+                continue;
+            }
+            let cat_bytes: u64 = cat_items
+                .iter()
+                .filter(|item| !item.whitelisted)
+                .map(|item| item.size_bytes)
+                .sum();
+            let cat_count = cat_items.len();
+
+            let cards: Vec<_> = cat_items
+                .into_iter()
+                .map(|item| {
+                    let idx = card_counter;
+                    card_counter += 1;
+                    self.render_cleaner_rule_card(item, idx, cleaner_running, lang, theme, cx)
+                })
+                .collect();
+
+            sections.push(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_col()
+                    .gap(px(7.0))
+                    .child(
+                        div()
+                            .w_full()
+                            .px(px(2.0))
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text_secondary)
+                                            .child(cat_title),
+                                    )
+                                    .child(
+                                        div()
+                                            .h(px(18.0))
+                                            .px(px(6.0))
+                                            .rounded(px(SHAPE_XS))
+                                            .bg(theme.surface_high)
+                                            .flex()
+                                            .items_center()
+                                            .font_family(mono_font)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .child(cat_count.to_string()),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_muted)
+                                    .whitespace_nowrap()
+                                    .child(format_bytes(cat_bytes)),
+                            ),
+                    )
+                    .children(cards),
+            );
+        }
+
+        let list_body = if available_items.is_empty() {
+            let mut empty_card = div()
+                .w_full()
+                .p(px(28.0))
+                .rounded(px(SHAPE_MD))
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .w(px(38.0))
+                        .h(px(38.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(theme.surface_high)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(16.0))
+                        .text_color(if cleaner_scanning {
+                            theme.accent
+                        } else {
+                            theme.text_muted
+                        })
+                        .child(if cleaner_scanning {
+                            IconName::RefreshCw
+                        } else {
+                            IconName::Trash
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_secondary)
+                        .child(if cleaner_scanning {
+                            t(
+                                lang,
+                                "正在扫描可清理缓存与系统日志…",
+                                "Scanning reclaimable caches and system logs…",
+                            )
+                        } else {
+                            t(
+                                lang,
+                                "点击右上角「重新扫描」以检测当前系统的可清理空间",
+                                "Click Rescan above to inspect reclaimable space on this system",
+                            )
+                        }),
+                );
+            if !theme.is_dark {
+                empty_card = empty_card.shadow_xs();
+            }
+            div().w_full().pb(px(12.0)).child(empty_card)
+        } else {
+            div()
+                .w_full()
+                .pb(px(12.0))
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .children(sections)
+        };
+
+        div()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .h_full()
+            .flex()
+            .flex_col()
+            .gap(px(density.section_gap()))
+            .child(hero_bar)
+            .children(result_banner)
+            .child(
+                div()
+                    .id("diag-cleaner-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(list_body),
+            )
+    }
 }
 
 impl Render for DiagnosticsView {
@@ -1379,6 +2571,10 @@ impl Render for DiagnosticsView {
         let locks = state.file_locks_cache.clone();
         let locks_count = locks.len();
         let psi = state.latest.psi;
+        let cleaner_items = state.cleaner_items.clone();
+        let cleaner_scanning = state.cleaner_scanning;
+        let cleaner_running = state.cleaner_running;
+        let cleaner_last_summary = state.cleaner_last_summary.clone();
         let active_tab = self.active_tab;
 
         let total_sockets = state.sockets_cache.len();
@@ -1420,188 +2616,215 @@ impl Render for DiagnosticsView {
             .cloned()
             .collect();
 
+        if !self.cleaner_seeded && !cleaner_scanning && !cleaner_items.is_empty() {
+            self.cleaner_selected = cleaner_items
+                .iter()
+                .filter(|item| item.available && !item.whitelisted && item.default_selected)
+                .map(|item| item.id.to_string())
+                .collect();
+            self.cleaner_seeded = true;
+        }
+
+        let cleaner_total_reclaimable: u64 = cleaner_items
+            .iter()
+            .filter(|item| item.available && !item.whitelisted)
+            .map(|item| item.size_bytes)
+            .sum();
+
+        if self.active_tab != self.last_active_tab {
+            self.last_active_tab = self.active_tab;
+            self.subpage_epoch = self.subpage_epoch.wrapping_add(1);
+        }
+
         let show_sidebar = vw >= 860.0 && !secondary_sidebar_collapsed;
 
-        if show_sidebar {
-            let show_remote = vw >= 1120.0;
-            let neutral_badge = (theme.text_muted, theme.surface_high);
-            let locks_badge = (locks_count > 0).then(|| {
-                (
-                    locks_count.to_string(),
-                    theme.status_warning,
-                    theme.warn_container,
-                )
-            });
-
-            let sidebar = floating_glass_sidebar(200.0, &theme)
-                .p(px(8.0))
-                .gap(px(8.0))
-                .child(
-                    div()
-                        .id("diag-sidebar-scroll")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .w_full()
-                                .flex()
-                                .flex_col()
-                                .gap(px(3.0))
-                                .child(sidebar_section_title(
-                                    t(lang, "诊断工具", "Diagnostics"),
-                                    &theme,
-                                ))
-                                .child(
-                                    sidebar_nav_row(
-                                        "diag-nav-sockets",
-                                        IconName::Network,
-                                        t(lang, "活跃端口", "Sockets"),
-                                        Some((
-                                            total_sockets.to_string(),
-                                            neutral_badge.0,
-                                            neutral_badge.1,
-                                        )),
-                                        active_tab == DiagnosticsTab::Sockets,
-                                        &theme,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.active_tab = DiagnosticsTab::Sockets;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    sidebar_nav_row(
-                                        "diag-nav-locks",
-                                        IconName::Shield,
-                                        t(lang, "文件锁 (lsof)", "File Locks (lsof)"),
-                                        locks_badge,
-                                        active_tab == DiagnosticsTab::FileLocks,
-                                        &theme,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.active_tab = DiagnosticsTab::FileLocks;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .child(div().h(px(6.0)))
-                                .child(sidebar_section_title(
-                                    t(lang, "传输协议", "Protocol"),
-                                    &theme,
-                                ))
-                                .child(
-                                    sidebar_nav_row(
-                                        "diag-proto-all",
-                                        IconName::Layers,
-                                        t(lang, "全部", "All"),
-                                        Some((
-                                            total_sockets.to_string(),
-                                            neutral_badge.0,
-                                            neutral_badge.1,
-                                        )),
-                                        active_tab == DiagnosticsTab::Sockets
-                                            && proto_filter == ProtocolFilter::All,
-                                        &theme,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.protocol_filter = ProtocolFilter::All;
-                                            this.active_tab = DiagnosticsTab::Sockets;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    sidebar_nav_row(
-                                        "diag-proto-tcp",
-                                        IconName::Activity,
-                                        "TCP",
-                                        Some((
-                                            tcp_sockets.to_string(),
-                                            theme.cpu_blue,
-                                            theme.cpu_blue_fill,
-                                        )),
-                                        active_tab == DiagnosticsTab::Sockets
-                                            && proto_filter == ProtocolFilter::Tcp,
-                                        &theme,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.protocol_filter = ProtocolFilter::Tcp;
-                                            this.active_tab = DiagnosticsTab::Sockets;
-                                            cx.notify();
-                                        },
-                                    )),
-                                )
-                                .child(
-                                    sidebar_nav_row(
-                                        "diag-proto-udp",
-                                        IconName::Zap,
-                                        "UDP",
-                                        Some((
-                                            udp_sockets.to_string(),
-                                            theme.net_cyan,
-                                            theme.net_cyan_fill,
-                                        )),
-                                        active_tab == DiagnosticsTab::Sockets
-                                            && proto_filter == ProtocolFilter::Udp,
-                                        &theme,
-                                    )
-                                    .on_click(cx.listener(
-                                        |this, _, _, cx| {
-                                            this.protocol_filter = ProtocolFilter::Udp;
-                                            this.active_tab = DiagnosticsTab::Sockets;
-                                            cx.notify();
-                                        },
-                                    )),
-                                ),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex_shrink_0()
-                        .child(Self::render_sidebar_psi_card(psi, lang, &theme)),
-                );
-
-            let stage_body = match active_tab {
-                DiagnosticsTab::Sockets => {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(self.render_sockets_pane(
-                            sockets,
-                            show_remote,
-                            true,
-                            true,
-                            lang,
-                            &theme,
-                            cx,
-                        ))
-                }
-                DiagnosticsTab::FileLocks => div().flex_1().min_h_0().flex().child(
-                    self.render_file_locks_pane(locks, psi, true, true, density, lang, &theme, cx),
-                ),
-            };
-
-            let stage = content_stage_sheet(&theme)
-                .p(px(density.card_pad()))
-                .gap(px(density.section_gap()))
-                .child(stage_body);
-
-            div()
-                .size_full()
-                .flex()
-                .flex_row()
-                .gap(px(8.0))
-                .child(sidebar)
-                .child(stage)
+        let neutral_badge = (theme.text_muted, theme.surface_high);
+        let locks_badge = (locks_count > 0).then(|| {
+            (
+                locks_count.to_string(),
+                theme.status_warning,
+                theme.warn_container,
+            )
+        });
+        let cleaner_badge = if cleaner_total_reclaimable > 0 {
+            Some((
+                format_bytes(cleaner_total_reclaimable),
+                theme.accent,
+                theme.primary_container,
+            ))
+        } else if cleaner_scanning {
+            Some((
+                t(lang, "扫描中", "Scanning").to_string(),
+                theme.accent,
+                theme.primary_container,
+            ))
         } else {
-            // Compact or collapsed secondary sidebar: full-width content stage with macOS 27 segmented controls
+            Some((
+                t(lang, "扫描", "Scan").to_string(),
+                neutral_badge.0,
+                neutral_badge.1,
+            ))
+        };
+
+        let sidebar = floating_glass_sidebar(200.0, &theme)
+            .p(px(8.0))
+            .gap(px(8.0))
+            .child(
+                div()
+                    .id("diag-sidebar-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap(px(3.0))
+                            .child(sidebar_section_title(
+                                t(lang, "诊断工具", "Diagnostics"),
+                                &theme,
+                            ))
+                            .child(
+                                sidebar_nav_row(
+                                    "diag-nav-sockets",
+                                    IconName::Network,
+                                    t(lang, "活跃端口", "Sockets"),
+                                    Some((
+                                        total_sockets.to_string(),
+                                        neutral_badge.0,
+                                        neutral_badge.1,
+                                    )),
+                                    active_tab == DiagnosticsTab::Sockets,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.active_tab = DiagnosticsTab::Sockets;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                sidebar_nav_row(
+                                    "diag-nav-locks",
+                                    IconName::Shield,
+                                    t(lang, "文件锁 (lsof)", "File Locks (lsof)"),
+                                    locks_badge,
+                                    active_tab == DiagnosticsTab::FileLocks,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.active_tab = DiagnosticsTab::FileLocks;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                sidebar_nav_row(
+                                    "diag-nav-cleaner",
+                                    IconName::Trash,
+                                    t(lang, "空间清理", "Cleaner"),
+                                    cleaner_badge,
+                                    active_tab == DiagnosticsTab::Cleaner,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.activate_cleaner_tab(cx);
+                                    },
+                                )),
+                            )
+                            .child(div().h(px(6.0)))
+                            .child(sidebar_section_title(
+                                t(lang, "传输协议", "Protocol"),
+                                &theme,
+                            ))
+                            .child(
+                                sidebar_nav_row(
+                                    "diag-proto-all",
+                                    IconName::Layers,
+                                    t(lang, "全部", "All"),
+                                    Some((
+                                        total_sockets.to_string(),
+                                        neutral_badge.0,
+                                        neutral_badge.1,
+                                    )),
+                                    active_tab == DiagnosticsTab::Sockets
+                                        && proto_filter == ProtocolFilter::All,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.protocol_filter = ProtocolFilter::All;
+                                        this.active_tab = DiagnosticsTab::Sockets;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                sidebar_nav_row(
+                                    "diag-proto-tcp",
+                                    IconName::Activity,
+                                    "TCP",
+                                    Some((
+                                        tcp_sockets.to_string(),
+                                        theme.cpu_blue,
+                                        theme.cpu_blue_fill,
+                                    )),
+                                    active_tab == DiagnosticsTab::Sockets
+                                        && proto_filter == ProtocolFilter::Tcp,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.protocol_filter = ProtocolFilter::Tcp;
+                                        this.active_tab = DiagnosticsTab::Sockets;
+                                        cx.notify();
+                                    },
+                                )),
+                            )
+                            .child(
+                                sidebar_nav_row(
+                                    "diag-proto-udp",
+                                    IconName::Zap,
+                                    "UDP",
+                                    Some((
+                                        udp_sockets.to_string(),
+                                        theme.net_cyan,
+                                        theme.net_cyan_fill,
+                                    )),
+                                    active_tab == DiagnosticsTab::Sockets
+                                        && proto_filter == ProtocolFilter::Udp,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.protocol_filter = ProtocolFilter::Udp;
+                                        this.active_tab = DiagnosticsTab::Sockets;
+                                        cx.notify();
+                                    },
+                                )),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .child(Self::render_sidebar_psi_card(psi, lang, &theme)),
+            );
+
+        let compact_top_bar = (!show_sidebar).then(|| {
+            let cleaner_tab_label = if cleaner_total_reclaimable > 0 {
+                format!(
+                    "{} ({})",
+                    t(lang, "空间清理", "Cleaner"),
+                    format_bytes(cleaner_total_reclaimable)
+                )
+            } else {
+                t(lang, "空间清理", "Cleaner").to_string()
+            };
             let tabs = [
                 (
                     DiagnosticsTab::Sockets,
@@ -1617,6 +2840,7 @@ impl Render for DiagnosticsView {
                     IconName::Shield,
                     format!("{} ({})", t(lang, "文件锁定位", "File Locks"), locks_count),
                 ),
+                (DiagnosticsTab::Cleaner, IconName::Trash, cleaner_tab_label),
             ];
             let hover_bg = theme.row_hover;
             let text_primary = theme.text_primary;
@@ -1674,8 +2898,12 @@ impl Render for DiagnosticsView {
                                             theme.text_secondary
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.active_tab = tab;
-                                            cx.notify();
+                                            if tab == DiagnosticsTab::Cleaner {
+                                                this.activate_cleaner_tab(cx);
+                                            } else {
+                                                this.active_tab = tab;
+                                                cx.notify();
+                                            }
                                         }));
 
                                     if active {
@@ -1713,34 +2941,85 @@ impl Render for DiagnosticsView {
                         .child(self.render_refresh_sockets_button(lang, &theme, cx)),
                 );
             }
+            top_bar
+        });
 
-            let show_remote = vw >= 980.0;
-            let body = match active_tab {
-                DiagnosticsTab::Sockets => {
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .flex()
-                        .child(self.render_sockets_pane(
-                            sockets,
-                            show_remote,
-                            false,
-                            false,
-                            lang,
-                            &theme,
-                            cx,
-                        ))
-                }
-                DiagnosticsTab::FileLocks => div().flex_1().min_h_0().flex().child(
-                    self.render_file_locks_pane(locks, psi, false, true, density, lang, &theme, cx),
-                ),
-            };
+        let show_remote = if show_sidebar {
+            vw >= 1120.0
+        } else {
+            vw >= 980.0
+        };
+        let stage_body = match active_tab {
+            DiagnosticsTab::Sockets => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_sockets_pane(
+                        sockets,
+                        show_remote,
+                        show_sidebar,
+                        show_sidebar,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+            DiagnosticsTab::FileLocks => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_file_locks_pane(
+                        locks,
+                        psi,
+                        show_sidebar,
+                        true,
+                        density,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+            DiagnosticsTab::Cleaner => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_cleaner_pane(
+                        &cleaner_items,
+                        cleaner_scanning,
+                        cleaner_running,
+                        cleaner_last_summary.as_ref(),
+                        density,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+        };
+        let stage_body = subpage_transition("diagnostics-subpage", self.subpage_epoch, stage_body);
 
-            content_stage_sheet(&theme)
-                .p(px(density.card_pad()))
-                .gap(px(density.section_gap()))
-                .child(top_bar)
-                .child(body)
-        }
+        let stage = content_stage_sheet(&theme)
+            .p(px(density.card_pad()))
+            .gap(px(density.section_gap()))
+            .children(compact_top_bar)
+            .child(stage_body);
+
+        let sidebar_slot = animated_sidebar_slot(
+            "diagnostics-sidebar",
+            200.0,
+            show_sidebar,
+            window,
+            cx,
+            sidebar,
+        );
+
+        div()
+            .size_full()
+            .flex()
+            .flex_row()
+            .child(sidebar_slot)
+            .child(stage)
     }
 }

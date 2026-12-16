@@ -634,9 +634,10 @@ fn build_candidate_status(
     let Some(selected_asset) = select_asset_for_install_kind(&release.assets, install_kind) else {
         return UpdateStatus::Failed {
             message: format!(
-                "Release {} has no compatible package asset for {}",
+                "Release {} has no compatible package asset for {} ({})",
                 version_label,
-                install_kind.label()
+                install_kind.label(),
+                std::env::consts::ARCH
             ),
         };
     };
@@ -673,6 +674,14 @@ fn select_asset_for_install_kind<'a>(
     assets: &'a [GithubReleaseAsset],
     install_kind: &InstallKind,
 ) -> Option<&'a GithubReleaseAsset> {
+    select_asset_for_arch(assets, install_kind, std::env::consts::ARCH)
+}
+
+fn select_asset_for_arch<'a>(
+    assets: &'a [GithubReleaseAsset],
+    install_kind: &InstallKind,
+    arch: &str,
+) -> Option<&'a GithubReleaseAsset> {
     let non_checksum = |asset: &&GithubReleaseAsset| {
         !asset.name.eq_ignore_ascii_case("SHA256SUMS.txt")
             && !asset.name.to_ascii_lowercase().ends_with(".sha256")
@@ -686,14 +695,28 @@ fn select_asset_for_install_kind<'a>(
             .find(|a| a.name.to_ascii_lowercase().ends_with(&lower_suffix))
     };
 
+    let (appimage_suffix, deb_suffix, rpm_suffix, tarball_suffix) = match arch {
+        "x86_64" => (
+            "-x86_64.AppImage",
+            "_amd64.deb",
+            ".x86_64.rpm",
+            "x86_64-unknown-linux-gnu.tar.gz",
+        ),
+        "aarch64" => (
+            "-aarch64.AppImage",
+            "_arm64.deb",
+            ".aarch64.rpm",
+            "aarch64-unknown-linux-gnu.tar.gz",
+        ),
+        _ => return None,
+    };
+
     match install_kind {
-        InstallKind::AppImage { .. } => find_suffix(".AppImage"),
-        InstallKind::DebPackage { .. } => find_suffix("_amd64.deb").or_else(|| find_suffix(".deb")),
-        InstallKind::RpmPackage { .. } => {
-            find_suffix(".x86_64.rpm").or_else(|| find_suffix(".rpm"))
-        }
+        InstallKind::AppImage { .. } => find_suffix(appimage_suffix),
+        InstallKind::DebPackage { .. } => find_suffix(deb_suffix),
+        InstallKind::RpmPackage { .. } => find_suffix(rpm_suffix),
         InstallKind::StandaloneBinary { .. } | InstallKind::ManagedReadOnly { .. } => {
-            find_suffix("x86_64-unknown-linux-gnu.tar.gz").or_else(|| find_suffix(".AppImage"))
+            find_suffix(tarball_suffix).or_else(|| find_suffix(appimage_suffix))
         }
     }
 }
@@ -1784,9 +1807,19 @@ mod tests {
                     "size": 25165824
                 },
                 {
+                    "name": format!("Coolview-{ver_no_v}-aarch64.AppImage"),
+                    "browser_download_url": format!("https://example.invalid/Coolview-{ver_no_v}-aarch64.AppImage"),
+                    "size": 24117248
+                },
+                {
                     "name": format!("coolview_{ver_no_v}_amd64.deb"),
                     "browser_download_url": format!("https://example.invalid/coolview_{ver_no_v}_amd64.deb"),
                     "size": 9437184
+                },
+                {
+                    "name": format!("coolview_{ver_no_v}_arm64.deb"),
+                    "browser_download_url": format!("https://example.invalid/coolview_{ver_no_v}_arm64.deb"),
+                    "size": 9175040
                 },
                 {
                     "name": format!("coolview-{ver_no_v}.x86_64.rpm"),
@@ -1794,9 +1827,19 @@ mod tests {
                     "size": 9961472
                 },
                 {
+                    "name": format!("coolview-{ver_no_v}.aarch64.rpm"),
+                    "browser_download_url": format!("https://example.invalid/coolview-{ver_no_v}.aarch64.rpm"),
+                    "size": 9699328
+                },
+                {
                     "name": format!("coolview-{ver_no_v}-x86_64-unknown-linux-gnu.tar.gz"),
                     "browser_download_url": format!("https://example.invalid/coolview-{ver_no_v}-x86_64-unknown-linux-gnu.tar.gz"),
                     "size": 8388608
+                },
+                {
+                    "name": format!("coolview-{ver_no_v}-aarch64-unknown-linux-gnu.tar.gz"),
+                    "browser_download_url": format!("https://example.invalid/coolview-{ver_no_v}-aarch64-unknown-linux-gnu.tar.gz"),
+                    "size": 8126464
                 },
                 {
                     "name": "SHA256SUMS.txt",
@@ -1824,9 +1867,19 @@ mod tests {
                     "size": 25000000
                 },
                 {
+                    "name": "Coolview-preview-aarch64.AppImage",
+                    "browser_download_url": "https://example.invalid/Coolview-preview-aarch64.AppImage",
+                    "size": 24000000
+                },
+                {
                     "name": "coolview_preview_amd64.deb",
                     "browser_download_url": "https://example.invalid/coolview_preview_amd64.deb",
                     "size": 9100000
+                },
+                {
+                    "name": "coolview_preview_arm64.deb",
+                    "browser_download_url": "https://example.invalid/coolview_preview_arm64.deb",
+                    "size": 8900000
                 },
                 {
                     "name": "SHA256SUMS.txt",
@@ -1855,6 +1908,15 @@ mod tests {
             path: PathBuf::from("/tmp/Coolview.AppImage"),
         };
 
+        let expected_appimage_020 = match std::env::consts::ARCH {
+            "aarch64" => "Coolview-0.2.0-aarch64.AppImage",
+            _ => "Coolview-0.2.0-x86_64.AppImage",
+        };
+        let expected_deb_011 = match std::env::consts::ARCH {
+            "aarch64" => "coolview_0.1.1_arm64.deb",
+            _ => "coolview_0.1.1_amd64.deb",
+        };
+
         // 0.1.0 vs 0.2.0 -> Available
         let transport_newer = MockTransport::default().with_text(
             STABLE_RELEASE_API_URL,
@@ -1868,7 +1930,7 @@ mod tests {
         ) {
             UpdateStatus::Available(candidate) => {
                 assert_eq!(candidate.version_label, "v0.2.0");
-                assert_eq!(candidate.asset_name, "Coolview-0.2.0-x86_64.AppImage");
+                assert_eq!(candidate.asset_name, expected_appimage_020);
                 assert_eq!(candidate.remote_sha.as_deref(), Some("8b91c2a"));
                 assert!(!candidate.notes_summary.contains("```"));
                 assert!(candidate.notes_summary.contains("GPU sensor telemetry"));
@@ -1904,7 +1966,7 @@ mod tests {
         match check_for_updates(&transport_patch, local, UpdateChannel::Stable, &deb_kind) {
             UpdateStatus::Available(candidate) => {
                 assert_eq!(candidate.version_label, "v0.1.1");
-                assert_eq!(candidate.asset_name, "coolview_0.1.1_amd64.deb");
+                assert_eq!(candidate.asset_name, expected_deb_011);
             }
             other => panic!("expected Available for v0.1.1, got {other:?}"),
         }
@@ -1938,6 +2000,10 @@ mod tests {
         );
         let transport_diff =
             MockTransport::default().with_text(PREVIEW_RELEASE_API_URL, Ok(diff_json));
+        let expected_preview_appimage = match std::env::consts::ARCH {
+            "aarch64" => "Coolview-preview-aarch64.AppImage",
+            _ => "Coolview-preview-x86_64.AppImage",
+        };
         match check_for_updates(
             &transport_diff,
             local,
@@ -1948,7 +2014,7 @@ mod tests {
                 assert_eq!(candidate.channel, UpdateChannel::Preview);
                 assert_eq!(candidate.version_label, "0.1.0-dev.8b91c2a");
                 assert_eq!(candidate.remote_sha.as_deref(), Some("8b91c2a"));
-                assert_eq!(candidate.asset_name, "Coolview-preview-x86_64.AppImage");
+                assert_eq!(candidate.asset_name, expected_preview_appimage);
                 assert_eq!(
                     candidate.notes_summary,
                     "Automated Preview build from main (8b91c2a)."
@@ -2413,5 +2479,112 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&test_dir);
+    }
+
+    #[test]
+    fn select_asset_for_arch_matches_x86_64_and_aarch64_and_rejects_wrong_arch() {
+        let mk_asset = |name: &str| GithubReleaseAsset {
+            name: name.to_string(),
+            browser_download_url: format!("https://example.invalid/{name}"),
+            size: 1024,
+        };
+
+        let x86_assets = vec![
+            mk_asset("Coolview-0.2.0-x86_64.AppImage"),
+            mk_asset("coolview_0.2.0_amd64.deb"),
+            mk_asset("coolview-0.2.0.x86_64.rpm"),
+            mk_asset("coolview-0.2.0-x86_64-unknown-linux-gnu.tar.gz"),
+            mk_asset("SHA256SUMS.txt"),
+        ];
+        let arm_assets = vec![
+            mk_asset("Coolview-0.2.0-aarch64.AppImage"),
+            mk_asset("coolview_0.2.0_arm64.deb"),
+            mk_asset("coolview-0.2.0.aarch64.rpm"),
+            mk_asset("coolview-0.2.0-aarch64-unknown-linux-gnu.tar.gz"),
+            mk_asset("SHA256SUMS.txt"),
+        ];
+        let mut combined_assets = Vec::new();
+        combined_assets.extend(x86_assets.clone());
+        combined_assets.extend(arm_assets.clone());
+
+        let appimage = InstallKind::AppImage {
+            path: PathBuf::from("/tmp/Coolview.AppImage"),
+        };
+        let deb = InstallKind::DebPackage {
+            exe_path: PathBuf::from("/usr/bin/coolview"),
+        };
+        let rpm = InstallKind::RpmPackage {
+            exe_path: PathBuf::from("/usr/bin/coolview"),
+        };
+        let standalone = InstallKind::StandaloneBinary {
+            exe_path: PathBuf::from("/home/user/.local/bin/coolview"),
+        };
+
+        // Combined dual-arch release: x86_64 picks x86_64/amd64 assets across all 4 install kinds.
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &appimage, "x86_64").map(|a| a.name.as_str()),
+            Some("Coolview-0.2.0-x86_64.AppImage")
+        );
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &deb, "x86_64").map(|a| a.name.as_str()),
+            Some("coolview_0.2.0_amd64.deb")
+        );
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &rpm, "x86_64").map(|a| a.name.as_str()),
+            Some("coolview-0.2.0.x86_64.rpm")
+        );
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &standalone, "x86_64").map(|a| a.name.as_str()),
+            Some("coolview-0.2.0-x86_64-unknown-linux-gnu.tar.gz")
+        );
+
+        // Combined dual-arch release: aarch64 picks aarch64/arm64 assets across all 4 install kinds.
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &appimage, "aarch64").map(|a| a.name.as_str()),
+            Some("Coolview-0.2.0-aarch64.AppImage")
+        );
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &deb, "aarch64").map(|a| a.name.as_str()),
+            Some("coolview_0.2.0_arm64.deb")
+        );
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &rpm, "aarch64").map(|a| a.name.as_str()),
+            Some("coolview-0.2.0.aarch64.rpm")
+        );
+        assert_eq!(
+            select_asset_for_arch(&combined_assets, &standalone, "aarch64")
+                .map(|a| a.name.as_str()),
+            Some("coolview-0.2.0-aarch64-unknown-linux-gnu.tar.gz")
+        );
+
+        // Strict cross-arch rejection: aarch64 MUST NEVER fall back to x86_64/amd64 assets.
+        for kind in [&appimage, &deb, &rpm, &standalone] {
+            assert!(
+                select_asset_for_arch(&x86_assets, kind, "aarch64").is_none(),
+                "aarch64 must reject x86_64-only assets for {kind:?}"
+            );
+            assert!(
+                select_asset_for_arch(&arm_assets, kind, "x86_64").is_none(),
+                "x86_64 must reject aarch64-only assets for {kind:?}"
+            );
+            assert!(
+                select_asset_for_arch(&combined_assets, kind, "riscv64").is_none(),
+                "unsupported arch must not match any asset for {kind:?}"
+            );
+        }
+
+        // StandaloneBinary falls back to same-arch AppImage only when tarball is absent.
+        let appimage_only = vec![
+            mk_asset("Coolview-0.2.0-x86_64.AppImage"),
+            mk_asset("Coolview-0.2.0-aarch64.AppImage"),
+        ];
+        assert_eq!(
+            select_asset_for_arch(&appimage_only, &standalone, "x86_64").map(|a| a.name.as_str()),
+            Some("Coolview-0.2.0-x86_64.AppImage")
+        );
+        assert_eq!(
+            select_asset_for_arch(&appimage_only, &standalone, "aarch64").map(|a| a.name.as_str()),
+            Some("Coolview-0.2.0-aarch64.AppImage")
+        );
     }
 }

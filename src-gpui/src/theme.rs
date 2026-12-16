@@ -85,6 +85,7 @@ pub const SHAPE_SM: f32 = 7.5;
 pub const SHAPE_MD: f32 = 10.0;
 pub const SHAPE_LG: f32 = 11.0;
 pub const SHAPE_SHEET: f32 = 13.0;
+#[allow(dead_code)]
 pub const SHAPE_XL: f32 = 16.0;
 
 /// Convert a 24-bit RGB hex value and alpha into GPUI `Hsla`.
@@ -242,7 +243,7 @@ impl ThemePalette {
 
             transparent: hsla(0.0, 0.0, 0.0, 0.0),
             scrim: hex_rgba(0x05070B, 0.62),
-            focus_ring: hex_rgba(0x0A84FF, 0.62),
+            focus_ring: hex_rgba(0x3B9BFF, 0.68),
 
             primary_container,
             on_primary_container,
@@ -293,7 +294,7 @@ impl ThemePalette {
             glass_cluster_bg: hex_rgba(0x161920, 0.96),
             glass_slider_top: hex_rgba(0x3A4150, 1.0),
             glass_slider_bottom: hex_rgba(0x2B303C, 1.0),
-            glass_specular_rim: hex_rgba(0xFFFFFF, 0.16),
+            glass_specular_rim: hex_rgba(0xFFFFFF, 0.15),
             glass_outer_edge: hex_rgba(0xFFFFFF, 0.105),
         }
     }
@@ -333,7 +334,7 @@ impl ThemePalette {
 
             transparent: hsla(0.0, 0.0, 0.0, 0.0),
             scrim: hex_rgba(0x0F172A, 0.26),
-            focus_ring: hex_rgba(0x007AFF, 0.48),
+            focus_ring: hex_rgba(0x0066DC, 0.52),
 
             primary_container,
             on_primary_container,
@@ -381,11 +382,11 @@ impl ThemePalette {
             danger: hex_rgba(0xDC2626, 1.0),
 
             glass_sidebar_bg: hex_rgba(0xF6F7FA, 0.97),
-            glass_cluster_bg: hex_rgba(0xE3E6EC, 0.94),
+            glass_cluster_bg: hex_rgba(0xE1E5EC, 0.95),
             glass_slider_top: hex_rgba(0xFFFFFF, 1.0),
             glass_slider_bottom: hex_rgba(0xF7F9FC, 1.0),
             glass_specular_rim: hex_rgba(0xFFFFFF, 0.92),
-            glass_outer_edge: hex_rgba(0x0F172A, 0.12),
+            glass_outer_edge: hex_rgba(0x0F172A, 0.115),
         }
     }
 
@@ -528,7 +529,9 @@ impl UiDensity {
 /// `Input`, `Button`, Linux CSD `WindowBorder`, and scrollbars) with Coolview's macOS 27
 /// Golden Gate dark/light palette.
 pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
+    use gpui_kit::base::Spring;
     use gpui_kit::component::{Theme, ThemeMode, ThemeToken};
+    use std::time::Duration;
 
     let palette = ThemePalette::from_dark(dark);
     let mode = if dark {
@@ -568,6 +571,14 @@ pub fn sync_gpui_theme(dark: bool, cx: &mut gpui_kit::App) {
         theme.radius = px(SHAPE_SM);
         theme.radius_lg = px(SHAPE_MD);
         theme.window_radius = px(20.0);
+        // macOS 27 Golden Gate crisp desktop spring physics:
+        // Fast attack + near-critical damping (zero sluggishness or bouncy overshoot)
+        theme.motion.spring_move = Spring::new(Duration::from_millis(200))
+            .with_damping(0.94)
+            .with_epsilon(0.1);
+        theme.motion.spring_control = Spring::new(Duration::from_millis(150))
+            .with_damping(0.92)
+            .with_epsilon(0.005);
         theme.font_family = SharedString::from(ui_font_family());
         theme.mono_font_family = SharedString::from(mono_font_family());
         theme.font_size = px(13.5);
