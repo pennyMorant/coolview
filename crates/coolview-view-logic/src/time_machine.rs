@@ -75,6 +75,9 @@ pub struct ScrubInspection {
     pub seconds_ago: u64,
     pub raw_value: f32,
     pub formatted_value: String,
+    /// Optional dual-channel breakdown string for hover scrubbing (e.g. Kernel %, GPU Temp, R/W, RX/TX).
+    #[serde(default)]
+    pub secondary_summary: Option<String>,
     pub psi: PsiMetrics,
     pub top_processes: Vec<ProcessDigest>,
 }
@@ -114,6 +117,45 @@ fn is_percentage_metric(metric: MetricKind) -> bool {
         metric,
         MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu
     )
+}
+
+/// Build a dual-channel `(primary, secondary)` raw time-series slice for bespoke charts:
+/// - `Cpu` -> `(cpu_total_pct, cpu_kernel_pct)`
+/// - `Gpu` -> `(gpu_total_pct, gpu_temp_c.unwrap_or(0.0))`
+/// - `Disk` -> `(disk_read_bps, disk_write_bps)` (falls back to `(disk_total_bps, 0.0)` for legacy history)
+/// - `Network` -> `(net_rx_bps, net_tx_bps)`
+/// - `Memory` -> `(mem_used_pct, 0.0)`
+pub fn build_dual_metric_series(
+    points: &[HistoryPoint],
+    metric: MetricKind,
+    range: TimeRange,
+    now_ms: u64,
+) -> (Vec<f32>, Vec<f32>) {
+    let min_ts = now_ms.saturating_sub(range.duration_ms());
+    let mut windowed: Vec<&HistoryPoint> =
+        points.iter().filter(|p| p.timestamp_ms >= min_ts).collect();
+    windowed.sort_by_key(|p| p.timestamp_ms);
+
+    let mut primary = Vec::with_capacity(windowed.len());
+    let mut secondary = Vec::with_capacity(windowed.len());
+    for p in windowed {
+        let (a, b) = match metric {
+            MetricKind::Cpu => (p.cpu_total_pct, p.cpu_kernel_pct),
+            MetricKind::Memory => (extract_raw_value(p, MetricKind::Memory), 0.0),
+            MetricKind::Gpu => (p.gpu_total_pct.unwrap_or(0.0), p.gpu_temp_c.unwrap_or(0.0)),
+            MetricKind::Disk => {
+                if p.disk_read_bps == 0 && p.disk_write_bps == 0 && p.disk_total_bps > 0 {
+                    (p.disk_total_bps as f32, 0.0)
+                } else {
+                    (p.disk_read_bps as f32, p.disk_write_bps as f32)
+                }
+            }
+            MetricKind::Network => (p.net_rx_bps as f32, p.net_tx_bps as f32),
+        };
+        primary.push(if a.is_finite() { a.max(0.0) } else { 0.0 });
+        secondary.push(if b.is_finite() { b.max(0.0) } else { 0.0 });
+    }
+    (primary, secondary)
 }
 
 /// Build a normalized time-series slice for the requested metric and time window.
@@ -197,11 +239,34 @@ pub fn scrub_history_at_ratio(
     let mut top_processes = nearest.top_processes.clone();
     sort_digests_for_metric(&mut top_processes, metric);
 
+    let secondary_summary = match metric {
+        MetricKind::Cpu => Some(format!("Kernel {:.1}%", nearest.cpu_kernel_pct.max(0.0))),
+        MetricKind::Gpu => nearest.gpu_temp_c.map(|c| format!("{c:.0}°C")),
+        MetricKind::Disk => {
+            if nearest.disk_read_bps > 0 || nearest.disk_write_bps > 0 {
+                Some(format!(
+                    "R {} · W {}",
+                    format_bps(nearest.disk_read_bps),
+                    format_bps(nearest.disk_write_bps)
+                ))
+            } else {
+                None
+            }
+        }
+        MetricKind::Network => Some(format!(
+            "RX {} · TX {}",
+            format_bps(nearest.net_rx_bps),
+            format_bps(nearest.net_tx_bps)
+        )),
+        MetricKind::Memory => None,
+    };
+
     Some(ScrubInspection {
         timestamp_ms: nearest.timestamp_ms,
         seconds_ago: now_ms.saturating_sub(nearest.timestamp_ms) / 1000,
         raw_value: clean_raw,
         formatted_value: format_metric_value(metric, clean_raw),
+        secondary_summary,
         psi: nearest.psi,
         top_processes,
     })
@@ -227,10 +292,14 @@ mod tests {
         HistoryPoint {
             timestamp_ms: ts_ms,
             cpu_total_pct: cpu,
+            cpu_kernel_pct: cpu * 0.25,
             mem_used_bytes: 8_000_000_000,
             mem_total_bytes: 16_000_000_000,
             gpu_total_pct: Some(cpu * 0.5),
+            gpu_temp_c: Some(55.0),
             disk_total_bps: disk_bps,
+            disk_read_bps: disk_bps / 2,
+            disk_write_bps: disk_bps.saturating_sub(disk_bps / 2),
             net_rx_bps: 100_000,
             net_tx_bps: 50_000,
             psi: PsiMetrics {
@@ -301,5 +370,45 @@ mod tests {
         assert!(
             scrub_history_at_ratio(&[], MetricKind::Cpu, TimeRange::Live60s, now_ms, 0.5).is_none()
         );
+    }
+
+    #[test]
+    fn builds_dual_metric_series_and_scrub_secondary_summary() {
+        let now_ms = 100_000;
+        let mut legacy_disk = sample_point(60_000, 40.0, 2_000_000);
+        legacy_disk.disk_read_bps = 0;
+        legacy_disk.disk_write_bps = 0;
+        let split_disk = sample_point(90_000, 60.0, 4_000_000);
+        let points = vec![legacy_disk, split_disk];
+
+        let (cpu_total, cpu_kernel) =
+            build_dual_metric_series(&points, MetricKind::Cpu, TimeRange::Live60s, now_ms);
+        assert_eq!(cpu_total, vec![40.0, 60.0]);
+        assert_eq!(cpu_kernel, vec![10.0, 15.0]);
+
+        let (gpu_load, gpu_temp) =
+            build_dual_metric_series(&points, MetricKind::Gpu, TimeRange::Live60s, now_ms);
+        assert_eq!(gpu_load, vec![20.0, 30.0]);
+        assert_eq!(gpu_temp, vec![55.0, 55.0]);
+
+        // Disk falls back to (disk_total_bps, 0) for legacy samples lacking split read/write.
+        let (disk_r, disk_w) =
+            build_dual_metric_series(&points, MetricKind::Disk, TimeRange::Live60s, now_ms);
+        assert_eq!(disk_r, vec![2_000_000.0, 2_000_000.0]);
+        assert_eq!(disk_w, vec![0.0, 2_000_000.0]);
+
+        let (net_rx, net_tx) =
+            build_dual_metric_series(&points, MetricKind::Network, TimeRange::Live60s, now_ms);
+        assert_eq!(net_rx, vec![100_000.0, 100_000.0]);
+        assert_eq!(net_tx, vec![50_000.0, 50_000.0]);
+
+        let cpu_hit =
+            scrub_history_at_ratio(&points, MetricKind::Cpu, TimeRange::Live60s, now_ms, 0.9)
+                .unwrap();
+        assert_eq!(cpu_hit.secondary_summary.as_deref(), Some("Kernel 15.0%"));
+        let gpu_hit =
+            scrub_history_at_ratio(&points, MetricKind::Gpu, TimeRange::Live60s, now_ms, 0.9)
+                .unwrap();
+        assert_eq!(gpu_hit.secondary_summary.as_deref(), Some("55°C"));
     }
 }

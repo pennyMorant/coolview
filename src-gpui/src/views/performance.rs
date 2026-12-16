@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use coolview_app::AppLanguage;
 use coolview_core::model::{CpuCoreMetric, HostStaticInfo, SystemSnapshot};
 use coolview_view_logic::{
-    MetricKind, TimeRange, build_metric_series, compact_disk_model, compact_freq_ghz,
-    compact_gpu_model, format_bps, format_bytes, format_freq_mhz, format_pct,
+    MetricKind, TimeRange, build_dual_metric_series, build_metric_series, compact_disk_model,
+    compact_freq_ghz, compact_gpu_model, format_bps, format_bytes, format_freq_mhz, format_pct,
     scrub_history_at_ratio,
 };
 use gpui_kit::{
@@ -23,6 +23,7 @@ use crate::theme::{
     SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
 };
 use crate::widgets::anim::{cubic_ease_out, exp_smooth, lerp_hsla, morph_series};
+use crate::widgets::butterfly_chart::{ButterflyChartConfig, butterfly_chart};
 use crate::widgets::macos_chrome::{
     animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_cluster,
     glass_slider_bg, sidebar_section_title, subpage_transition,
@@ -30,7 +31,8 @@ use crate::widgets::macos_chrome::{
 use crate::widgets::micro_bar::{full_width_bar, perceptual_throughput_ratio};
 use crate::widgets::mini_sparkline::ambient_sparkline;
 use crate::widgets::spline_chart::{
-    ChartBoundsHandle, SplineChartConfig, new_chart_bounds_handle, pointer_x_to_ratio, spline_chart,
+    ChartBoundsHandle, SecondarySeriesConfig, SplineChartConfig, new_chart_bounds_handle,
+    pointer_x_to_ratio, spline_chart,
 };
 
 const MORPH_DURATION_MS: f32 = 180.0;
@@ -92,6 +94,8 @@ pub struct PerformanceView {
     snapshot_changed_at: Option<Instant>,
     cached_series_key: Option<(u64, MetricKind, TimeRange)>,
     cached_raw_values: Vec<f32>,
+    cached_primary_series: Vec<f32>,
+    cached_secondary_series: Vec<f32>,
     frame_pace_task: Option<Task<()>>,
 }
 
@@ -122,6 +126,8 @@ impl PerformanceView {
             snapshot_changed_at: None,
             cached_series_key: None,
             cached_raw_values: Vec::new(),
+            cached_primary_series: Vec::new(),
+            cached_secondary_series: Vec::new(),
             frame_pace_task: None,
         }
     }
@@ -2050,31 +2056,43 @@ impl PerformanceView {
             .filter(|z| z.compr_data_bytes > 0)
             .map(|z| z.compression_ratio());
         let cache_bytes = mem.cached_bytes.saturating_add(mem.buffers_bytes);
-        let active_bytes = mem.used_bytes.saturating_sub(zram_used);
+        let slab_bytes = mem.slab_bytes;
+        let active_bytes = mem
+            .used_bytes
+            .saturating_sub(zram_used)
+            .saturating_sub(slab_bytes.min(mem.used_bytes.saturating_sub(zram_used)));
         let avail_bytes = mem.available_bytes;
 
         let active_pct = ((active_bytes as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
+        let slab_pct = ((slab_bytes as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
         let cache_pct = ((cache_bytes as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
         let zram_pct = ((zram_used as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
-        let free_pct = (100.0 - active_pct - cache_pct - zram_pct).max(0.0);
+        let free_pct = (100.0 - active_pct - slab_pct - cache_pct - zram_pct).max(0.0);
 
         let mono_font = mono_font_family();
-        let mut segments: Vec<(String, u64, f32, Hsla, bool)> = vec![
-            (
-                t(lang, "活跃应用", "Active").to_string(),
-                active_bytes,
-                active_pct,
-                theme.mem_violet,
+        let mut segments: Vec<(String, u64, f32, Hsla, bool)> = vec![(
+            t(lang, "活跃应用", "Active").to_string(),
+            active_bytes,
+            active_pct,
+            theme.mem_violet,
+            false,
+        )];
+        if slab_bytes > 0 {
+            segments.push((
+                t(lang, "内核 Slab", "Kernel Slab").to_string(),
+                slab_bytes,
+                slab_pct,
+                theme.disk_amber,
                 false,
-            ),
-            (
-                t(lang, "页面缓存", "Page Cache").to_string(),
-                cache_bytes,
-                cache_pct,
-                theme.cpu_blue,
-                false,
-            ),
-        ];
+            ));
+        }
+        segments.push((
+            t(lang, "页面缓存", "Page Cache").to_string(),
+            cache_bytes,
+            cache_pct,
+            theme.cpu_blue,
+            false,
+        ));
         if zram_used > 0 {
             let zram_lbl = match zram_ratio {
                 Some(r) => format!("ZRAM ({r:.1}x)"),
@@ -2171,6 +2189,104 @@ impl PerformanceView {
             );
         }
 
+        let zram_funnel = mem
+            .zram
+            .as_ref()
+            .filter(|z| z.orig_data_bytes > 0 && z.compr_data_bytes > 0)
+            .map(|z| {
+                let compr_ratio =
+                    (z.compr_data_bytes as f64 / z.orig_data_bytes as f64).clamp(0.05, 1.0) as f32;
+                let saved_bytes = z.orig_data_bytes.saturating_sub(z.compr_data_bytes);
+                let ratio_x = z.compression_ratio();
+                div()
+                    .w_full()
+                    .pt(px(6.0))
+                    .border_t_1()
+                    .border_color(theme.border_subtle)
+                    .flex()
+                    .flex_col()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.net_cyan)
+                                            .child(t(
+                                                lang,
+                                                "ZRAM 压缩漏斗",
+                                                "ZRAM Compression Funnel",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_muted)
+                                            .child(format!(
+                                                "{} / {}",
+                                                format_bytes(z.orig_data_bytes),
+                                                format_bytes(z.compr_data_bytes)
+                                            )),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .font_family(mono_font)
+                                    .text_size(px(11.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.status_healthy)
+                                    .child(if lang.is_zh() {
+                                        format!(
+                                            "省出 {} ({ratio_x:.2}x)",
+                                            format_bytes(saved_bytes)
+                                        )
+                                    } else {
+                                        format!(
+                                            "Saved {} ({ratio_x:.2}x)",
+                                            format_bytes(saved_bytes)
+                                        )
+                                    }),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(7.0))
+                            .rounded(px(SHAPE_XS))
+                            .bg(theme.net_cyan.opacity(0.18))
+                            .overflow_hidden()
+                            .flex()
+                            .flex_row()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(theme.net_cyan)
+                                    .flex_grow(compr_ratio)
+                                    .flex_basis(px(0.0)),
+                            )
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex_grow((1.0 - compr_ratio).max(0.0))
+                                    .flex_basis(px(0.0)),
+                            ),
+                    )
+            });
+
         let stage = div()
             .w_full()
             .px(px(12.0))
@@ -2183,7 +2299,8 @@ impl PerformanceView {
             .flex_col()
             .gap(px(9.0))
             .child(ribbon)
-            .child(legend);
+            .child(legend)
+            .children(zram_funnel);
 
         let header = div()
             .flex()
@@ -4960,7 +5077,11 @@ impl Render for PerformanceView {
             if self.cached_series_key != Some(series_key) {
                 let series =
                     build_metric_series(&state.history_cache, self.metric, self.range, now_ms);
+                let (prim, sec) =
+                    build_dual_metric_series(&state.history_cache, self.metric, self.range, now_ms);
                 self.cached_raw_values = series.iter().map(|s| s.raw_value).collect();
+                self.cached_primary_series = prim;
+                self.cached_secondary_series = sec;
                 self.cached_series_key = Some(series_key);
             }
             let scrub_inspection = self.hover_ratio.and_then(|ratio| {
@@ -5019,14 +5140,17 @@ impl Render for PerformanceView {
         }
 
         let raw_values = &self.cached_raw_values;
+        let is_butterfly = matches!(self.metric, MetricKind::Disk | MetricKind::Network);
         let target_max_value = match self.metric {
             MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => 100.0,
             MetricKind::Disk | MetricKind::Network => {
-                raw_values
+                let peak = self
+                    .cached_primary_series
                     .iter()
+                    .chain(self.cached_secondary_series.iter())
                     .copied()
-                    .fold(1024.0_f32 * 1024.0, f32::max)
-                    * 1.15
+                    .fold(1024.0_f32 * 512.0, f32::max);
+                peak * 1.15
             }
         };
 
@@ -5433,6 +5557,9 @@ impl Render for PerformanceView {
 
         let range_seg = self.render_range_segmented(&theme, cx);
 
+        let has_gpu_temp =
+            self.metric == MetricKind::Gpu && self.cached_secondary_series.iter().any(|&v| v > 1.0);
+
         let (y_top_label, y_mid_label, y_bot_label, y_axis_w) = match self.metric {
             MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => (
                 "100%".to_string(),
@@ -5440,12 +5567,24 @@ impl Render for PerformanceView {
                 "0%".to_string(),
                 38.0_f32,
             ),
-            MetricKind::Disk | MetricKind::Network => (
-                format_bps(denom.max(0.0) as u64),
-                format_bps((denom * 0.5).max(0.0) as u64),
-                "0 B/s".to_string(),
-                68.0_f32,
-            ),
+            MetricKind::Disk => {
+                let peak = format_bps(denom.max(0.0) as u64);
+                (
+                    format!("R {peak}"),
+                    "0".to_string(),
+                    format!("W {peak}"),
+                    78.0_f32,
+                )
+            }
+            MetricKind::Network => {
+                let peak = format_bps(denom.max(0.0) as u64);
+                (
+                    format!("RX {peak}"),
+                    "0".to_string(),
+                    format!("TX {peak}"),
+                    82.0_f32,
+                )
+            }
         };
         let (x_start_label, x_mid_label, x_end_label) = match self.range {
             TimeRange::Live60s => ("-60s", "-30s", t(lang, "实时", "Live")),
@@ -5464,11 +5603,101 @@ impl Render for PerformanceView {
             .justify_between()
             .items_end()
             .font_family(mono_font)
-            .text_size(px(11.5))
+            .text_size(px(11.0))
             .text_color(theme.text_muted)
             .child(div().truncate().child(SharedString::from(y_top_label)))
             .child(div().truncate().child(SharedString::from(y_mid_label)))
             .child(div().truncate().child(SharedString::from(y_bot_label)));
+
+        let gpu_temp_axis_col = has_gpu_temp.then(|| {
+            div()
+                .w(px(40.0))
+                .flex_shrink_0()
+                .py(px(6.0))
+                .flex()
+                .flex_col()
+                .justify_between()
+                .items_start()
+                .font_family(mono_font)
+                .text_size(px(10.5))
+                .text_color(theme.disk_amber.opacity(0.85))
+                .child("105°C")
+                .child("52°C")
+                .child("0°C")
+        });
+
+        let main_chart_el: AnyElement = if is_butterfly {
+            let (top_stroke, top_fill, bot_stroke, bot_fill) = match self.metric {
+                MetricKind::Disk => (
+                    theme.disk_amber,
+                    theme.disk_amber_fill,
+                    theme.mem_violet,
+                    theme.mem_violet_fill,
+                ),
+                _ => (
+                    theme.net_cyan,
+                    theme.net_cyan_fill,
+                    theme.cpu_blue,
+                    theme.cpu_blue_fill,
+                ),
+            };
+            butterfly_chart(ButterflyChartConfig {
+                top_values: self.cached_primary_series.clone(),
+                bottom_values: self.cached_secondary_series.clone(),
+                max_value: denom,
+                top_stroke,
+                top_fill,
+                bottom_stroke: bot_stroke,
+                bottom_fill: bot_fill,
+                grid_color: theme.grid_line,
+                crosshair_color: theme.border_strong,
+                hover_ratio: self.hover_ratio,
+                subframe_phase,
+                high_refresh,
+                height_px: if is_desktop_dual { None } else { Some(210.0) },
+                bounds_handle: self.chart_bounds.clone(),
+            })
+            .into_any_element()
+        } else {
+            let secondary = if morph_in_progress {
+                None
+            } else {
+                match self.metric {
+                    MetricKind::Cpu if self.cached_secondary_series.len() >= 2 => {
+                        Some(SecondarySeriesConfig {
+                            values: self.cached_secondary_series.clone(),
+                            max_value: 100.0,
+                            stroke_color: theme.status_critical,
+                            fill_color: Some(theme.status_critical.opacity(0.22)),
+                            dashed: false,
+                        })
+                    }
+                    MetricKind::Gpu if has_gpu_temp => Some(SecondarySeriesConfig {
+                        values: self.cached_secondary_series.clone(),
+                        max_value: 105.0,
+                        stroke_color: theme.disk_amber,
+                        fill_color: None,
+                        dashed: true,
+                    }),
+                    _ => None,
+                }
+            };
+            spline_chart(SplineChartConfig {
+                values: chart_values,
+                max_value: denom,
+                stroke_color,
+                fill_color,
+                grid_color: theme.grid_line,
+                crosshair_color: theme.border_strong,
+                secondary,
+                hover_ratio: self.hover_ratio,
+                subframe_phase,
+                high_refresh,
+                height_px: if is_desktop_dual { None } else { Some(210.0) },
+                bounds_handle: self.chart_bounds.clone(),
+            })
+            .into_any_element()
+        };
 
         let mut chart_row = div()
             .w_full()
@@ -5477,24 +5706,8 @@ impl Render for PerformanceView {
             .items_stretch()
             .gap(px(6.0))
             .child(y_axis_col)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(spline_chart(SplineChartConfig {
-                        values: chart_values,
-                        max_value: denom,
-                        stroke_color,
-                        fill_color,
-                        grid_color: theme.grid_line,
-                        crosshair_color: theme.border_strong,
-                        hover_ratio: self.hover_ratio,
-                        subframe_phase,
-                        high_refresh,
-                        height_px: if is_desktop_dual { None } else { Some(210.0) },
-                        bounds_handle: self.chart_bounds.clone(),
-                    })),
-            );
+            .child(div().flex_1().min_w_0().child(main_chart_el))
+            .children(gpu_temp_axis_col);
         if is_desktop_dual {
             chart_row = chart_row.flex_1().min_h(px(170.0));
         } else {
@@ -5505,7 +5718,7 @@ impl Render for PerformanceView {
             .flex_shrink_0()
             .w_full()
             .pl(px(y_axis_w + 6.0))
-            .pr(px(2.0))
+            .pr(px(if has_gpu_temp { 46.0 } else { 2.0 }))
             .pt(px(4.0))
             .flex()
             .flex_row()
@@ -5657,16 +5870,23 @@ impl Render for PerformanceView {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(stroke_color)
                                 .whitespace_nowrap()
-                                .child(if lang.is_zh() {
-                                    format!(
-                                        "回溯 -{}s · {}",
-                                        inspection.seconds_ago, inspection.formatted_value
-                                    )
-                                } else {
-                                    format!(
-                                        "SCRUB -{}s · {}",
-                                        inspection.seconds_ago, inspection.formatted_value
-                                    )
+                                .child({
+                                    let sec_suffix = inspection
+                                        .secondary_summary
+                                        .as_deref()
+                                        .map(|s| format!(" · {s}"))
+                                        .unwrap_or_default();
+                                    if lang.is_zh() {
+                                        format!(
+                                            "回溯 -{}s · {}{sec_suffix}",
+                                            inspection.seconds_ago, inspection.formatted_value
+                                        )
+                                    } else {
+                                        format!(
+                                            "SCRUB -{}s · {}{sec_suffix}",
+                                            inspection.seconds_ago, inspection.formatted_value
+                                        )
+                                    }
                                 }),
                         ),
                 )
@@ -5683,6 +5903,242 @@ impl Render for PerformanceView {
                         .child(SharedString::from(top_summary)),
                 )
         } else {
+            let dual_legend: Option<AnyElement> = match self.metric {
+                MetricKind::Cpu => Some(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.5))
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(theme.cpu_blue),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font)
+                                        .text_size(px(10.5))
+                                        .text_color(theme.text_secondary)
+                                        .child(t(lang, "总负载", "Total")),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.5))
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(theme.status_critical),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font)
+                                        .text_size(px(10.5))
+                                        .text_color(theme.text_secondary)
+                                        .child(if lang.is_zh() {
+                                            format!("内核 {:.1}%", snapshot.cpu.system_pct)
+                                        } else {
+                                            format!("Kernel {:.1}%", snapshot.cpu.system_pct)
+                                        }),
+                                ),
+                        )
+                        .into_any_element(),
+                ),
+                MetricKind::Gpu if has_gpu_temp => {
+                    let temp_lbl = primary_gpu
+                        .and_then(|g| g.temp_celsius)
+                        .map(|c| format!("{c:.0}°C"))
+                        .unwrap_or_else(|| "—".to_string());
+                    Some(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .flex_shrink_0()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.5))
+                                    .child(
+                                        div()
+                                            .w(px(6.0))
+                                            .h(px(6.0))
+                                            .rounded_full()
+                                            .bg(theme.gpu_emerald),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.text_secondary)
+                                            .child(t(lang, "负载", "Load")),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(4.5))
+                                    .child(
+                                        div()
+                                            .w(px(8.0))
+                                            .h(px(2.0))
+                                            .rounded_full()
+                                            .bg(theme.disk_amber),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(10.5))
+                                            .text_color(theme.disk_amber)
+                                            .child(if lang.is_zh() {
+                                                format!("温度 {temp_lbl}")
+                                            } else {
+                                                format!("Temp {temp_lbl}")
+                                            }),
+                                    ),
+                            )
+                            .into_any_element(),
+                    )
+                }
+                MetricKind::Disk => Some(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.5))
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(theme.disk_amber),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font)
+                                        .text_size(px(10.5))
+                                        .text_color(theme.text_secondary)
+                                        .child(format!(
+                                            "{} {}",
+                                            t(lang, "读", "R"),
+                                            format_bps(snapshot.total_disk_read_bps())
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.5))
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(theme.mem_violet),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font)
+                                        .text_size(px(10.5))
+                                        .text_color(theme.text_secondary)
+                                        .child(format!(
+                                            "{} {}",
+                                            t(lang, "写", "W"),
+                                            format_bps(snapshot.total_disk_write_bps())
+                                        )),
+                                ),
+                        )
+                        .into_any_element(),
+                ),
+                MetricKind::Network => Some(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .flex_shrink_0()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.5))
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(theme.net_cyan),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font)
+                                        .text_size(px(10.5))
+                                        .text_color(theme.text_secondary)
+                                        .child(format!(
+                                            "RX {}",
+                                            format_bps(snapshot.total_net_rx_bps())
+                                        )),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(4.5))
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(theme.cpu_blue),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font)
+                                        .text_size(px(10.5))
+                                        .text_color(theme.text_secondary)
+                                        .child(format!(
+                                            "TX {}",
+                                            format_bps(snapshot.total_net_tx_bps())
+                                        )),
+                                ),
+                        )
+                        .into_any_element(),
+                ),
+                _ => None,
+            };
+
             div()
                 .flex_shrink_0()
                 .w_full()
@@ -5699,38 +6155,47 @@ impl Render for PerformanceView {
                 .gap(px(12.0))
                 .child(
                     div()
-                        .px(px(7.0))
-                        .py(px(2.0))
-                        .rounded(px(SHAPE_SM))
-                        .bg(theme.stage_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .items_center()
-                        .gap(px(6.0))
-                        .flex_shrink_0()
+                        .gap(px(10.0))
+                        .min_w_0()
                         .child(
                             div()
-                                .w(px(6.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(stroke_color)
-                                .flex_shrink_0(),
+                                .px(px(7.0))
+                                .py(px(2.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.stage_bg)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .flex_shrink_0()
+                                .child(
+                                    div()
+                                        .w(px(6.0))
+                                        .h(px(6.0))
+                                        .rounded_full()
+                                        .bg(stroke_color)
+                                        .flex_shrink_0(),
+                                )
+                                .child(
+                                    div()
+                                        .font_family(mono_font)
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_secondary)
+                                        .whitespace_nowrap()
+                                        .child(if lang.is_zh() {
+                                            format!("窗口 · {window_tag}")
+                                        } else {
+                                            format!("WINDOW · {window_tag}")
+                                        }),
+                                ),
                         )
-                        .child(
-                            div()
-                                .font_family(mono_font)
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(theme.text_secondary)
-                                .whitespace_nowrap()
-                                .child(if lang.is_zh() {
-                                    format!("窗口 · {window_tag}")
-                                } else {
-                                    format!("WINDOW · {window_tag}")
-                                }),
-                        ),
+                        .children(dual_legend),
                 )
                 .child(
                     div()

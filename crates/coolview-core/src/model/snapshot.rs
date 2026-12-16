@@ -21,11 +21,17 @@ pub struct SystemSnapshot {
 }
 
 impl SystemSnapshot {
+    pub fn total_disk_read_bps(&self) -> u64 {
+        self.disks.iter().map(|d| d.read_bps).sum()
+    }
+
+    pub fn total_disk_write_bps(&self) -> u64 {
+        self.disks.iter().map(|d| d.write_bps).sum()
+    }
+
     pub fn total_disk_bps(&self) -> u64 {
-        self.disks
-            .iter()
-            .map(|d| d.read_bps.saturating_add(d.write_bps))
-            .sum()
+        self.total_disk_read_bps()
+            .saturating_add(self.total_disk_write_bps())
     }
 
     pub fn total_net_rx_bps(&self) -> u64 {
@@ -38,6 +44,10 @@ impl SystemSnapshot {
 
     pub fn primary_gpu_pct(&self) -> Option<f32> {
         self.gpus.first().map(|g| g.busy_pct)
+    }
+
+    pub fn primary_gpu_temp_c(&self) -> Option<f32> {
+        self.gpus.first().and_then(|g| g.temp_celsius)
     }
 
     pub fn to_history_point(&self, top_n: usize) -> HistoryPoint {
@@ -64,10 +74,14 @@ impl SystemSnapshot {
         HistoryPoint {
             timestamp_ms: self.timestamp_ms,
             cpu_total_pct: self.cpu.total_pct,
+            cpu_kernel_pct: self.cpu.system_pct,
             mem_used_bytes: self.memory.used_bytes,
             mem_total_bytes: self.memory.total_bytes,
             gpu_total_pct: self.primary_gpu_pct(),
+            gpu_temp_c: self.primary_gpu_temp_c(),
             disk_total_bps: self.total_disk_bps(),
+            disk_read_bps: self.total_disk_read_bps(),
+            disk_write_bps: self.total_disk_write_bps(),
             net_rx_bps: self.total_net_rx_bps(),
             net_tx_bps: self.total_net_tx_bps(),
             psi: self.psi,
@@ -81,10 +95,18 @@ impl SystemSnapshot {
 pub struct HistoryPoint {
     pub timestamp_ms: u64,
     pub cpu_total_pct: f32,
+    #[serde(default)]
+    pub cpu_kernel_pct: f32,
     pub mem_used_bytes: u64,
     pub mem_total_bytes: u64,
     pub gpu_total_pct: Option<f32>,
+    #[serde(default)]
+    pub gpu_temp_c: Option<f32>,
     pub disk_total_bps: u64,
+    #[serde(default)]
+    pub disk_read_bps: u64,
+    #[serde(default)]
+    pub disk_write_bps: u64,
     pub net_rx_bps: u64,
     pub net_tx_bps: u64,
     pub psi: PsiMetrics,

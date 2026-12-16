@@ -4,9 +4,9 @@ use coolview_app::{AppLanguage, InstallKind};
 use coolview_core::model::{HostStaticInfo, SensorKind, SystemSnapshot};
 use coolview_view_logic::{format_bps, format_bytes, format_freq_mhz, format_pct, format_uptime};
 use gpui_kit::{
-    ClipboardItem, Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement,
-    Render, SharedString, StatefulInteractiveElement, Styled, Task, Window, assets::IconName, div,
-    px,
+    Bounds, ClipboardItem, Context, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Point, Render, SharedString, Size, StatefulInteractiveElement, Styled, Task,
+    Window, assets::IconName, canvas, div, fill, hsla, px,
 };
 
 use crate::i18n::t;
@@ -14,6 +14,7 @@ use crate::state::TelemetryEntity;
 use crate::theme::{
     SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
 };
+use crate::widgets::anim::{lerp_hsla, paint_filled_circle};
 use crate::widgets::brand_logo::brand_logo;
 use crate::widgets::micro_bar::full_width_bar;
 
@@ -766,8 +767,18 @@ impl SystemInfoView {
         .child(kv_list);
 
         if !static_info.memory_dimms.is_empty() {
-            let mut dimm_list = div().flex().flex_col().gap(px(5.0));
-            for dimm in &static_info.memory_dimms {
+            let mut dimm_rack = div()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_stretch()
+                .gap(px(6.0));
+            for (idx, dimm) in static_info.memory_dimms.iter().enumerate() {
+                let slot_name = if dimm.slot.trim().is_empty() {
+                    format!("DIMM {}", idx + 1)
+                } else {
+                    dimm.slot.trim().to_string()
+                };
                 if dimm.size_bytes > 0 {
                     let cap_str = format_bytes(dimm.size_bytes);
                     let mut spec_parts = Vec::new();
@@ -779,173 +790,90 @@ impl SystemInfoView {
                     if let Some(speed) = dimm.speed_mts.filter(|&s| s > 0) {
                         spec_parts.push(format!("{speed} MT/s"));
                     }
-                    let spec_right = spec_parts.join(" · ");
-
-                    let mut meta_parts = Vec::new();
                     if let Some(ref mfg) = dimm.manufacturer
                         && !mfg.trim().is_empty()
                     {
-                        meta_parts.push(mfg.trim().to_string());
+                        spec_parts.push(mfg.trim().to_string());
                     }
-                    if let Some(ref pn) = dimm.part_number
-                        && !pn.trim().is_empty()
-                    {
-                        meta_parts.push(pn.trim().to_string());
-                    }
-                    if let Some(ref ff) = dimm.form_factor
-                        && !ff.trim().is_empty()
-                    {
-                        meta_parts.push(ff.trim().to_string());
-                    }
-                    let meta_line = meta_parts.join(" · ");
+                    let subtitle = spec_parts.join(" · ");
 
-                    let mut content = div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.5))
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .justify_between()
-                                .gap(px(6.0))
-                                .child(
-                                    div()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(6.0))
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .font_family(mono_font_family())
-                                                .text_size(px(11.5))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.text_primary)
-                                                .truncate()
-                                                .child(SharedString::from(dimm.slot.clone())),
-                                        )
-                                        .child(
-                                            div()
-                                                .px(px(6.0))
-                                                .py(px(1.5))
-                                                .rounded(px(SHAPE_XS))
-                                                .bg(theme.mem_violet_fill)
-                                                .font_family(mono_font_family())
-                                                .text_size(px(11.0))
-                                                .font_weight(FontWeight::SEMIBOLD)
-                                                .text_color(theme.mem_violet)
-                                                .flex_shrink_0()
-                                                .child(SharedString::from(cap_str)),
-                                        ),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono_font_family())
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.text_secondary)
-                                        .text_right()
-                                        .flex_shrink_0()
-                                        .child(SharedString::from(spec_right)),
-                                ),
-                        );
-
-                    if !meta_line.is_empty() {
-                        content = content.child(
-                            div()
-                                .min_w_0()
-                                .w_full()
-                                .font_family(mono_font_family())
-                                .text_size(px(11.0))
-                                .font_weight(FontWeight::NORMAL)
-                                .text_color(theme.text_muted)
-                                .truncate()
-                                .child(SharedString::from(meta_line)),
-                        );
-                    }
-
-                    let populated_border =
-                        theme
-                            .mem_violet
-                            .opacity(if theme.is_dark { 0.28 } else { 0.24 });
-                    let populated_hover_border =
-                        theme
-                            .mem_violet
-                            .opacity(if theme.is_dark { 0.50 } else { 0.44 });
+                    let populated_border = theme.mem_violet.opacity(0.35);
+                    let populated_hover_border = theme.mem_violet.opacity(0.55);
                     let surface_high = theme.surface_high;
-                    let row = div()
-                        .px(px(9.5))
-                        .py(px(6.5))
+
+                    let mut slot_card = div()
+                        .flex_1()
+                        .min_w(px(108.0))
+                        .min_h(px(74.0))
+                        .p(px(8.0))
                         .rounded(px(SHAPE_SM))
-                        .bg(theme.stage_bg)
+                        .bg(theme.surface_container)
                         .border_1()
                         .border_color(populated_border)
                         .hover(move |s| s.bg(surface_high).border_color(populated_hover_border))
                         .flex()
-                        .flex_row()
-                        .items_stretch()
-                        .gap(px(8.0))
+                        .flex_col()
+                        .gap(px(4.5))
                         .child(
                             div()
-                                .w(px(3.0))
-                                .min_h(px(16.0))
+                                .w_full()
+                                .h(px(3.0))
                                 .rounded_full()
                                 .bg(theme.mem_violet)
                                 .flex_shrink_0(),
                         )
-                        .child(content);
-
-                    dimm_list = dimm_list.child(row);
-                } else {
-                    let row = div()
-                        .px(px(9.5))
-                        .py(px(5.0))
-                        .rounded(px(SHAPE_SM))
-                        .bg(theme.surface_lowest)
-                        .border_1()
-                        .border_color(theme.border_subtle.opacity(0.65))
-                        .opacity(0.76)
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap(px(8.0))
                         .child(
                             div()
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(8.0))
                                 .min_w_0()
-                                .child(
-                                    div()
-                                        .w(px(3.0))
-                                        .h(px(14.0))
-                                        .rounded_full()
-                                        .bg(theme.border_subtle)
-                                        .flex_shrink_0(),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono_font_family())
-                                        .text_size(px(11.5))
-                                        .font_weight(FontWeight::NORMAL)
-                                        .text_color(theme.text_muted)
-                                        .truncate()
-                                        .child(SharedString::from(dimm.slot.clone())),
-                                ),
+                                .w_full()
+                                .font_family(mono_font_family())
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_muted)
+                                .truncate()
+                                .child(SharedString::from(slot_name)),
                         )
-                        .child(Self::render_chip(
-                            t(lang, "空槽", "Empty"),
-                            theme.text_muted,
-                            theme.surface_high,
-                        ));
+                        .child(
+                            div()
+                                .min_w_0()
+                                .w_full()
+                                .font_family(mono_font_family())
+                                .text_size(px(14.0))
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(theme.text_primary)
+                                .truncate()
+                                .child(SharedString::from(cap_str)),
+                        );
 
-                    dimm_list = dimm_list.child(row);
+                    if !subtitle.is_empty() {
+                        slot_card = slot_card.child(
+                            div()
+                                .min_w_0()
+                                .w_full()
+                                .font_family(mono_font_family())
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::NORMAL)
+                                .text_color(theme.text_secondary)
+                                .truncate()
+                                .child(SharedString::from(subtitle)),
+                        );
+                    }
+
+                    dimm_rack = dimm_rack.child(slot_card);
+                } else {
+                    dimm_rack =
+                        dimm_rack.child(Self::render_empty_dimm_slot(slot_name, lang, theme));
+                }
+            }
+
+            if let Some(slots_total) = static_info.memory_slots_total {
+                let padded_total = slots_total.min(8);
+                for slot_idx in static_info.memory_dimms.len()..padded_total {
+                    dimm_rack = dimm_rack.child(Self::render_empty_dimm_slot(
+                        format!("DIMM {}", slot_idx + 1),
+                        lang,
+                        theme,
+                    ));
                 }
             }
 
@@ -957,14 +885,14 @@ impl SystemInfoView {
                     .border_color(theme.border_subtle)
                     .flex()
                     .flex_col()
-                    .gap(px(5.0))
+                    .gap(px(6.0))
                     .child(
                         div()
                             .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .child(t(lang, "DIMM 插槽布局", "DIMM Slot Layout")),
                     )
-                    .child(dimm_list),
+                    .child(dimm_rack),
             );
         }
 
@@ -973,6 +901,56 @@ impl SystemInfoView {
         }
 
         card
+    }
+
+    fn render_empty_dimm_slot(
+        slot_label: String,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+    ) -> impl IntoElement {
+        div()
+            .flex_1()
+            .min_w(px(108.0))
+            .min_h(px(74.0))
+            .p(px(8.0))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .opacity(0.76)
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(4.5))
+            .child(
+                div()
+                    .w_full()
+                    .h(px(3.0))
+                    .rounded_full()
+                    .bg(theme.border_subtle)
+                    .flex_shrink_0(),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .w_full()
+                    .font_family(mono_font_family())
+                    .text_size(px(10.5))
+                    .font_weight(FontWeight::NORMAL)
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(SharedString::from(slot_label)),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .w_full()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_muted)
+                    .truncate()
+                    .child(t(lang, "空插槽", "Empty Slot")),
+            )
     }
 
     fn render_gpu_topology_card(
@@ -1739,14 +1717,10 @@ impl SystemInfoView {
                     ),
                 };
 
-                let temp_dot_color = match sensor.kind {
-                    SensorKind::Temperature => Some(if sensor.value >= 85.0 {
-                        theme.status_critical
-                    } else if sensor.value >= 70.0 {
-                        theme.disk_amber
-                    } else {
-                        theme.status_healthy
-                    }),
+                let thermal_gauge = match sensor.kind {
+                    SensorKind::Temperature => {
+                        Some(Self::render_thermal_scale_gauge(sensor.value, theme))
+                    }
                     _ => None,
                 };
 
@@ -1803,6 +1777,7 @@ impl SystemInfoView {
                                         .child(SharedString::from(channel_label)),
                                 ),
                         )
+                        .children(thermal_gauge)
                         .child(
                             div()
                                 .min_w(px(78.0))
@@ -1810,16 +1785,7 @@ impl SystemInfoView {
                                 .flex_row()
                                 .items_center()
                                 .justify_end()
-                                .gap(px(5.5))
                                 .flex_shrink_0()
-                                .children(temp_dot_color.map(|dot_col| {
-                                    div()
-                                        .w(px(5.5))
-                                        .h(px(5.5))
-                                        .rounded_full()
-                                        .bg(dot_col)
-                                        .flex_shrink_0()
-                                }))
                                 .child(
                                     div()
                                         .font_family(mono_font_family())
@@ -1874,6 +1840,95 @@ impl SystemInfoView {
             panel = panel.shadow_xs();
         }
         panel
+    }
+
+    fn render_thermal_scale_gauge(temp_c: f32, theme: &ThemePalette) -> impl IntoElement {
+        let pos_t = ((temp_c - 20.0) / 80.0).clamp(0.0, 1.0);
+        let cool = theme.net_cyan;
+        let healthy = theme.gpu_emerald;
+        let warm = theme.disk_amber;
+        let critical = theme.status_critical;
+        let is_dark = theme.is_dark;
+
+        canvas(
+            move |bounds, _window, _cx| bounds,
+            move |bounds, _prepaint, window, _cx| {
+                let left: f32 = bounds.origin.x.into();
+                let top: f32 = bounds.origin.y.into();
+                let width: f32 = bounds.size.width.into();
+                let height: f32 = bounds.size.height.into();
+                if width <= 8.0 || height <= 2.0 {
+                    return;
+                }
+
+                let sample_color = |u: f32| -> Hsla {
+                    if u <= 0.125 {
+                        cool
+                    } else if u <= 0.50 {
+                        lerp_hsla(cool, healthy, (u - 0.125) / 0.375)
+                    } else if u <= 0.75 {
+                        lerp_hsla(healthy, warm, (u - 0.50) / 0.25)
+                    } else if u <= 0.9375 {
+                        lerp_hsla(warm, critical, (u - 0.75) / 0.1875)
+                    } else {
+                        critical
+                    }
+                };
+
+                let cy = top + height * 0.5;
+                let bar_h = 4.0_f32.min(height);
+                let bar_y = cy - bar_h * 0.5;
+                let cap_r = bar_h * 0.5;
+                let track_alpha = if is_dark { 0.85 } else { 0.88 };
+
+                paint_filled_circle(
+                    window,
+                    left + cap_r,
+                    cy,
+                    cap_r,
+                    12,
+                    cool.opacity(track_alpha),
+                );
+                paint_filled_circle(
+                    window,
+                    left + width - cap_r,
+                    cy,
+                    cap_r,
+                    12,
+                    critical.opacity(track_alpha),
+                );
+
+                let inner_left = left + cap_r;
+                let inner_w = (width - cap_r * 2.0).max(1.0);
+                let steps: usize = 28;
+                let step_w = inner_w / steps as f32;
+                for i in 0..steps {
+                    let u = (i as f32 + 0.5) / steps as f32;
+                    let x0 = inner_left + i as f32 * step_w;
+                    let slice_w = if i + 1 == steps {
+                        (inner_left + inner_w - x0).max(0.5)
+                    } else {
+                        step_w + 0.5
+                    };
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            Point::new(px(x0), px(bar_y)),
+                            Size::new(px(slice_w), px(bar_h)),
+                        ),
+                        sample_color(u).opacity(track_alpha),
+                    ));
+                }
+
+                let dot_x = left + 3.5 + pos_t * (width - 7.0).max(0.0);
+                let halo_alpha = if is_dark { 0.38 } else { 0.18 };
+                paint_filled_circle(window, dot_x, cy, 4.0, 16, hsla(0.0, 0.0, 0.0, halo_alpha));
+                paint_filled_circle(window, dot_x, cy, 3.3, 16, hsla(0.0, 0.0, 1.0, 0.98));
+                paint_filled_circle(window, dot_x, cy, 2.0, 16, sample_color(pos_t));
+            },
+        )
+        .w(px(76.0))
+        .h(px(10.0))
+        .flex_shrink_0()
     }
 }
 

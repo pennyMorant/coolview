@@ -33,6 +33,16 @@ pub fn pointer_x_to_ratio(bounds: &ChartBoundsHandle, pointer_x_px: f32) -> Opti
     }
 }
 
+pub struct SecondarySeriesConfig {
+    pub values: Vec<f32>,
+    pub max_value: f32,
+    pub stroke_color: Hsla,
+    /// When `Some`, paints a subtle layered area fill under the secondary curve (e.g. CPU kernel wave).
+    pub fill_color: Option<Hsla>,
+    /// When `true`, paints a crisp dashed line instead of a solid line (e.g. GPU temperature overlay).
+    pub dashed: bool,
+}
+
 pub struct SplineChartConfig {
     pub values: Vec<f32>,
     pub max_value: f32,
@@ -40,6 +50,8 @@ pub struct SplineChartConfig {
     pub fill_color: Hsla,
     pub grid_color: Hsla,
     pub crosshair_color: Hsla,
+    /// Optional secondary overlay curve (CPU Kernel sub-wave or GPU Temperature dual-axis dashed line).
+    pub secondary: Option<SecondarySeriesConfig>,
     /// Optional `[0.0, 1.0]` normalized cursor position for Time-Machine hover scrubbing.
     pub hover_ratio: Option<f32>,
     /// Sub-frame horizontal interpolation phase `[0.0, 1.0)` when adaptive high-refresh is active.
@@ -219,7 +231,80 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 }
             }
 
-            // 3. Subtle 3.0px outer halo at 0.10 alpha
+            // 3. Optional secondary overlay area fill (painted beneath primary stroke so it never dims primary line)
+            struct SecondaryRenderPath {
+                pts: Vec<(f32, f32)>,
+                color: Hsla,
+                dashed: bool,
+            }
+            let mut secondary_smooth_pts: Option<SecondaryRenderPath> = None;
+            if let Some(ref sec) = cfg.secondary
+                && sec.values.len() >= 2
+            {
+                let sec_max = sec.max_value.max(1e-3);
+                let sec_sampled = downsample_for_width(&sec.values, max_points);
+                let sn = sec_sampled.len();
+                if sn >= 2 {
+                    let sec_streaming = cfg.high_refresh
+                        && cfg.hover_ratio.is_none()
+                        && sn >= 3
+                        && sec.values.len() <= max_points;
+                    let sec_raw: Vec<(f32, f32)> = if sec_streaming {
+                        let step_x = width / (sn - 2) as f32;
+                        let phase = cfg.subframe_phase.clamp(0.0, 1.0);
+                        sec_sampled
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| {
+                                let x = left + (i as f32 - phase) * step_x;
+                                let norm = (*v / sec_max).clamp(0.0, 1.0);
+                                let y = snapped_top + (1.0 - norm) * usable_h;
+                                (x, y)
+                            })
+                            .collect()
+                    } else {
+                        let step_x = width / (sn - 1) as f32;
+                        sec_sampled
+                            .iter()
+                            .enumerate()
+                            .map(|(i, v)| {
+                                let x = left + i as f32 * step_x;
+                                let norm = (*v / sec_max).clamp(0.0, 1.0);
+                                let y = snapped_top + (1.0 - norm) * usable_h;
+                                (x, y)
+                            })
+                            .collect()
+                    };
+                    let sec_sub = monotone_cubic_subdivide(&sec_raw, 3);
+                    let sec_smooth = clip_polyline_x(&sec_sub, left, left + width);
+                    if sec_smooth.len() >= 2 {
+                        let s_first = sec_smooth[0];
+                        let s_last = *sec_smooth.last().unwrap();
+                        if let Some(s_fill) = sec.fill_color {
+                            let mut fill_builder = PathBuilder::fill();
+                            fill_builder.move_to(Point::new(px(s_first.0), px(bottom_y)));
+                            for &(x, y) in &sec_smooth {
+                                fill_builder.line_to(Point::new(px(x), px(y)));
+                            }
+                            fill_builder.line_to(Point::new(px(s_last.0), px(bottom_y)));
+                            fill_builder.close();
+                            if let Ok(path) = fill_builder.build() {
+                                window.paint_path(
+                                    path,
+                                    hsla(s_fill.h, s_fill.s, s_fill.l, s_fill.a.clamp(0.06, 0.28)),
+                                );
+                            }
+                        }
+                        secondary_smooth_pts = Some(SecondaryRenderPath {
+                            pts: sec_smooth,
+                            color: sec.stroke_color,
+                            dashed: sec.dashed,
+                        });
+                    }
+                }
+            }
+
+            // 4. Subtle 3.0px outer halo at 0.10 alpha + crisp 2.0px primary spline stroke
             let halo_stroke_color = hsla(
                 cfg.stroke_color.h,
                 cfg.stroke_color.s,
@@ -235,7 +320,6 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 window.paint_path(path, halo_stroke_color);
             }
 
-            // 4. Crisp 2.0px primary spline stroke
             let mut stroke_builder = PathBuilder::stroke(px(2.0));
             stroke_builder.move_to(Point::new(px(first.0), px(first.1)));
             for &(x, y) in smooth_pts.iter().skip(1) {
@@ -243,6 +327,63 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             }
             if let Ok(path) = stroke_builder.build() {
                 window.paint_path(path, cfg.stroke_color);
+            }
+
+            // 4b. Secondary overlay stroke (dashed GPU Temp or crisp CPU Kernel line)
+            if let Some(ref sec_path) = secondary_smooth_pts {
+                let sec_smooth = &sec_path.pts;
+                let sec_color = sec_path.color;
+                if sec_path.dashed {
+                    let dash_len = 6.0_f32;
+                    let gap_len = 4.5_f32;
+                    let mut drawing = true;
+                    let mut remain = dash_len;
+                    let mut dash_builder = PathBuilder::stroke(px(1.6));
+                    let mut has_seg = false;
+                    for seg in sec_smooth.windows(2) {
+                        let (mut x0, mut y0) = seg[0];
+                        let (x1, y1) = seg[1];
+                        let dx = x1 - x0;
+                        let dy = y1 - y0;
+                        let mut seg_len = dx.hypot(dy);
+                        if seg_len <= 1e-4 {
+                            continue;
+                        }
+                        let ux = dx / seg_len;
+                        let uy = dy / seg_len;
+                        while seg_len > 1e-4 {
+                            let step = seg_len.min(remain);
+                            let nx = x0 + ux * step;
+                            let ny = y0 + uy * step;
+                            if drawing {
+                                dash_builder.move_to(Point::new(px(x0), px(y0)));
+                                dash_builder.line_to(Point::new(px(nx), px(ny)));
+                                has_seg = true;
+                            }
+                            x0 = nx;
+                            y0 = ny;
+                            seg_len -= step;
+                            remain -= step;
+                            if remain <= 1e-4 {
+                                drawing = !drawing;
+                                remain = if drawing { dash_len } else { gap_len };
+                            }
+                        }
+                    }
+                    if has_seg && let Ok(path) = dash_builder.build() {
+                        window.paint_path(path, sec_color);
+                    }
+                } else {
+                    let s_first = sec_smooth[0];
+                    let mut sec_stroke = PathBuilder::stroke(px(1.5));
+                    sec_stroke.move_to(Point::new(px(s_first.0), px(s_first.1)));
+                    for &(x, y) in sec_smooth.iter().skip(1) {
+                        sec_stroke.line_to(Point::new(px(x), px(y)));
+                    }
+                    if let Ok(path) = sec_stroke.build() {
+                        window.paint_path(path, sec_color);
+                    }
+                }
             }
 
             // 5. Live Leading-Edge Beacon OR Time-Machine Hover Crosshair Pill Dot
@@ -303,7 +444,38 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 paint_filled_circle(window, cx_pos, dot_y, 4.8, 16, ring_fill);
                 paint_stroked_circle(window, cx_pos, dot_y, 4.8, 1.8, 16, cfg.stroke_color);
                 paint_filled_circle(window, cx_pos, dot_y, 2.3, 14, cfg.stroke_color);
+
+                if let Some(ref sec_path) = secondary_smooth_pts
+                    && let Some(sec_y) = sample_polyline_y_at_x(&sec_path.pts, cx_pos)
+                {
+                    let sec_color = sec_path.color;
+                    paint_filled_circle(
+                        window,
+                        cx_pos,
+                        sec_y,
+                        5.4,
+                        14,
+                        hsla(sec_color.h, sec_color.s, sec_color.l, 0.20),
+                    );
+                    paint_filled_circle(window, cx_pos, sec_y, 3.6, 14, ring_fill);
+                    paint_stroked_circle(window, cx_pos, sec_y, 3.6, 1.5, 14, sec_color);
+                    paint_filled_circle(window, cx_pos, sec_y, 1.8, 12, sec_color);
+                }
             } else {
+                if let Some(ref sec_path) = secondary_smooth_pts
+                    && let Some(&(sx, sy)) = sec_path.pts.last()
+                {
+                    let sec_color = sec_path.color;
+                    paint_filled_circle(
+                        window,
+                        sx,
+                        sy,
+                        4.2,
+                        10,
+                        hsla(sec_color.h, sec_color.s, sec_color.l, 0.22),
+                    );
+                    paint_filled_circle(window, sx, sy, 2.3, 10, sec_color);
+                }
                 let (rx, ry) = last;
                 let halo_radius = if cfg.high_refresh {
                     let pulse = (cfg.subframe_phase.clamp(0.0, 1.0) * TAU).sin() * 0.5 + 0.5;

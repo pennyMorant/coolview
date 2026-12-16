@@ -15,6 +15,6 @@ pub use process_list::{
     mem_heat_level,
 };
 pub use time_machine::{
-    MetricKind, ScrubInspection, SeriesSample, TimeRange, build_metric_series,
-    scrub_history_at_ratio,
+    MetricKind, ScrubInspection, SeriesSample, TimeRange, build_dual_metric_series,
+    build_metric_series, scrub_history_at_ratio,
 };

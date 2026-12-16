@@ -2018,6 +2018,38 @@ impl DiagnosticsView {
             .map(|item| item.size_bytes)
             .sum();
 
+        let breakdown_categories = [
+            (
+                CleanupCategory::UserSafe,
+                t(lang, "用户安全缓存", "User Safe"),
+                theme.cpu_blue,
+            ),
+            (
+                CleanupCategory::DevCaches,
+                t(lang, "开发与构建缓存", "Dev Caches"),
+                theme.disk_amber,
+            ),
+            (
+                CleanupCategory::SystemPackages,
+                t(lang, "系统包与日志", "System & Logs"),
+                theme.mem_violet,
+            ),
+        ]
+        .map(|(cat, label, color)| {
+            let mut cat_total: u64 = 0;
+            let mut cat_selected: u64 = 0;
+            for item in items
+                .iter()
+                .filter(|item| item.available && !item.whitelisted && item.category == cat)
+            {
+                cat_total = cat_total.saturating_add(item.size_bytes);
+                if self.cleaner_selected.contains(item.id) {
+                    cat_selected = cat_selected.saturating_add(item.size_bytes);
+                }
+            }
+            (label, color, cat_selected, cat_total)
+        });
+
         let rescan_disabled = cleaner_scanning || cleaner_running;
         let clean_disabled = selected_count == 0 || cleaner_scanning || cleaner_running;
 
@@ -2143,6 +2175,122 @@ impl DiagnosticsView {
                 }));
         }
 
+        // Interactive macOS-style Multi-Color Storage Breakdown Bar
+        let mut storage_bar = div()
+            .w_full()
+            .h(px(10.0))
+            .rounded(px(SHAPE_XS))
+            .bg(theme.surface_highest)
+            .overflow_hidden()
+            .flex()
+            .flex_row()
+            .gap(px(1.5));
+
+        if total_reclaimable > 0 {
+            for &(_, color, cat_selected, cat_total) in &breakdown_categories {
+                if cat_total == 0 {
+                    continue;
+                }
+                let cat_frac = (cat_total as f32 / total_reclaimable as f32).clamp(0.0, 1.0);
+                let sel_frac = (cat_selected as f32 / cat_total as f32).clamp(0.0, 1.0);
+                let unsel_frac = (1.0 - sel_frac).max(0.0);
+
+                let mut segment = div()
+                    .h_full()
+                    .flex_grow(cat_frac)
+                    .flex_basis(px(0.0))
+                    .min_w(px(3.0))
+                    .rounded(px(2.0))
+                    .overflow_hidden()
+                    .flex()
+                    .flex_row();
+
+                if cat_selected > 0 {
+                    segment = segment.child(
+                        div()
+                            .h_full()
+                            .flex_grow(sel_frac)
+                            .flex_basis(px(0.0))
+                            .bg(color.opacity(0.95)),
+                    );
+                }
+                if cat_selected < cat_total && unsel_frac > 0.0 {
+                    segment = segment.child(
+                        div()
+                            .h_full()
+                            .flex_grow(unsel_frac)
+                            .flex_basis(px(0.0))
+                            .bg(color.opacity(0.26)),
+                    );
+                }
+
+                storage_bar = storage_bar.child(segment);
+            }
+        }
+
+        let mut legend_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.0));
+
+        for &(label, color, cat_selected, cat_total) in &breakdown_categories {
+            let swatch_color = if cat_selected > 0 {
+                color.opacity(0.95)
+            } else if cat_total > 0 {
+                color.opacity(0.35)
+            } else {
+                theme.surface_highest
+            };
+            let ratio_text = format!(
+                "{} / {}",
+                format_bytes(cat_selected),
+                format_bytes(cat_total)
+            );
+            legend_row = legend_row.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.5))
+                    .child(
+                        div()
+                            .w(px(8.0))
+                            .h(px(8.0))
+                            .rounded(px(2.5))
+                            .bg(swatch_color)
+                            .flex_shrink_0(),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if cat_total > 0 {
+                                theme.text_secondary
+                            } else {
+                                theme.text_muted
+                            })
+                            .whitespace_nowrap()
+                            .child(label),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if cat_selected > 0 {
+                                theme.text_primary
+                            } else {
+                                theme.text_muted
+                            })
+                            .whitespace_nowrap()
+                            .child(ratio_text),
+                    ),
+            );
+        }
+
         // Top Hero Summary Bar
         let mut hero_bar = div()
             .flex_shrink_0()
@@ -2153,36 +2301,70 @@ impl DiagnosticsView {
             .border_1()
             .border_color(theme.border_subtle)
             .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .justify_between()
-            .gap(px(12.0))
+            .flex_col()
+            .gap(px(10.0))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .w_full()
                     .flex()
-                    .flex_col()
-                    .gap(px(6.0))
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
                     .child(
                         div()
+                            .flex_1()
+                            .min_w_0()
                             .flex()
-                            .flex_row()
-                            .flex_wrap()
-                            .items_center()
-                            .gap(px(16.0))
+                            .flex_col()
+                            .gap(px(6.0))
                             .child(
                                 div()
                                     .flex()
                                     .flex_row()
+                                    .flex_wrap()
                                     .items_center()
-                                    .gap(px(8.0))
-                                    .child(Self::render_header_badge(
-                                        IconName::Trash,
-                                        theme.accent,
-                                        theme.primary_container,
-                                    ))
+                                    .gap(px(16.0))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .flex_row()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(Self::render_header_badge(
+                                                IconName::Trash,
+                                                theme.accent,
+                                                theme.primary_container,
+                                            ))
+                                            .child(
+                                                div()
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(1.0))
+                                                    .child(
+                                                        div()
+                                                            .text_size(px(10.5))
+                                                            .font_weight(FontWeight::MEDIUM)
+                                                            .text_color(theme.text_muted)
+                                                            .child(t(
+                                                                lang,
+                                                                "预计可释放空间",
+                                                                "Total Reclaimable",
+                                                            )),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .font_family(mono_font)
+                                                            .text_size(px(16.0))
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .text_color(theme.text_primary)
+                                                            .whitespace_nowrap()
+                                                            .child(format_bytes(total_reclaimable)),
+                                                    ),
+                                            ),
+                                    )
+                                    .child(div().w(px(1.0)).h(px(26.0)).bg(theme.border_subtle))
                                     .child(
                                         div()
                                             .flex()
@@ -2195,8 +2377,8 @@ impl DiagnosticsView {
                                                     .text_color(theme.text_muted)
                                                     .child(t(
                                                         lang,
-                                                        "预计可释放空间",
-                                                        "Total Reclaimable",
+                                                        "已选待清理",
+                                                        "Selected to Clean",
                                                     )),
                                             )
                                             .child(
@@ -2204,56 +2386,43 @@ impl DiagnosticsView {
                                                     .font_family(mono_font)
                                                     .text_size(px(16.0))
                                                     .font_weight(FontWeight::BOLD)
-                                                    .text_color(theme.text_primary)
+                                                    .text_color(theme.accent)
                                                     .whitespace_nowrap()
-                                                    .child(format_bytes(total_reclaimable)),
+                                                    .child(format_bytes(selected_bytes)),
                                             ),
                                     ),
                             )
-                            .child(div().w(px(1.0)).h(px(26.0)).bg(theme.border_subtle))
                             .child(
                                 div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(1.0))
-                                    .child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(theme.text_muted)
-                                            .child(t(lang, "已选待清理", "Selected to Clean")),
-                                    )
-                                    .child(
-                                        div()
-                                            .font_family(mono_font)
-                                            .text_size(px(16.0))
-                                            .font_weight(FontWeight::BOLD)
-                                            .text_color(theme.accent)
-                                            .whitespace_nowrap()
-                                            .child(format_bytes(selected_bytes)),
-                                    ),
+                                    .text_size(px(11.5))
+                                    .text_color(theme.text_muted)
+                                    .child(t(
+                                        lang,
+                                        "先扫描预览路径与命令，白名单保护永不误删",
+                                        "Preview-first dry-run · Allow-then-Deny path guard",
+                                    )),
                             ),
                     )
                     .child(
                         div()
-                            .text_size(px(11.5))
-                            .text_color(theme.text_muted)
-                            .child(t(
-                                lang,
-                                "先扫描预览路径与命令，白名单保护永不误删",
-                                "Preview-first dry-run · Allow-then-Deny path guard",
-                            )),
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(rescan_btn)
+                            .child(clean_btn),
                     ),
             )
             .child(
                 div()
-                    .flex_shrink_0()
+                    .w_full()
+                    .pt(px(2.0))
                     .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(rescan_btn)
-                    .child(clean_btn),
+                    .flex_col()
+                    .gap(px(6.0))
+                    .child(storage_bar)
+                    .child(legend_row),
             );
 
         if !theme.is_dark {
