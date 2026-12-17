@@ -3,7 +3,10 @@ use coolview_core::model::{ServiceScope, StartupEntry, SystemdUnit};
 use coolview_view_logic::format_bytes;
 use gpui_kit::{
     Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
-    SharedString, StatefulInteractiveElement, Styled, Window, assets::IconName, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window,
+    assets::IconName,
+    component::tab::{Tab, TabBar},
+    div, px,
 };
 
 use crate::i18n::t;
@@ -12,8 +15,8 @@ use crate::theme::{
     SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
 };
 use crate::widgets::macos_chrome::{
-    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_slider_bg,
-    sidebar_nav_row, sidebar_section_title, subpage_transition,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, sidebar_nav_row,
+    sidebar_section_title, subpage_transition,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +69,8 @@ impl ServicesView {
             .h(px(22.0))
             .rounded(px(SHAPE_SM))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.20))
             .flex()
             .items_center()
             .justify_center()
@@ -198,6 +203,9 @@ impl ServicesView {
                 theme.border_subtle,
             )
         };
+        let accent_fill = theme
+            .accent
+            .opacity(if theme.is_dark { 0.16 } else { 0.11 });
         div()
             .flex_shrink_0()
             .flex()
@@ -209,8 +217,8 @@ impl ServicesView {
                 total_units.to_string(),
                 theme.text_primary,
                 IconName::ServerCog,
-                theme.accent,
-                theme.primary_container,
+                theme.cpu_blue,
+                theme.cpu_blue_fill,
                 theme.border_strong,
                 density,
                 theme,
@@ -243,7 +251,7 @@ impl ServicesView {
                 theme.accent,
                 IconName::Zap,
                 theme.accent,
-                theme.primary_container,
+                accent_fill,
                 theme.accent,
                 density,
                 theme,
@@ -326,71 +334,50 @@ impl ServicesView {
             (ServiceUnitFilter::UserOnly, t(lang, "用户级", "User")),
         ];
         let current = self.unit_filter;
-        let hover_bg = theme.row_hover;
-        let text_primary = theme.text_primary;
-        let transparent = theme.transparent;
+        let selected_idx = filters.iter().position(|(f, _)| *f == current).unwrap_or(0);
+        let weak = cx.entity().downgrade();
 
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(px(SHAPE_MD))
+        let mut bar = TabBar::new("svc-unit-filter-tabs")
+            .segmented()
+            .flex_shrink_0()
+            .h(px(30.0))
             .bg(theme.glass_cluster_bg)
+            .rounded(px(SHAPE_MD))
             .border_1()
-            .border_color(theme.border_subtle)
-            .children(
-                filters
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (filter, label))| {
-                        let active = current == filter;
-                        let mut chip = div()
-                            .id(("svc-filter-chip", idx))
-                            .h(px(24.0))
-                            .px(px(9.0))
-                            .rounded(px(SHAPE_SM))
-                            .border_1()
-                            .border_color(if active {
-                                theme.border_subtle
-                            } else {
-                                transparent
-                            })
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(11.5))
-                            .whitespace_nowrap()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if active {
-                                theme.text_primary
-                            } else {
-                                theme.text_secondary
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.unit_filter = filter;
-                                this.active_tab = ServicesTab::SystemdUnits;
-                                cx.notify();
-                            }));
+            .border_color(theme.glass_outer_edge)
+            .selected_index(selected_idx)
+            .on_click(move |ix, _window, cx| {
+                if let Some(&(filter, _)) = filters.get(*ix) {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.unit_filter = filter;
+                        this.active_tab = ServicesTab::SystemdUnits;
+                        cx.notify();
+                    });
+                }
+            });
+        if !theme.is_dark {
+            bar = bar.shadow_xs();
+        }
 
-                        if active {
-                            chip = chip.bg(glass_slider_bg(theme));
-                            if !theme.is_dark {
-                                chip = chip.shadow_xs();
-                            }
+        for &(filter, label) in &filters {
+            let active = current == filter;
+            bar = bar.child(
+                Tab::new().aria_label(label).child(
+                    div()
+                        .px(px(2.0))
+                        .text_size(px(11.5))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
                         } else {
-                            chip = chip.hover(move |s| s.bg(hover_bg).text_color(text_primary));
-                        }
+                            FontWeight::MEDIUM
+                        })
+                        .whitespace_nowrap()
+                        .child(label),
+                ),
+            );
+        }
 
-                        chip.child(label)
-                    }),
-            )
+        bar
     }
 
     fn render_refresh_button(
@@ -399,14 +386,14 @@ impl ServicesView {
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let hover_bg = theme.surface_highest;
+        let hover_bg = theme.surface_high;
         let hover_border = theme.border_strong;
         div()
             .id("svc-refresh-btn")
             .h(px(28.0))
             .px(px(10.0))
             .rounded(px(SHAPE_SM))
-            .bg(theme.secondary_container)
+            .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
             .cursor_pointer()
@@ -416,7 +403,7 @@ impl ServicesView {
             .gap(px(5.0))
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.on_secondary_container)
+            .text_color(theme.text_primary)
             .whitespace_nowrap()
             .hover(move |s| s.bg(hover_bg).border_color(hover_border))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -496,7 +483,9 @@ impl ServicesView {
                             .child(Self::render_header_badge(
                                 IconName::Terminal,
                                 theme.accent,
-                                theme.primary_container,
+                                theme
+                                    .accent
+                                    .opacity(if theme.is_dark { 0.16 } else { 0.11 }),
                             ))
                             .child(
                                 div()
@@ -532,13 +521,15 @@ impl ServicesView {
                                     .h(px(19.0))
                                     .px(px(6.0))
                                     .rounded(px(SHAPE_XS))
-                                    .bg(theme.primary_container)
+                                    .bg(theme.cpu_blue_fill)
+                                    .border_1()
+                                    .border_color(theme.cpu_blue.opacity(0.20))
                                     .flex()
                                     .items_center()
                                     .font_family(mono_font)
                                     .text_size(px(10.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.on_primary_container)
+                                    .text_color(theme.cpu_blue)
                                     .whitespace_nowrap()
                                     .child("journalctl"),
                             ),
@@ -754,6 +745,10 @@ impl ServicesView {
             .danger
             .opacity(if theme.is_dark { 0.45 } else { 0.35 });
 
+        let accent_fill = theme
+            .accent
+            .opacity(if theme.is_dark { 0.16 } else { 0.11 });
+
         let top_bar = if show_header_title || show_filters || show_refresh {
             let mut bar = div()
                 .flex_shrink_0()
@@ -774,7 +769,7 @@ impl ServicesView {
                         .child(Self::render_header_badge(
                             IconName::ServerCog,
                             theme.accent,
-                            theme.primary_container,
+                            accent_fill,
                         ))
                         .child(
                             div()
@@ -888,7 +883,7 @@ impl ServicesView {
                 theme,
             );
             if self.unit_filter != ServiceUnitFilter::All {
-                let reset_hover_bg = theme.surface_highest;
+                let reset_hover_bg = theme.surface_high;
                 let reset_hover_border = theme.border_strong;
                 empty = empty.child(
                     div()
@@ -897,7 +892,7 @@ impl ServicesView {
                         .h(px(28.0))
                         .px(px(12.0))
                         .rounded(px(SHAPE_SM))
-                        .bg(theme.secondary_container)
+                        .bg(theme.surface_container)
                         .border_1()
                         .border_color(theme.border_subtle)
                         .cursor_pointer()
@@ -907,7 +902,7 @@ impl ServicesView {
                         .gap(px(5.0))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.on_secondary_container)
+                        .text_color(theme.text_primary)
                         .hover(move |s| s.bg(reset_hover_bg).border_color(reset_hover_border))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.unit_filter = ServiceUnitFilter::All;
@@ -967,13 +962,9 @@ impl ServicesView {
                         .as_ref()
                         .is_some_and(|(name, s)| name == &unit.name && *s == scope);
                     let (logs_bg, logs_bd, logs_fg) = if is_log_selected {
-                        (
-                            theme.secondary_container,
-                            theme.border_strong,
-                            theme.on_secondary_container,
-                        )
+                        (accent_fill, theme.accent.opacity(0.20), theme.accent)
                     } else {
-                        (neutral_btn_bg, neutral_btn_border, theme.text_secondary)
+                        (neutral_btn_bg, neutral_btn_border, theme.text_primary)
                     };
                     let logs_hover_bg = theme.surface_high;
                     let logs_hover_border = theme.border_strong;
@@ -987,11 +978,7 @@ impl ServicesView {
                         (neutral_btn_bg, neutral_btn_border, theme.text_muted)
                     };
                     let (restart_bg, restart_bd, restart_fg) = if is_active {
-                        (
-                            theme.primary_container,
-                            restart_border,
-                            theme.on_primary_container,
-                        )
+                        (accent_fill, restart_border, theme.accent)
                     } else {
                         (neutral_btn_bg, neutral_btn_border, theme.text_secondary)
                     };
@@ -1001,7 +988,7 @@ impl ServicesView {
                         (neutral_btn_bg, neutral_btn_border, theme.text_muted)
                     };
                     let start_hover_fg = theme.status_healthy;
-                    let restart_hover_fg = theme.on_primary_container;
+                    let restart_hover_fg = theme.accent;
                     let stop_hover_fg = theme.danger;
 
                     let mut title_row = div()
@@ -2044,88 +2031,73 @@ impl Render for ServicesView {
                     ),
                 ),
             ];
-            let hover_bg = theme.row_hover;
-            let text_primary = theme.text_primary;
-            let transparent = theme.transparent;
+            let tab_ids = [ServicesTab::SystemdUnits, ServicesTab::Autostart];
+            let selected_tab_idx = tab_ids
+                .iter()
+                .position(|&tab| tab == active_tab)
+                .unwrap_or(0);
+            let weak_tab = cx.entity().downgrade();
 
-            let mut top_bar =
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
+            let mut tab_bar = TabBar::new("svc-compact-tabs")
+                .segmented()
+                .flex_shrink_0()
+                .h(px(30.0))
+                .bg(theme.glass_cluster_bg)
+                .rounded(px(SHAPE_MD))
+                .border_1()
+                .border_color(theme.glass_outer_edge)
+                .selected_index(selected_tab_idx)
+                .on_click(move |ix, _window, cx| {
+                    if let Some(&tab) = tab_ids.get(*ix) {
+                        let _ = weak_tab.update(cx, |this, cx| {
+                            this.active_tab = tab;
+                            cx.notify();
+                        });
+                    }
+                });
+            if !theme.is_dark {
+                tab_bar = tab_bar.shadow_xs();
+            }
+
+            for (tab, icon, label) in tabs {
+                let active = active_tab == tab;
+                tab_bar = tab_bar.child(
+                    Tab::new().aria_label(label.clone()).child(
                         div()
+                            .px(px(2.0))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .p(px(2.0))
-                            .gap(px(2.0))
-                            .rounded(px(SHAPE_MD))
-                            .bg(theme.glass_cluster_bg)
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .children(tabs.into_iter().enumerate().map(
-                                |(idx, (tab, icon, label))| {
-                                    let active = active_tab == tab;
-                                    let mut seg = div()
-                                        .id(("svc-tab", idx))
-                                        .h(px(26.0))
-                                        .px(px(10.0))
-                                        .rounded(px(SHAPE_SM))
-                                        .border_1()
-                                        .border_color(if active {
-                                            theme.border_subtle
-                                        } else {
-                                            transparent
-                                        })
-                                        .cursor_pointer()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(5.5))
-                                        .text_size(px(12.0))
-                                        .whitespace_nowrap()
-                                        .font_weight(if active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::MEDIUM
-                                        })
-                                        .text_color(if active {
-                                            theme.text_primary
-                                        } else {
-                                            theme.text_secondary
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.active_tab = tab;
-                                            cx.notify();
-                                        }));
+                            .gap(px(5.5))
+                            .text_size(px(12.0))
+                            .whitespace_nowrap()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(12.5))
+                                    .child(icon),
+                            )
+                            .child(label),
+                    ),
+                );
+            }
 
-                                    if active {
-                                        seg = seg.bg(glass_slider_bg(&theme));
-                                        if !theme.is_dark {
-                                            seg = seg.shadow_xs();
-                                        }
-                                    } else {
-                                        seg = seg.hover(move |s| {
-                                            s.bg(hover_bg).text_color(text_primary)
-                                        });
-                                    }
-                                    seg.child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(12.5))
-                                            .child(icon),
-                                    )
-                                    .child(label)
-                                },
-                            )),
-                    );
+            let mut top_bar = div()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(tab_bar);
 
             let mut right_controls = div()
                 .flex()

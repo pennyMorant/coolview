@@ -23,8 +23,8 @@ use crate::theme::{
     SHAPE_LG, SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
 };
 use crate::widgets::macos_chrome::{
-    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, sidebar_nav_row,
-    sidebar_section_title, subpage_transition,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_slider_bg,
+    sidebar_nav_row, sidebar_section_title, subpage_transition,
 };
 
 /// Top-level sub-tabs for the App Center & Environment Manager.
@@ -269,8 +269,10 @@ impl AppsView {
             AppSource::Snap => ("Snap", theme.disk_amber, theme.disk_amber_fill),
             AppSource::AppImage => (
                 "AppImage",
-                theme.on_primary_container,
-                theme.primary_container,
+                theme.accent,
+                theme
+                    .accent
+                    .opacity(if theme.is_dark { 0.16 } else { 0.11 }),
             ),
             AppSource::LocalDesktop => ("Desktop", theme.text_secondary, theme.surface_high),
         }
@@ -445,10 +447,14 @@ impl AppsView {
         use_mono: bool,
     ) -> impl IntoElement {
         let mut chip = div()
+            .h(px(20.0))
             .px(px(6.5))
-            .py(px(2.0))
             .rounded(px(SHAPE_XS))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.20))
+            .flex()
+            .items_center()
             .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
@@ -479,10 +485,12 @@ impl AppsView {
         use_mono: bool,
     ) -> impl IntoElement {
         let mut chip = div()
+            .h(px(20.0))
             .px(px(6.5))
-            .py(px(2.0))
             .rounded(px(SHAPE_XS))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.20))
             .flex()
             .flex_row()
             .items_center()
@@ -506,10 +514,14 @@ impl AppsView {
     ) -> AnyElement {
         match phase {
             TaskPhase::Running => div()
+                .h(px(20.0))
                 .px(px(6.5))
-                .py(px(2.0))
                 .rounded(px(SHAPE_XS))
-                .bg(theme.cpu_blue_fill)
+                .bg(theme
+                    .accent
+                    .opacity(if theme.is_dark { 0.16 } else { 0.11 }))
+                .border_1()
+                .border_color(theme.accent.opacity(0.20))
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1109,18 +1121,20 @@ impl AppsView {
             .p(px(3.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.pill_track_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
             .gap(px(3.0))
             .children(
                 tabs.into_iter()
                     .enumerate()
                     .map(|(idx, (tab, label, highlight))| {
                         let is_active = active_tab == tab;
-                        let (bg, fg) = if is_active {
-                            (theme.primary_container, theme.on_primary_container)
+                        let fg = if is_active {
+                            theme.text_primary
                         } else if highlight {
-                            (theme.cpu_blue_fill, theme.accent)
+                            theme.accent
                         } else {
-                            (theme.transparent, theme.text_secondary)
+                            theme.text_secondary
                         };
 
                         let mut btn = div()
@@ -1128,6 +1142,14 @@ impl AppsView {
                             .h(px(28.0))
                             .px(px(12.0))
                             .rounded(px(SHAPE_SM))
+                            .border_1()
+                            .border_color(if is_active {
+                                theme.border_subtle
+                            } else if highlight {
+                                theme.accent.opacity(0.28)
+                            } else {
+                                theme.transparent
+                            })
                             .cursor_pointer()
                             .flex()
                             .flex_row()
@@ -1141,7 +1163,13 @@ impl AppsView {
                             } else {
                                 FontWeight::MEDIUM
                             })
-                            .bg(bg)
+                            .when(is_active, |s| s.bg(glass_slider_bg(theme)))
+                            .when(is_active && !theme.is_dark, |s| s.shadow_xs())
+                            .when(!is_active && highlight, |s| {
+                                s.bg(theme
+                                    .accent
+                                    .opacity(if theme.is_dark { 0.16 } else { 0.11 }))
+                            })
                             .text_color(fg)
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.active_tab != tab {
@@ -1274,13 +1302,10 @@ impl AppsView {
                     } else {
                         FontWeight::MEDIUM
                     })
-                    .bg(if active {
-                        theme.primary_container
-                    } else {
-                        theme.transparent
-                    })
+                    .when(active, |s| s.bg(glass_slider_bg(theme)))
+                    .when(active && !theme.is_dark, |s| s.shadow_xs())
                     .text_color(if active {
-                        theme.on_primary_container
+                        theme.text_primary
                     } else {
                         theme.text_secondary
                     })
@@ -1318,7 +1343,7 @@ impl AppsView {
 
         if !trimmed.is_empty() {
             let query_owned = trimmed.to_string();
-            let btn_hover = theme.surface_highest;
+            let btn_hover = theme.surface_high;
             let btn_hover_border = theme.border_strong;
 
             if let Some((owner, repo)) = parse_github_repo_input(trimmed) {
@@ -1343,7 +1368,11 @@ impl AppsView {
                         .px(px(14.0))
                         .py(px(10.0))
                         .rounded(px(SHAPE_MD))
-                        .bg(theme.primary_container)
+                        .bg(theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.16 } else { 0.10 }))
+                        .border_1()
+                        .border_color(theme.accent.opacity(0.32))
                         .flex()
                         .flex_row()
                         .flex_wrap()
@@ -1361,13 +1390,13 @@ impl AppsView {
                                     div()
                                         .text_size(px(13.0))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.on_primary_container)
+                                        .text_color(theme.text_primary)
                                         .child(SharedString::from(title)),
                                 )
                                 .child(
                                     div()
                                         .text_size(px(12.0))
-                                        .text_color(theme.on_primary_container)
+                                        .text_color(theme.text_secondary)
                                         .child(subtitle),
                                 ),
                         )
@@ -1421,6 +1450,8 @@ impl AppsView {
                         .py(px(8.0))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.surface_container)
+                        .border_1()
+                        .border_color(theme.border_subtle)
                         .flex()
                         .flex_row()
                         .flex_wrap()
@@ -1444,11 +1475,11 @@ impl AppsView {
                                 .border_1()
                                 .border_color(theme.border_subtle)
                                 .cursor_pointer()
-                                .bg(theme.secondary_container)
+                                .bg(theme.surface_container)
                                 .hover(move |s| s.bg(btn_hover).border_color(btn_hover_border))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.on_secondary_container)
+                                .text_color(theme.text_primary)
                                 .whitespace_nowrap()
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     let q = query_owned.clone();
@@ -1536,7 +1567,9 @@ impl AppsView {
             })
             .cursor_pointer()
             .bg(if is_selected {
-                theme.secondary_container
+                theme
+                    .accent
+                    .opacity(if theme.is_dark { 0.14 } else { 0.08 })
             } else {
                 theme.surface_container
             })
@@ -1599,7 +1632,7 @@ impl AppsView {
                     .font_family(mono_font_family())
                     .text_size(px(11.0))
                     .text_color(if is_selected {
-                        theme.on_secondary_container
+                        theme.text_secondary
                     } else {
                         theme.text_muted
                     })
@@ -1649,7 +1682,7 @@ impl AppsView {
                 div()
                     .text_size(px(11.5))
                     .text_color(if is_selected {
-                        theme.on_secondary_container
+                        theme.text_secondary
                     } else {
                         theme.text_muted
                     })
@@ -1681,11 +1714,7 @@ impl AppsView {
                                     div()
                                         .text_size(px(14.0))
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(if is_selected {
-                                            theme.on_secondary_container
-                                        } else {
-                                            theme.text_primary
-                                        })
+                                        .text_color(theme.text_primary)
                                         .truncate()
                                         .child(SharedString::from(app.name.clone())),
                                 )
@@ -1697,11 +1726,7 @@ impl AppsView {
                         .text_size(px(12.5))
                         .line_height(px(18.0))
                         .min_h(px(36.0))
-                        .text_color(if is_selected {
-                            theme.on_secondary_container
-                        } else {
-                            theme.text_secondary
-                        })
+                        .text_color(theme.text_secondary)
                         .child(SharedString::from(summary)),
                 ),
         )
@@ -2130,13 +2155,15 @@ impl AppsView {
                             .rounded(px(SHAPE_SM))
                             .border_1()
                             .border_color(if is_sel {
-                                theme.border_strong
+                                theme.accent.opacity(0.32)
                             } else {
                                 theme.border_subtle
                             })
                             .cursor_pointer()
                             .bg(if is_sel {
-                                theme.primary_container
+                                theme
+                                    .accent
+                                    .opacity(if theme.is_dark { 0.18 } else { 0.12 })
                             } else {
                                 theme.surface_container
                             })
@@ -2159,7 +2186,7 @@ impl AppsView {
                                         FontWeight::MEDIUM
                                     })
                                     .text_color(if is_sel {
-                                        theme.on_primary_container
+                                        theme.accent
                                     } else {
                                         theme.text_secondary
                                     })
@@ -2310,10 +2337,10 @@ impl AppsView {
             let method_install: InstallMethod = method;
             let (cta_bg, cta_fg, cta_border, cta_hover, cta_hover_border) = if is_installed {
                 (
-                    theme.primary_container,
-                    theme.on_primary_container,
+                    theme.surface_container,
+                    theme.text_primary,
                     theme.border_subtle,
-                    theme.surface_highest,
+                    theme.surface_high,
                     theme.border_strong,
                 )
             } else {
@@ -2834,11 +2861,11 @@ impl AppsView {
                 let (cta_bg, cta_fg, cta_border, cta_hover_bg, cta_hover_border) = if item.installed
                 {
                     (
-                        theme.primary_container,
-                        theme.on_primary_container,
+                        theme.surface_container,
+                        theme.text_primary,
                         theme.border_subtle,
-                        hover_bg,
-                        hover_border,
+                        theme.surface_high,
+                        theme.border_strong,
                     )
                 } else {
                     let accent_hover = Hsla {
@@ -2916,7 +2943,7 @@ impl AppsView {
                     .bg(if cmd_copied {
                         theme.status_healthy_bg
                     } else {
-                        theme.secondary_container
+                        theme.surface_container
                     })
                     .flex()
                     .flex_row()
@@ -2927,7 +2954,7 @@ impl AppsView {
                     .text_color(if cmd_copied {
                         theme.status_healthy
                     } else {
-                        theme.on_secondary_container
+                        theme.text_primary
                     })
                     .whitespace_nowrap()
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -2943,7 +2970,7 @@ impl AppsView {
                         if cmd_copied {
                             theme.status_healthy
                         } else {
-                            theme.on_secondary_container
+                            theme.text_primary
                         },
                     ))
                     .child(if cmd_copied {
@@ -3195,7 +3222,7 @@ impl AppsView {
         } else {
             1
         };
-        let rescan_hover = theme.surface_highest;
+        let rescan_hover = theme.surface_high;
         let rescan_hover_border = theme.border_strong;
 
         let summary_text = if total_count > 0 {
@@ -3260,11 +3287,11 @@ impl AppsView {
                     .border_1()
                     .border_color(theme.border_subtle)
                     .cursor_pointer()
-                    .bg(theme.secondary_container)
+                    .bg(theme.surface_container)
                     .hover(move |s| s.bg(rescan_hover).border_color(rescan_hover_border))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.on_secondary_container)
+                    .text_color(theme.text_primary)
                     .whitespace_nowrap()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.telemetry.update(cx, |state, cx| {
@@ -3381,13 +3408,10 @@ impl AppsView {
                         } else {
                             FontWeight::MEDIUM
                         })
-                        .bg(if active {
-                            theme.primary_container
-                        } else {
-                            theme.transparent
-                        })
+                        .when(active, |s| s.bg(glass_slider_bg(theme)))
+                        .when(active && !theme.is_dark, |s| s.shadow_xs())
                         .text_color(if active {
-                            theme.on_primary_container
+                            theme.text_primary
                         } else {
                             theme.text_secondary
                         })
@@ -3656,11 +3680,7 @@ impl AppsView {
                 .py(px(4.5))
                 .rounded(px(SHAPE_SM))
                 .border_1()
-                .border_color(if is_active {
-                    theme.border_strong
-                } else {
-                    theme.border_subtle
-                })
+                .border_color(theme.border_subtle)
                 .cursor_pointer()
                 .text_size(px(11.5))
                 .whitespace_nowrap()
@@ -3669,13 +3689,11 @@ impl AppsView {
                 } else {
                     FontWeight::MEDIUM
                 })
-                .bg(if is_active {
-                    theme.secondary_container
-                } else {
-                    theme.surface_container
-                })
+                .when(is_active, |s| s.bg(glass_slider_bg(theme)))
+                .when(is_active && !theme.is_dark, |s| s.shadow_xs())
+                .when(!is_active, |s| s.bg(theme.surface_container))
                 .text_color(if is_active {
-                    theme.on_secondary_container
+                    theme.text_primary
                 } else {
                     theme.text_secondary
                 })
@@ -3858,7 +3876,7 @@ impl AppsView {
                                     .font_family(mono_font_family())
                                     .text_size(px(11.5))
                                     .text_color(if is_selected {
-                                        theme.on_secondary_container
+                                        theme.text_secondary
                                     } else {
                                         theme.text_muted
                                     })
@@ -3908,7 +3926,9 @@ impl AppsView {
                     })
                     .cursor_pointer()
                     .bg(if is_selected {
-                        theme.secondary_container
+                        theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.14 } else { 0.08 })
                     } else {
                         theme.surface_container
                     })
@@ -3949,11 +3969,7 @@ impl AppsView {
                                     .min_w_0()
                                     .text_size(px(13.5))
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if is_selected {
-                                        theme.on_secondary_container
-                                    } else {
-                                        theme.text_primary
-                                    })
+                                    .text_color(theme.text_primary)
                                     .truncate()
                                     .child(SharedString::from(task.title.clone())),
                             )
@@ -4147,8 +4163,12 @@ impl AppsView {
                                     )
                                     .child(Self::render_chip(
                                         rec.version.clone(),
-                                        theme.on_primary_container,
-                                        theme.primary_container,
+                                        theme.accent,
+                                        theme.accent.opacity(if theme.is_dark {
+                                            0.16
+                                        } else {
+                                            0.11
+                                        }),
                                         true,
                                     )),
                             )
@@ -4549,7 +4569,7 @@ impl AppsView {
         let hover_bg = theme.surface_high;
         let hover_border = theme.border_subtle;
         let hover_fg = theme.text_primary;
-        let refresh_hover = theme.surface_highest;
+        let refresh_hover = theme.surface_high;
 
         let filter_chips = div()
             .flex()
@@ -4570,7 +4590,7 @@ impl AppsView {
                             .rounded(px(SHAPE_SM))
                             .border_1()
                             .border_color(if active {
-                                theme.border_strong
+                                theme.border_subtle
                             } else {
                                 theme.transparent
                             })
@@ -4582,13 +4602,10 @@ impl AppsView {
                             } else {
                                 FontWeight::MEDIUM
                             })
-                            .bg(if active {
-                                theme.secondary_container
-                            } else {
-                                theme.transparent
-                            })
+                            .when(active, |s| s.bg(glass_slider_bg(theme)))
+                            .when(active && !theme.is_dark, |s| s.shadow_xs())
                             .text_color(if active {
-                                theme.on_secondary_container
+                                theme.text_primary
                             } else {
                                 theme.text_secondary
                             })
@@ -4608,11 +4625,7 @@ impl AppsView {
                             .items_center()
                             .gap(px(4.0))
                             .when(active, |el| {
-                                el.child(Self::render_icon(
-                                    IconName::Check,
-                                    11.5,
-                                    theme.on_secondary_container,
-                                ))
+                                el.child(Self::render_icon(IconName::Check, 11.5, theme.accent))
                             })
                             .child(label)
                     }),
@@ -4625,6 +4638,8 @@ impl AppsView {
             .p(px(3.0))
             .rounded(px(SHAPE_MD))
             .bg(theme.pill_track_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
             .gap(px(2.0))
             .child(
                 div()
@@ -4632,6 +4647,12 @@ impl AppsView {
                     .px(px(11.0))
                     .py(px(4.0))
                     .rounded(px(SHAPE_SM))
+                    .border_1()
+                    .border_color(if sort_by_size {
+                        theme.border_subtle
+                    } else {
+                        theme.transparent
+                    })
                     .cursor_pointer()
                     .text_size(px(11.5))
                     .whitespace_nowrap()
@@ -4640,13 +4661,10 @@ impl AppsView {
                     } else {
                         FontWeight::MEDIUM
                     })
-                    .bg(if sort_by_size {
-                        theme.primary_container
-                    } else {
-                        theme.transparent
-                    })
+                    .when(sort_by_size, |s| s.bg(glass_slider_bg(theme)))
+                    .when(sort_by_size && !theme.is_dark, |s| s.shadow_xs())
                     .text_color(if sort_by_size {
-                        theme.on_primary_container
+                        theme.text_primary
                     } else {
                         theme.text_secondary
                     })
@@ -4667,6 +4685,12 @@ impl AppsView {
                     .px(px(11.0))
                     .py(px(4.0))
                     .rounded(px(SHAPE_SM))
+                    .border_1()
+                    .border_color(if !sort_by_size {
+                        theme.border_subtle
+                    } else {
+                        theme.transparent
+                    })
                     .cursor_pointer()
                     .text_size(px(11.5))
                     .whitespace_nowrap()
@@ -4675,13 +4699,10 @@ impl AppsView {
                     } else {
                         FontWeight::MEDIUM
                     })
-                    .bg(if !sort_by_size {
-                        theme.primary_container
-                    } else {
-                        theme.transparent
-                    })
+                    .when(!sort_by_size, |s| s.bg(glass_slider_bg(theme)))
+                    .when(!sort_by_size && !theme.is_dark, |s| s.shadow_xs())
                     .text_color(if !sort_by_size {
-                        theme.on_primary_container
+                        theme.text_primary
                     } else {
                         theme.text_secondary
                     })
@@ -4705,7 +4726,7 @@ impl AppsView {
             .rounded(px(SHAPE_SM))
             .border_1()
             .border_color(theme.border_subtle)
-            .bg(theme.secondary_container)
+            .bg(theme.surface_container)
             .cursor_pointer()
             .flex()
             .flex_row()
@@ -4713,7 +4734,7 @@ impl AppsView {
             .gap(px(5.5))
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.on_secondary_container)
+            .text_color(theme.text_primary)
             .whitespace_nowrap()
             .hover(move |s| s.bg(refresh_hover).border_color(refresh_hover_border))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -4725,7 +4746,7 @@ impl AppsView {
             .child(Self::render_icon(
                 IconName::RefreshCw,
                 12.0,
-                theme.on_secondary_container,
+                theme.text_primary,
             ))
             .child(if apps_loading {
                 t(lang, "扫描中…", "Scanning…")
@@ -4739,6 +4760,8 @@ impl AppsView {
             .py(px(10.0))
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
             .flex()
             .flex_row()
             .flex_wrap()
@@ -5502,7 +5525,7 @@ impl AppsView {
                             theme.border_strong
                         })
                         .bg(if remove_residuals {
-                            theme.primary_container
+                            theme.accent
                         } else {
                             theme.surface_container
                         })
@@ -5511,7 +5534,7 @@ impl AppsView {
                         .justify_center()
                         .text_size(px(11.5))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.on_primary_container)
+                        .text_color(theme.on_accent)
                         .children(remove_residuals.then_some(IconName::Check)),
                 )
                 .child(

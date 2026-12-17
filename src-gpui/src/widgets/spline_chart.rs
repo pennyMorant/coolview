@@ -58,6 +58,9 @@ pub struct SplineChartConfig {
     pub subframe_phase: f32,
     /// Only true when PerformanceView is active, window focused, not frozen, and on AC power.
     pub high_refresh: bool,
+    /// Fixed horizontal slot count for right-anchored, zero-jump live oscilloscope streaming
+    /// (e.g. `Some(58)` for `Live60s` at 1Hz). When `None`, spans all samples across `0..width`.
+    pub fixed_slots: Option<usize>,
     /// Fixed pixel height when `Some(h)`, or elastic `size_full()` filling parent when `None`.
     pub height_px: Option<f32>,
     pub bounds_handle: ChartBoundsHandle,
@@ -151,23 +154,25 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
             if n < 2 {
                 return;
             }
-            let streaming_n_plus_1 = cfg.high_refresh
-                && cfg.hover_ratio.is_none()
-                && n >= 3
-                && cfg.values.len() <= max_points;
-
-            let raw_pts: Vec<(f32, f32)> = if streaming_n_plus_1 {
-                // Seamless N + 1 sliding window:
-                // Map (n - 2) intervals across width so sample n - 1 enters smoothly from
-                // left + width + step_x -> left + width as phase advances 0.0 -> 1.0,
-                // while sample 0 glides off left -> left - step_x without edge bunching.
-                let step_x = width / (n - 2) as f32;
-                let phase = cfg.subframe_phase.clamp(0.0, 1.0);
+            let raw_pts: Vec<(f32, f32)> = if let Some(slots) = cfg.fixed_slots
+                && cfg.values.len() <= max_points
+            {
+                // Right-anchored fixed-slot sliding window:
+                // Each sample's X depends only on its distance `k` from the newest sample
+                // and the fixed `slots` width, so sample-count growth (3..60) or timer-jitter
+                // fluctuations (59 <-> 61) produce mathematically ZERO horizontal jump.
+                let step_x = width / slots.max(2) as f32;
+                let phase = if cfg.high_refresh && cfg.hover_ratio.is_none() && n >= 3 {
+                    cfg.subframe_phase.clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
                 sampled
                     .iter()
                     .enumerate()
                     .map(|(i, v)| {
-                        let x = left + (i as f32 - phase) * step_x;
+                        let k = (n - 1 - i) as f32;
+                        let x = left + width - (k - 1.0 + phase) * step_x;
                         let norm = (*v / max_val).clamp(0.0, 1.0);
                         let y = snapped_top + (1.0 - norm) * usable_h;
                         (x, y)
@@ -245,18 +250,21 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 let sec_sampled = downsample_for_width(&sec.values, max_points);
                 let sn = sec_sampled.len();
                 if sn >= 2 {
-                    let sec_streaming = cfg.high_refresh
-                        && cfg.hover_ratio.is_none()
-                        && sn >= 3
-                        && sec.values.len() <= max_points;
-                    let sec_raw: Vec<(f32, f32)> = if sec_streaming {
-                        let step_x = width / (sn - 2) as f32;
-                        let phase = cfg.subframe_phase.clamp(0.0, 1.0);
+                    let sec_raw: Vec<(f32, f32)> = if let Some(slots) = cfg.fixed_slots
+                        && sec.values.len() <= max_points
+                    {
+                        let step_x = width / slots.max(2) as f32;
+                        let phase = if cfg.high_refresh && cfg.hover_ratio.is_none() && sn >= 3 {
+                            cfg.subframe_phase.clamp(0.0, 1.0)
+                        } else {
+                            1.0
+                        };
                         sec_sampled
                             .iter()
                             .enumerate()
                             .map(|(i, v)| {
-                                let x = left + (i as f32 - phase) * step_x;
+                                let k = (sn - 1 - i) as f32;
+                                let x = left + width - (k - 1.0 + phase) * step_x;
                                 let norm = (*v / sec_max).clamp(0.0, 1.0);
                                 let y = snapped_top + (1.0 - norm) * usable_h;
                                 (x, y)
@@ -410,40 +418,37 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                     v_guide_color,
                 ));
 
-                let dot_y = sample_polyline_y_at_x(&smooth_pts, cx_pos).unwrap_or_else(|| {
-                    let idx = ((r * (n - 1) as f32).round() as usize).min(n - 1);
-                    raw_pts[idx].1
-                });
-
-                // Subtle 1.0px pixel-aligned horizontal tracking guide at hovered Y
-                let h_guide_color = hsla(
-                    cfg.crosshair_color.h,
-                    cfg.crosshair_color.s,
-                    cfg.crosshair_color.l,
-                    (cfg.crosshair_color.a * 0.85).clamp(0.24, 0.48),
-                );
-                let snapped_dot_y = dot_y.round().clamp(snapped_top, bottom_y);
-                window.paint_quad(fill(
-                    Bounds::new(
-                        Point::new(px(snapped_left), px(snapped_dot_y)),
-                        Size::new(px(snapped_width), px(1.0)),
-                    ),
-                    h_guide_color,
-                ));
-
-                // High-contrast dual-ring tracking dot
-                let halo_color = hsla(
-                    cfg.stroke_color.h,
-                    cfg.stroke_color.s,
-                    cfg.stroke_color.l,
-                    0.18,
-                );
                 let ring_fill = hsla(0.0, 0.0, 1.0, 0.96);
+                if let Some(dot_y) = sample_polyline_y_at_x(&smooth_pts, cx_pos) {
+                    // Subtle 1.0px pixel-aligned horizontal tracking guide at hovered Y
+                    let h_guide_color = hsla(
+                        cfg.crosshair_color.h,
+                        cfg.crosshair_color.s,
+                        cfg.crosshair_color.l,
+                        (cfg.crosshair_color.a * 0.85).clamp(0.24, 0.48),
+                    );
+                    let snapped_dot_y = dot_y.round().clamp(snapped_top, bottom_y);
+                    window.paint_quad(fill(
+                        Bounds::new(
+                            Point::new(px(snapped_left), px(snapped_dot_y)),
+                            Size::new(px(snapped_width), px(1.0)),
+                        ),
+                        h_guide_color,
+                    ));
 
-                paint_filled_circle(window, cx_pos, dot_y, 7.2, 16, halo_color);
-                paint_filled_circle(window, cx_pos, dot_y, 4.8, 16, ring_fill);
-                paint_stroked_circle(window, cx_pos, dot_y, 4.8, 1.8, 16, cfg.stroke_color);
-                paint_filled_circle(window, cx_pos, dot_y, 2.3, 14, cfg.stroke_color);
+                    // High-contrast dual-ring tracking dot
+                    let halo_color = hsla(
+                        cfg.stroke_color.h,
+                        cfg.stroke_color.s,
+                        cfg.stroke_color.l,
+                        0.18,
+                    );
+
+                    paint_filled_circle(window, cx_pos, dot_y, 7.2, 16, halo_color);
+                    paint_filled_circle(window, cx_pos, dot_y, 4.8, 16, ring_fill);
+                    paint_stroked_circle(window, cx_pos, dot_y, 4.8, 1.8, 16, cfg.stroke_color);
+                    paint_filled_circle(window, cx_pos, dot_y, 2.3, 14, cfg.stroke_color);
+                }
 
                 if let Some(ref sec_path) = secondary_smooth_pts
                     && let Some(sec_y) = sample_polyline_y_at_x(&sec_path.pts, cx_pos)

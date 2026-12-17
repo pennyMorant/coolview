@@ -163,7 +163,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
             subtitle: t(
                 lang,
                 "在通透暗夜与明亮空间主题间即时切换",
-                "Switch immediately between dark and light MD3 palettes",
+                "Switch immediately between dark and light macOS 27 palettes",
             ),
             shortcut: "T",
             command: PaletteCommand::ToggleTheme,
@@ -203,7 +203,7 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
     ]
 }
 
-/// Renders the Ctrl+K Command Palette MD3 dialog overlay with dynamic viewport clamping.
+/// Renders the Ctrl+K Command Palette floating dialog overlay with dynamic viewport clamping.
 #[allow(clippy::too_many_arguments)]
 pub fn render_command_palette<FClose, FSelect>(
     query: &str,
@@ -409,8 +409,11 @@ where
                                 theme.surface_container
                             };
                             let hover_border = theme.border_subtle;
-                            let badge_hover_bg = theme.primary_container;
-                            let badge_hover_fg = theme.on_primary_container;
+                            let badge_hover_bg =
+                                theme
+                                    .accent
+                                    .opacity(if theme.is_dark { 0.18 } else { 0.12 });
+                            let badge_hover_fg = theme.accent;
                             let badge_hover_border = accent_focus_border;
                             let accent = theme.accent;
                             let transparent = theme.transparent;
@@ -465,7 +468,7 @@ where
                                         .h(px(26.0))
                                         .rounded(px(SHAPE_SM))
                                         .bg(if is_primary_match {
-                                            theme.primary_container
+                                            badge_hover_bg
                                         } else {
                                             theme.surface_container
                                         })
@@ -484,11 +487,7 @@ where
                                         .items_center()
                                         .justify_center()
                                         .text_size(px(14.0))
-                                        .text_color(if is_primary_match {
-                                            theme.on_primary_container
-                                        } else {
-                                            theme.accent
-                                        })
+                                        .text_color(theme.accent)
                                         .child(item.icon),
                                 )
                                 .child(

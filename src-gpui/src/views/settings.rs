@@ -19,8 +19,8 @@ use crate::theme::{
 };
 use crate::tray::TrayCapabilities;
 use crate::widgets::macos_chrome::{
-    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, sidebar_nav_row,
-    sidebar_section_title, subpage_transition,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_cluster,
+    glass_slider_bg, sidebar_nav_row, sidebar_section_title, subpage_transition,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,7 +66,7 @@ impl SettingsSection {
             Self::Appearance => t(
                 lang,
                 "切换深色与浅色主题色阶，以及界面显示语言",
-                "Configure dark/light MD3 surface theme and display language",
+                "Configure dark/light surface theme and display language",
             ),
             Self::Performance => t(
                 lang,
@@ -106,13 +106,23 @@ fn build_mcp_config_json() -> String {
 }
 
 fn primary_button_hover(theme: ThemePalette) -> Hsla {
-    let mut bg = theme.primary_container;
+    let mut bg = theme.accent;
     bg.l = if theme.is_dark {
         (bg.l + 0.06).min(1.0)
     } else {
         (bg.l - 0.05).max(0.0)
     };
     bg
+}
+
+fn accent_tint_bg(theme: ThemePalette) -> Hsla {
+    theme
+        .accent
+        .opacity(if theme.is_dark { 0.16 } else { 0.11 })
+}
+
+fn accent_tint_border(theme: ThemePalette) -> Hsla {
+    theme.accent.opacity(0.22)
 }
 
 fn card_hover_border(theme: ThemePalette) -> Hsla {
@@ -232,7 +242,7 @@ where
         .child(track)
 }
 
-/// Full-page MD3 Lumen Deck dual-pane Preferences view (`ActivePage::Settings`).
+/// Full-page dual-pane Preferences view (`ActivePage::Settings`).
 pub struct SettingsView {
     telemetry: TelemetryEntity,
     tray_caps: TrayCapabilities,
@@ -447,7 +457,6 @@ impl SettingsView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
         let hover_bg = theme.row_hover;
-        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let transparent = theme.transparent;
 
@@ -459,58 +468,59 @@ impl SettingsView {
             .bg(theme.surface_low)
             .border_b_1()
             .border_color(theme.border_subtle)
-            .flex()
-            .flex_row()
-            .flex_wrap()
-            .items_center()
-            .gap(px(6.0))
-            .children(
-                SettingsSection::ALL
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, section)| {
-                        let active = self.active_section == section;
-                        let mut item = div()
-                            .id(("settings-rail-pill", idx))
-                            .h(px(32.0))
-                            .px(px(11.0))
-                            .rounded(px(SHAPE_SM))
-                            .cursor_pointer()
-                            .bg(if active {
-                                theme.secondary_container
-                            } else {
-                                transparent
-                            })
-                            .border_1()
-                            .border_color(if active {
-                                theme.border_subtle
-                            } else {
-                                transparent
-                            })
-                            .text_color(if active {
-                                theme.on_secondary_container
-                            } else {
-                                theme.text_secondary
-                            })
-                            .hover(move |s| {
-                                if active {
-                                    s
+            .child(
+                div()
+                    .w_full()
+                    .p(px(2.5))
+                    .rounded(px(SHAPE_MD))
+                    .bg(theme.glass_cluster_bg)
+                    .border_1()
+                    .border_color(theme.glass_outer_edge)
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .gap(px(2.0))
+                    .children(SettingsSection::ALL.into_iter().enumerate().map(
+                        |(idx, section)| {
+                            let active = self.active_section == section;
+                            let mut item = div()
+                                .id(("settings-rail-pill", idx))
+                                .h(px(30.0))
+                                .px(px(11.0))
+                                .rounded(px(SHAPE_SM))
+                                .cursor_pointer()
+                                .border_1()
+                                .border_color(if active {
+                                    theme.border_subtle
                                 } else {
-                                    s.bg(hover_bg)
-                                        .border_color(hover_border)
-                                        .text_color(text_primary)
+                                    transparent
+                                })
+                                .text_color(if active {
+                                    theme.text_primary
+                                } else {
+                                    theme.text_secondary
+                                })
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .whitespace_nowrap()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.active_section = section;
+                                    cx.notify();
+                                }));
+                            if active {
+                                item = item.bg(glass_slider_bg(&theme));
+                                if !theme.is_dark {
+                                    item = item.shadow_xs();
                                 }
-                            })
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(6.0))
-                            .whitespace_nowrap()
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.active_section = section;
-                                cx.notify();
-                            }))
-                            .child(
+                            } else {
+                                item = item
+                                    .bg(transparent)
+                                    .hover(move |s| s.bg(hover_bg).text_color(text_primary));
+                            }
+                            item.child(
                                 div()
                                     .flex()
                                     .items_center()
@@ -527,12 +537,9 @@ impl SettingsView {
                                         FontWeight::NORMAL
                                     })
                                     .child(section.label(lang)),
-                            );
-                        if active && !theme.is_dark {
-                            item = item.shadow_xs();
-                        }
-                        item
-                    }),
+                            )
+                        },
+                    )),
             )
     }
 
@@ -547,7 +554,6 @@ impl SettingsView {
         let dark_mode = settings.dark_mode;
         let language = settings.language;
         let hover_bg = theme.row_hover;
-        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let transparent = theme.transparent;
@@ -595,34 +601,26 @@ impl SettingsView {
                                     .text_color(theme.text_muted)
                                     .child(t(
                                         lang,
-                                        "在 MD3 暗夜碳灰与高对比明亮色阶间即时切换",
-                                        "Switch immediately between dark carbon and high-contrast light MD3 surfaces",
+                                        "在深色暗夜与高对比明亮外观间即时切换",
+                                        "Switch immediately between dark carbon and high-contrast light surfaces",
                                     )),
                             ),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(2.0))
-                            .p(px(3.0))
-                            .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_lowest)
-                            .border_1()
-                            .border_color(theme.border_subtle)
+                        glass_cluster(&theme)
+                            .h(px(34.0))
                             .children(appearance_options.into_iter().enumerate().map(
                                 |(idx, (is_dark_opt, icon, label))| {
                                     let active = dark_mode == is_dark_opt;
                                     let pill_text = label.to_string();
                                     let mut pill = div()
                                         .id(("settings-theme-pill", idx))
-                                        .h(px(28.0))
+                                        .h_full()
                                         .px(px(11.0))
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_strong
+                                            theme.border_subtle
                                         } else {
                                             transparent
                                         })
@@ -638,45 +636,37 @@ impl SettingsView {
                                         } else {
                                             FontWeight::NORMAL
                                         })
-                                        .bg(if active {
-                                            theme.secondary_container
-                                        } else {
-                                            transparent
-                                        })
                                         .text_color(if active {
-                                            theme.on_secondary_container
+                                            theme.text_primary
                                         } else {
                                             theme.text_secondary
-                                        })
-                                        .hover(move |s| {
-                                            if active {
-                                                s
-                                            } else {
-                                                s.bg(hover_bg)
-                                                    .border_color(hover_border)
-                                                    .text_color(text_primary)
-                                            }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.telemetry.update(cx, |s, cx| {
                                                 s.set_dark_mode(is_dark_opt, cx)
                                             });
-                                        }))
-                                        .child(
-                                            div()
-                                                .w(px(14.0))
-                                                .h(px(14.0))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(13.0))
-                                                .child(icon),
-                                        )
-                                        .child(SharedString::from(pill_text));
-                                    if active && !theme.is_dark {
-                                        pill = pill.shadow_xs();
+                                        }));
+                                    if active {
+                                        pill = pill.bg(glass_slider_bg(&theme));
+                                        if !theme.is_dark {
+                                            pill = pill.shadow_xs();
+                                        }
+                                    } else {
+                                        pill = pill.bg(transparent).hover(move |s| {
+                                            s.bg(hover_bg).text_color(text_primary)
+                                        });
                                     }
-                                    pill
+                                    pill.child(
+                                        div()
+                                            .w(px(14.0))
+                                            .h(px(14.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.0))
+                                            .child(icon),
+                                    )
+                                    .child(SharedString::from(pill_text))
                                 },
                             )),
                     ),
@@ -716,28 +706,20 @@ impl SettingsView {
                             ),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(2.0))
-                            .p(px(3.0))
-                            .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_lowest)
-                            .border_1()
-                            .border_color(theme.border_subtle)
+                        glass_cluster(&theme)
+                            .h(px(34.0))
                             .children(language_options.into_iter().enumerate().map(
                                 |(idx, (lang_opt, label))| {
                                     let active = language == lang_opt;
                                     let pill_text = label.to_string();
                                     let mut pill = div()
                                         .id(("settings-lang-pill", idx))
-                                        .h(px(28.0))
+                                        .h_full()
                                         .px(px(11.0))
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_strong
+                                            theme.border_subtle
                                         } else {
                                             transparent
                                         })
@@ -752,35 +734,27 @@ impl SettingsView {
                                         } else {
                                             FontWeight::NORMAL
                                         })
-                                        .bg(if active {
-                                            theme.secondary_container
-                                        } else {
-                                            transparent
-                                        })
                                         .text_color(if active {
-                                            theme.on_secondary_container
+                                            theme.text_primary
                                         } else {
                                             theme.text_secondary
-                                        })
-                                        .hover(move |s| {
-                                            if active {
-                                                s
-                                            } else {
-                                                s.bg(hover_bg)
-                                                    .border_color(hover_border)
-                                                    .text_color(text_primary)
-                                            }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.telemetry.update(cx, |s, cx| {
                                                 s.set_language(lang_opt, cx)
                                             });
-                                        }))
-                                        .child(SharedString::from(pill_text));
-                                    if active && !theme.is_dark {
-                                        pill = pill.shadow_xs();
+                                        }));
+                                    if active {
+                                        pill = pill.bg(glass_slider_bg(&theme));
+                                        if !theme.is_dark {
+                                            pill = pill.shadow_xs();
+                                        }
+                                    } else {
+                                        pill = pill.bg(transparent).hover(move |s| {
+                                            s.bg(hover_bg).text_color(text_primary)
+                                        });
                                     }
-                                    pill
+                                    pill.child(SharedString::from(pill_text))
                                 },
                             )),
                     ),
@@ -798,7 +772,6 @@ impl SettingsView {
         let current_interval = settings.sample_interval_ms;
         let chart_refresh_mode = settings.chart_refresh_mode;
         let hover_bg = theme.row_hover;
-        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let transparent = theme.transparent;
@@ -863,28 +836,20 @@ impl SettingsView {
                             ),
                     )
                     .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(2.0))
-                            .p(px(3.0))
-                            .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_lowest)
-                            .border_1()
-                            .border_color(theme.border_subtle)
+                        glass_cluster(&theme)
+                            .h(px(34.0))
                             .children(interval_options.into_iter().enumerate().map(
                                 |(idx, (ms, label))| {
                                     let active = current_interval == ms;
                                     let pill_text = label.to_string();
                                     let mut pill = div()
                                         .id(("settings-interval-pill", idx))
-                                        .h(px(28.0))
+                                        .h_full()
                                         .px(px(11.0))
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_strong
+                                            theme.border_subtle
                                         } else {
                                             transparent
                                         })
@@ -900,35 +865,27 @@ impl SettingsView {
                                         } else {
                                             FontWeight::NORMAL
                                         })
-                                        .bg(if active {
-                                            theme.secondary_container
-                                        } else {
-                                            transparent
-                                        })
                                         .text_color(if active {
-                                            theme.on_secondary_container
+                                            theme.text_primary
                                         } else {
                                             theme.text_secondary
-                                        })
-                                        .hover(move |s| {
-                                            if active {
-                                                s
-                                            } else {
-                                                s.bg(hover_bg)
-                                                    .border_color(hover_border)
-                                                    .text_color(text_primary)
-                                            }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.telemetry.update(cx, |s, cx| {
                                                 s.set_sample_interval_ms(ms, cx)
                                             });
-                                        }))
-                                        .child(SharedString::from(pill_text));
-                                    if active && !theme.is_dark {
-                                        pill = pill.shadow_xs();
+                                        }));
+                                    if active {
+                                        pill = pill.bg(glass_slider_bg(&theme));
+                                        if !theme.is_dark {
+                                            pill = pill.shadow_xs();
+                                        }
+                                    } else {
+                                        pill = pill.bg(transparent).hover(move |s| {
+                                            s.bg(hover_bg).text_color(text_primary)
+                                        });
                                     }
-                                    pill
+                                    pill.child(SharedString::from(pill_text))
                                 },
                             )),
                     ),
@@ -970,11 +927,11 @@ impl SettingsView {
                             .flex_wrap()
                             .items_center()
                             .gap(px(2.0))
-                            .p(px(3.0))
+                            .p(px(2.5))
                             .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_lowest)
+                            .bg(theme.glass_cluster_bg)
                             .border_1()
-                            .border_color(theme.border_subtle)
+                            .border_color(theme.glass_outer_edge)
                             .children(refresh_mode_options.into_iter().enumerate().map(
                                 |(idx, (mode_opt, icon, label))| {
                                     let active = chart_refresh_mode == mode_opt;
@@ -985,7 +942,7 @@ impl SettingsView {
                                         .rounded(px(SHAPE_SM))
                                         .border_1()
                                         .border_color(if active {
-                                            theme.border_strong
+                                            theme.border_subtle
                                         } else {
                                             transparent
                                         })
@@ -1001,45 +958,37 @@ impl SettingsView {
                                         } else {
                                             FontWeight::NORMAL
                                         })
-                                        .bg(if active {
-                                            theme.secondary_container
-                                        } else {
-                                            transparent
-                                        })
                                         .text_color(if active {
-                                            theme.on_secondary_container
+                                            theme.text_primary
                                         } else {
                                             theme.text_secondary
-                                        })
-                                        .hover(move |s| {
-                                            if active {
-                                                s
-                                            } else {
-                                                s.bg(hover_bg)
-                                                    .border_color(hover_border)
-                                                    .text_color(text_primary)
-                                            }
                                         })
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             this.telemetry.update(cx, |s, cx| {
                                                 s.set_chart_refresh_mode(mode_opt, cx)
                                             });
-                                        }))
-                                        .child(
-                                            div()
-                                                .w(px(14.0))
-                                                .h(px(14.0))
-                                                .flex()
-                                                .items_center()
-                                                .justify_center()
-                                                .text_size(px(13.0))
-                                                .child(icon),
-                                        )
-                                        .child(label);
-                                    if active && !theme.is_dark {
-                                        pill = pill.shadow_xs();
+                                        }));
+                                    if active {
+                                        pill = pill.bg(glass_slider_bg(&theme));
+                                        if !theme.is_dark {
+                                            pill = pill.shadow_xs();
+                                        }
+                                    } else {
+                                        pill = pill.bg(transparent).hover(move |s| {
+                                            s.bg(hover_bg).text_color(text_primary)
+                                        });
                                     }
-                                    pill
+                                    pill.child(
+                                        div()
+                                            .w(px(14.0))
+                                            .h(px(14.0))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .text_size(px(13.0))
+                                            .child(icon),
+                                    )
+                                    .child(label)
                                 },
                             )),
                     ),
@@ -1271,16 +1220,16 @@ impl SettingsView {
                                             .px(px(14.0))
                                             .rounded(px(SHAPE_SM))
                                             .cursor_pointer()
-                                            .bg(theme.primary_container)
+                                            .bg(theme.accent)
                                             .border_1()
-                                            .border_color(theme.border_subtle)
+                                            .border_color(theme.accent)
                                             .hover(move |s| {
-                                                s.bg(primary_hover).border_color(card_hover)
+                                                s.bg(primary_hover).border_color(primary_hover)
                                             })
                                             .text_size(px(12.5))
                                             .whitespace_nowrap()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.on_primary_container)
+                                            .text_color(theme.on_accent)
                                             .flex()
                                             .flex_row()
                                             .items_center()
@@ -1578,10 +1527,12 @@ impl SettingsView {
                                                     .px(px(8.0))
                                                     .py(px(2.0))
                                                     .rounded(px(SHAPE_SM))
-                                                    .bg(theme.primary_container)
+                                                    .bg(accent_tint_bg(theme))
+                                                    .border_1()
+                                                    .border_color(accent_tint_border(theme))
                                                     .text_size(px(11.5))
                                                     .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.on_primary_container)
+                                                    .text_color(theme.accent)
                                                     .child(t(lang, "只读隔离", "Read-Only")),
                                             ),
                                     )
@@ -1782,7 +1733,6 @@ impl SettingsView {
         let auto_check_updates = settings.auto_check_updates;
         let update_channel = settings.update_channel;
         let hover_bg = theme.row_hover;
-        let hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let card_hover = card_hover_border(theme);
         let primary_hover = primary_button_hover(theme);
@@ -1986,28 +1936,20 @@ impl SettingsView {
                                     ),
                             )
                             .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(2.0))
-                                    .p(px(3.0))
-                                    .rounded(px(SHAPE_MD))
-                                    .bg(theme.surface_lowest)
-                                    .border_1()
-                                    .border_color(theme.border_subtle)
+                                glass_cluster(&theme)
+                                    .h(px(34.0))
                                     .children(channel_options.into_iter().enumerate().map(
                                         |(idx, (ch_opt, label))| {
                                             let active = update_channel == ch_opt;
                                             let pill_text = label.to_string();
                                             let mut pill = div()
                                                 .id(("settings-channel-pill", idx))
-                                                .h(px(28.0))
+                                                .h_full()
                                                 .px(px(11.0))
                                                 .rounded(px(SHAPE_SM))
                                                 .border_1()
                                                 .border_color(if active {
-                                                    theme.border_strong
+                                                    theme.border_subtle
                                                 } else {
                                                     transparent
                                                 })
@@ -2022,35 +1964,27 @@ impl SettingsView {
                                                 } else {
                                                     FontWeight::NORMAL
                                                 })
-                                                .bg(if active {
-                                                    theme.secondary_container
-                                                } else {
-                                                    transparent
-                                                })
                                                 .text_color(if active {
-                                                    theme.on_secondary_container
+                                                    theme.text_primary
                                                 } else {
                                                     theme.text_secondary
-                                                })
-                                                .hover(move |s| {
-                                                    if active {
-                                                        s
-                                                    } else {
-                                                        s.bg(hover_bg)
-                                                            .border_color(hover_border)
-                                                            .text_color(text_primary)
-                                                    }
                                                 })
                                                 .on_click(cx.listener(move |this, _, _, cx| {
                                                     this.telemetry.update(cx, |s, cx| {
                                                         s.set_update_channel(ch_opt, cx)
                                                     });
-                                                }))
-                                                .child(SharedString::from(pill_text));
-                                            if active && !theme.is_dark {
-                                                pill = pill.shadow_xs();
+                                                }));
+                                            if active {
+                                                pill = pill.bg(glass_slider_bg(&theme));
+                                                if !theme.is_dark {
+                                                    pill = pill.shadow_xs();
+                                                }
+                                            } else {
+                                                pill = pill.bg(transparent).hover(move |s| {
+                                                    s.bg(hover_bg).text_color(text_primary)
+                                                });
                                             }
-                                            pill
+                                            pill.child(SharedString::from(pill_text))
                                         },
                                     )),
                             ),
@@ -2166,14 +2100,14 @@ impl SettingsView {
                                     .px(px(14.0))
                                     .rounded(px(SHAPE_SM))
                                     .cursor_pointer()
-                                    .bg(theme.primary_container)
+                                    .bg(theme.accent)
                                     .border_1()
-                                    .border_color(theme.border_subtle)
-                                    .hover(move |s| s.bg(primary_hover).border_color(card_hover))
+                                    .border_color(theme.accent)
+                                    .hover(move |s| s.bg(primary_hover).border_color(primary_hover))
                                     .text_size(px(12.5))
                                     .whitespace_nowrap()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.on_primary_container)
+                                    .text_color(theme.on_accent)
                                     .flex()
                                     .flex_row()
                                     .items_center()
@@ -2244,13 +2178,13 @@ impl SettingsView {
                                                     .px(px(7.0))
                                                     .py(px(1.5))
                                                     .rounded(px(SHAPE_SM))
-                                                    .bg(theme.primary_container)
+                                                    .bg(accent_tint_bg(theme))
                                                     .border_1()
-                                                    .border_color(theme.border_subtle)
+                                                    .border_color(accent_tint_border(theme))
                                                     .font_family(mono_font_family())
                                                     .text_size(px(11.5))
                                                     .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.on_primary_container)
+                                                    .text_color(theme.accent)
                                                     .child(SharedString::from(
                                                         version_badge.clone(),
                                                     )),
@@ -2311,14 +2245,14 @@ impl SettingsView {
                                     .w(px(34.0))
                                     .h(px(34.0))
                                     .rounded(px(SHAPE_MD))
-                                    .bg(theme.primary_container)
+                                    .bg(accent_tint_bg(theme))
                                     .border_1()
-                                    .border_color(theme.border_subtle)
+                                    .border_color(accent_tint_border(theme))
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .text_size(px(16.0))
-                                    .text_color(theme.on_primary_container)
+                                    .text_color(theme.accent)
                                     .child(IconName::Bot),
                             )
                             .child(
@@ -2351,13 +2285,13 @@ impl SettingsView {
                                                     .px(px(7.0))
                                                     .py(px(1.5))
                                                     .rounded(px(SHAPE_SM))
-                                                    .bg(theme.primary_container)
+                                                    .bg(accent_tint_bg(theme))
                                                     .border_1()
-                                                    .border_color(theme.border_subtle)
+                                                    .border_color(accent_tint_border(theme))
                                                     .font_family(mono_font_family())
                                                     .text_size(px(11.0))
                                                     .font_weight(FontWeight::MEDIUM)
-                                                    .text_color(theme.on_primary_container)
+                                                    .text_color(theme.accent)
                                                     .child("STDIO · Read-Only"),
                                             ),
                                     )
@@ -2749,14 +2683,14 @@ impl Render for SettingsView {
                                 .w(px(38.0))
                                 .h(px(38.0))
                                 .rounded(px(SHAPE_MD))
-                                .bg(theme.primary_container)
+                                .bg(accent_tint_bg(theme))
                                 .border_1()
-                                .border_color(theme.border_subtle)
+                                .border_color(accent_tint_border(theme))
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .text_size(px(17.5))
-                                .text_color(theme.on_primary_container)
+                                .text_color(theme.accent)
                                 .child(
                                     div()
                                         .absolute()

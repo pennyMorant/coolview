@@ -162,10 +162,14 @@ impl SystemInfoView {
 
     fn render_chip(label: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> impl IntoElement {
         div()
-            .px(px(8.0))
-            .py(px(2.5))
+            .h(px(20.0))
+            .px(px(6.5))
             .rounded(px(SHAPE_XS))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.18))
+            .flex()
+            .items_center()
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
@@ -176,10 +180,14 @@ impl SystemInfoView {
 
     fn render_mono_chip(label: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> impl IntoElement {
         div()
-            .px(px(8.0))
-            .py(px(2.5))
+            .h(px(20.0))
+            .px(px(6.5))
             .rounded(px(SHAPE_XS))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.18))
+            .flex()
+            .items_center()
             .font_family(mono_font_family())
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
@@ -547,8 +555,8 @@ impl SystemInfoView {
             for feat in &static_info.cpu_features {
                 isa_chips = isa_chips.child(Self::render_mono_chip(
                     feat.clone(),
-                    theme.on_secondary_container,
-                    theme.secondary_container,
+                    theme.text_secondary,
+                    theme.surface_high,
                 ));
             }
             card = card.child(
@@ -1028,11 +1036,7 @@ impl SystemInfoView {
                     let (badge, fg, bg) = if is_discrete {
                         ("dGPU", theme.gpu_emerald, theme.gpu_emerald_fill)
                     } else {
-                        (
-                            "iGPU",
-                            theme.on_secondary_container,
-                            theme.secondary_container,
-                        )
+                        ("iGPU", theme.cpu_blue, theme.cpu_blue_fill)
                     };
                     chips = chips.child(Self::render_mono_chip(badge, fg, bg));
                 }
@@ -1048,8 +1052,8 @@ impl SystemInfoView {
                 {
                     chips = chips.child(Self::render_mono_chip(
                         pcie_link.trim().to_string(),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.gpu_emerald,
+                        theme.gpu_emerald_fill,
                     ));
                 }
                 if let Some(temp) = gpu.temp_celsius {
@@ -1214,8 +1218,8 @@ impl SystemInfoView {
                 if !disk.kind.is_empty() {
                     chips = chips.child(Self::render_chip(
                         disk.kind.clone(),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.disk_amber,
+                        theme.disk_amber_fill,
                     ));
                 }
                 if let Some(ref iface) = disk.interface
@@ -1223,8 +1227,8 @@ impl SystemInfoView {
                 {
                     chips = chips.child(Self::render_mono_chip(
                         iface.trim().to_string(),
-                        theme.on_secondary_container,
-                        theme.secondary_container,
+                        theme.text_secondary,
+                        theme.surface_high,
                     ));
                 }
                 if disk.total_bytes > 0 {
@@ -1450,8 +1454,8 @@ impl SystemInfoView {
             {
                 chips = chips.child(Self::render_mono_chip(
                     Self::format_link_speed(mbps),
-                    theme.on_primary_container,
-                    theme.primary_container,
+                    theme.net_cyan,
+                    theme.net_cyan_fill,
                 ));
             }
             if let Some(ref drv) = nic.driver
@@ -1459,8 +1463,8 @@ impl SystemInfoView {
             {
                 chips = chips.child(Self::render_mono_chip(
                     drv.trim().to_string(),
-                    theme.on_secondary_container,
-                    theme.secondary_container,
+                    theme.text_secondary,
+                    theme.surface_high,
                 ));
             }
             if let Some(ref ipv4) = nic.ipv4
@@ -1753,9 +1757,11 @@ impl SystemInfoView {
                                 .child(
                                     div()
                                         .w(px(42.0))
-                                        .py(px(1.5))
+                                        .h(px(18.0))
                                         .rounded(px(SHAPE_XS))
                                         .bg(tag_bg)
+                                        .border_1()
+                                        .border_color(tag_fg.opacity(0.18))
                                         .flex()
                                         .items_center()
                                         .justify_center()
@@ -2049,7 +2055,7 @@ impl Render for SystemInfoView {
             }
         }
 
-        let copy_btn = div()
+        let mut copy_btn = div()
             .id("sysinfo-copy-summary-btn")
             .px(px(14.0))
             .py(px(8.0))
@@ -2070,14 +2076,13 @@ impl Render for SystemInfoView {
             .bg(if copied {
                 theme.status_healthy_bg
             } else {
-                theme.primary_container
+                theme.surface_container
             })
             .hover(|s| {
                 if copied {
                     s
                 } else {
-                    s.bg(theme.secondary_container)
-                        .border_color(theme.border_strong)
+                    s.bg(theme.surface_high).border_color(theme.border_strong)
                 }
             })
             .text_size(px(12.5))
@@ -2085,7 +2090,7 @@ impl Render for SystemInfoView {
             .text_color(if copied {
                 theme.status_healthy
             } else {
-                theme.on_primary_container
+                theme.text_primary
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(summary_text.clone()));
@@ -2117,6 +2122,10 @@ impl Render for SystemInfoView {
                 t(lang, "复制整机配置摘要", "Copy System Summary")
             });
 
+        if !theme.is_dark {
+            copy_btn = copy_btn.shadow_xs();
+        }
+
         let mut title_row = div()
             .min_w_0()
             .flex()
@@ -2137,8 +2146,8 @@ impl Render for SystemInfoView {
         if !static_info.display_session.trim().is_empty() {
             title_row = title_row.child(Self::render_chip(
                 static_info.display_session.clone(),
-                theme.on_primary_container,
-                theme.primary_container,
+                theme.cpu_blue,
+                theme.cpu_blue_fill,
             ));
         }
 
@@ -2154,8 +2163,8 @@ impl Render for SystemInfoView {
             ))
             .child(Self::render_mono_chip(
                 version_badge,
-                theme.on_secondary_container,
-                theme.secondary_container,
+                theme.text_secondary,
+                theme.surface_high,
             ));
 
         let hero_left = div()

@@ -19,7 +19,7 @@ pub enum UpdatePopoverAction {
     OpenSettings,
 }
 
-/// Renders the non-intrusive MD3 Update Popover anchored beneath the top-right header toolbar.
+/// Renders the non-intrusive Update Popover anchored beneath the top-right header toolbar.
 #[allow(clippy::too_many_arguments)]
 pub fn render_update_popover<FClose, FAction>(
     build_info: BuildInfo,
@@ -157,7 +157,7 @@ where
                         .bg(if can_auto {
                             theme.accent
                         } else {
-                            theme.primary_container
+                            theme.surface_container
                         })
                         .border_1()
                         .border_color(if can_auto {
@@ -177,7 +177,7 @@ where
                         .text_color(if can_auto {
                             theme.on_accent
                         } else {
-                            theme.on_primary_container
+                            theme.text_primary
                         })
                         .flex()
                         .flex_row()
@@ -415,13 +415,13 @@ where
                         .px(px(14.0))
                         .rounded(px(SHAPE_SM))
                         .cursor_pointer()
-                        .bg(theme.secondary_container)
+                        .bg(theme.surface_container)
                         .border_1()
                         .border_color(theme.border_subtle)
                         .hover(move |s| s.opacity(0.92).border_color(border_strong))
                         .text_size(px(12.0))
                         .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(theme.on_secondary_container)
+                        .text_color(theme.text_primary)
                         .flex()
                         .flex_row()
                         .items_center()
@@ -452,13 +452,13 @@ where
                     .px(px(14.0))
                     .rounded(px(SHAPE_SM))
                     .cursor_pointer()
-                    .bg(theme.primary_container)
+                    .bg(theme.accent)
                     .border_1()
-                    .border_color(theme.border_subtle)
-                    .hover(move |s| s.opacity(0.92).border_color(border_strong))
+                    .border_color(theme.transparent)
+                    .hover(move |s| s.opacity(0.90))
                     .text_size(px(12.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.on_primary_container)
+                    .text_color(theme.on_accent)
                     .flex()
                     .flex_row()
                     .items_center()
@@ -529,13 +529,13 @@ where
                                 .px(px(12.0))
                                 .rounded(px(SHAPE_SM))
                                 .cursor_pointer()
-                                .bg(theme.secondary_container)
+                                .bg(theme.surface_container)
                                 .border_1()
                                 .border_color(theme.border_subtle)
                                 .hover(move |s| s.opacity(0.92).border_color(border_strong))
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(theme.on_secondary_container)
+                                .text_color(theme.text_primary)
                                 .flex()
                                 .flex_row()
                                 .items_center()
@@ -661,14 +661,18 @@ where
                                         .w(px(28.0))
                                         .h(px(28.0))
                                         .rounded(px(SHAPE_SM))
-                                        .bg(theme.primary_container)
+                                        .bg(theme.accent.opacity(if theme.is_dark {
+                                            0.16
+                                        } else {
+                                            0.11
+                                        }))
                                         .border_1()
-                                        .border_color(theme.border_subtle)
+                                        .border_color(theme.accent.opacity(0.24))
                                         .flex()
                                         .items_center()
                                         .justify_center()
                                         .text_size(px(15.0))
-                                        .text_color(theme.on_primary_container)
+                                        .text_color(theme.accent)
                                         .child(IconName::CircleArrowUp),
                                 )
                                 .child(
@@ -700,13 +704,15 @@ where
                                                         .px(px(6.5))
                                                         .py(px(1.5))
                                                         .rounded(px(SHAPE_XS))
-                                                        .bg(theme.primary_container)
+                                                        .bg(theme.accent.opacity(
+                                                            if theme.is_dark { 0.16 } else { 0.11 },
+                                                        ))
                                                         .border_1()
-                                                        .border_color(theme.border_subtle)
+                                                        .border_color(theme.accent.opacity(0.24))
                                                         .font_family(mono_font_family())
                                                         .text_size(px(10.5))
                                                         .font_weight(FontWeight::SEMIBOLD)
-                                                        .text_color(theme.on_primary_container)
+                                                        .text_color(theme.accent)
                                                         .child(channel_badge),
                                                 ),
                                         )

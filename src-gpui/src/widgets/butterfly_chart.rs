@@ -16,8 +16,10 @@ pub struct ButterflyChartConfig {
     pub top_values: Vec<f32>,
     /// Downward series (e.g. Disk Write bps or Network TX bps).
     pub bottom_values: Vec<f32>,
-    /// Shared symmetric vertical peak for both upward and downward halves.
-    pub max_value: f32,
+    /// Independent vertical peak for the upward wing.
+    pub top_max_value: f32,
+    /// Independent vertical peak for the downward wing.
+    pub bottom_max_value: f32,
     pub top_stroke: Hsla,
     pub top_fill: Hsla,
     pub bottom_stroke: Hsla,
@@ -27,6 +29,7 @@ pub struct ButterflyChartConfig {
     pub hover_ratio: Option<f32>,
     pub subframe_phase: f32,
     pub high_refresh: bool,
+    pub fixed_slots: Option<usize>,
     pub height_px: Option<f32>,
     pub bounds_handle: ChartBoundsHandle,
 }
@@ -112,10 +115,9 @@ pub fn butterfly_chart(cfg: ButterflyChartConfig) -> impl IntoElement {
                 ),
             ));
 
-            let max_val = cfg.max_value.max(1e-3);
             let max_points = ((width / 4.5).round() as usize).clamp(48, 180);
 
-            let build_wing = |values: &[f32], upward: bool| -> Vec<(f32, f32)> {
+            let build_wing = |values: &[f32], wing_max: f32, upward: bool| -> Vec<(f32, f32)> {
                 if values.len() < 2 {
                     return Vec::new();
                 }
@@ -124,23 +126,31 @@ pub fn butterfly_chart(cfg: ButterflyChartConfig) -> impl IntoElement {
                 if n < 2 {
                     return Vec::new();
                 }
-                let streaming = cfg.high_refresh
-                    && cfg.hover_ratio.is_none()
-                    && n >= 3
-                    && values.len() <= max_points;
-                let raw_pts: Vec<(f32, f32)> = if streaming {
-                    let step_x = width / (n - 2) as f32;
-                    let phase = cfg.subframe_phase.clamp(0.0, 1.0);
+                let max_val = wing_max.max(1e-3);
+                // Offset 1px from center 0 divider so top (RX/Read) and bottom (TX/Write)
+                // strokes never overlap or obscure each other even at 0 B/s idle.
+                let wing_base_y = if upward { mid_y - 1.0 } else { mid_y + 1.0 };
+                let wing_h = (half_h - 1.0).max(1.0);
+                let raw_pts: Vec<(f32, f32)> = if let Some(slots) = cfg.fixed_slots
+                    && values.len() <= max_points
+                {
+                    let step_x = width / slots.max(2) as f32;
+                    let phase = if cfg.high_refresh && cfg.hover_ratio.is_none() && n >= 3 {
+                        cfg.subframe_phase.clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
                     sampled
                         .iter()
                         .enumerate()
                         .map(|(i, v)| {
-                            let x = left + (i as f32 - phase) * step_x;
+                            let k = (n - 1 - i) as f32;
+                            let x = left + width - (k - 1.0 + phase) * step_x;
                             let norm = (*v / max_val).clamp(0.0, 1.0);
                             let y = if upward {
-                                mid_y - norm * half_h
+                                wing_base_y - norm * wing_h
                             } else {
-                                mid_y + norm * half_h
+                                wing_base_y + norm * wing_h
                             };
                             (x, y)
                         })
@@ -154,9 +164,9 @@ pub fn butterfly_chart(cfg: ButterflyChartConfig) -> impl IntoElement {
                             let x = left + i as f32 * step_x;
                             let norm = (*v / max_val).clamp(0.0, 1.0);
                             let y = if upward {
-                                mid_y - norm * half_h
+                                wing_base_y - norm * wing_h
                             } else {
-                                mid_y + norm * half_h
+                                wing_base_y + norm * wing_h
                             };
                             (x, y)
                         })
@@ -168,6 +178,7 @@ pub fn butterfly_chart(cfg: ButterflyChartConfig) -> impl IntoElement {
 
             let paint_wing = |window: &mut gpui_kit::Window,
                               pts: &[(f32, f32)],
+                              wing_base_y: f32,
                               stroke_color: Hsla,
                               fill_color: Hsla| {
                 if pts.len() < 2 {
@@ -176,13 +187,13 @@ pub fn butterfly_chart(cfg: ButterflyChartConfig) -> impl IntoElement {
                 let first = pts[0];
                 let last = *pts.last().unwrap();
 
-                // Base depth fill toward center 0 baseline
+                // Base depth fill toward wing baseline
                 let mut base_builder = PathBuilder::fill();
-                base_builder.move_to(Point::new(px(first.0), px(mid_y)));
+                base_builder.move_to(Point::new(px(first.0), px(wing_base_y)));
                 for &(x, y) in pts {
                     base_builder.line_to(Point::new(px(x), px(y)));
                 }
-                base_builder.line_to(Point::new(px(last.0), px(mid_y)));
+                base_builder.line_to(Point::new(px(last.0), px(wing_base_y)));
                 base_builder.close();
                 if let Ok(path) = base_builder.build() {
                     window.paint_path(path, hsla(fill_color.h, fill_color.s, fill_color.l, 0.06));
@@ -195,7 +206,7 @@ pub fn butterfly_chart(cfg: ButterflyChartConfig) -> impl IntoElement {
                     band_builder.line_to(Point::new(px(x), px(y)));
                 }
                 for &(x, y) in pts.iter().rev() {
-                    let band_y = y + (mid_y - y) * 0.42;
+                    let band_y = y + (wing_base_y - y) * 0.42;
                     band_builder.line_to(Point::new(px(x), px(band_y)));
                 }
                 band_builder.close();
@@ -227,10 +238,16 @@ pub fn butterfly_chart(cfg: ButterflyChartConfig) -> impl IntoElement {
                 }
             };
 
-            let top_pts = build_wing(&cfg.top_values, true);
-            let bottom_pts = build_wing(&cfg.bottom_values, false);
-            paint_wing(window, &top_pts, cfg.top_stroke, cfg.top_fill);
-            paint_wing(window, &bottom_pts, cfg.bottom_stroke, cfg.bottom_fill);
+            let top_pts = build_wing(&cfg.top_values, cfg.top_max_value, true);
+            let bottom_pts = build_wing(&cfg.bottom_values, cfg.bottom_max_value, false);
+            paint_wing(window, &top_pts, mid_y - 1.0, cfg.top_stroke, cfg.top_fill);
+            paint_wing(
+                window,
+                &bottom_pts,
+                mid_y + 1.0,
+                cfg.bottom_stroke,
+                cfg.bottom_fill,
+            );
 
             // Hover crosshair or dual live leading-edge beacons
             if let Some(ratio) = cfg.hover_ratio {

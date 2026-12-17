@@ -87,6 +87,7 @@ pub struct PerformanceView {
 
     // Damped auto-scale, memoized series & frame-paced streaming state
     smoothed_max_value: Option<f32>,
+    smoothed_secondary_max: Option<f32>,
     last_anim_frame: Instant,
     damped_bars: HashMap<String, f32>,
     peak_hold_bars: HashMap<String, f32>,
@@ -119,6 +120,7 @@ impl PerformanceView {
             prev_colors: None,
             morph_started_at: None,
             smoothed_max_value: None,
+            smoothed_secondary_max: None,
             last_anim_frame: Instant::now(),
             damped_bars: HashMap::new(),
             peak_hold_bars: HashMap::new(),
@@ -170,6 +172,8 @@ impl PerformanceView {
     }
 
     fn begin_morph(&mut self) {
+        self.smoothed_max_value = None;
+        self.smoothed_secondary_max = None;
         if !self.last_rendered_normalized.is_empty() {
             self.prev_normalized_series = self.last_rendered_normalized.clone();
             self.prev_colors = self.last_rendered_colors;
@@ -220,14 +224,16 @@ impl PerformanceView {
 
     fn render_chip(label: impl Into<SharedString>, fg: Hsla, bg: Hsla) -> impl IntoElement {
         div()
-            .h(px(21.0))
-            .px(px(7.5))
-            .rounded(px(SHAPE_SM))
+            .h(px(20.0))
+            .px(px(6.5))
+            .rounded(px(SHAPE_XS))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.18))
             .flex()
             .items_center()
             .justify_center()
-            .text_size(px(11.0))
+            .text_size(px(10.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
@@ -242,17 +248,17 @@ impl PerformanceView {
         bg: Hsla,
     ) -> impl IntoElement {
         div()
-            .h(px(26.0))
-            .px(px(8.5))
+            .h(px(24.0))
+            .px(px(7.5))
             .rounded(px(SHAPE_SM))
             .bg(bg)
             .border_1()
-            .border_color(fg.opacity(0.20))
+            .border_color(fg.opacity(0.22))
             .flex()
             .flex_row()
             .items_center()
             .gap(px(4.5))
-            .text_size(px(11.5))
+            .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
             .flex_shrink_0()
@@ -262,7 +268,7 @@ impl PerformanceView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .text_size(px(12.0))
+                    .text_size(px(11.5))
                     .child(icon),
             )
             .child(label.into())
@@ -805,62 +811,57 @@ impl PerformanceView {
             (CpuMatrixMode::AllThreads, t(lang, "全线程", "Threads")),
         ];
         let active_mode = self.cpu_matrix_mode;
+        let selected_idx = modes
+            .iter()
+            .position(|(m, _)| *m == active_mode)
+            .unwrap_or(0);
+        let weak = cx.entity().downgrade();
 
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .p(px(2.5))
-            .rounded(px(SHAPE_MD))
-            .bg(theme.stage_bg)
-            .border_1()
-            .border_color(theme.border_subtle)
+        let mut bar = TabBar::new("cpu-matrix-mode-tabs")
+            .segmented()
             .flex_shrink_0()
-            .children(modes.into_iter().enumerate().map(|(idx, (mode, label))| {
-                let active = active_mode == mode;
-                div()
-                    .id(("cpu-matrix-mode-pill", idx))
-                    .px(px(9.0))
-                    .py(px(3.0))
-                    .flex_shrink_0()
-                    .rounded(px(SHAPE_SM))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.5))
-                    .whitespace_nowrap()
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .bg(if active {
-                        theme.secondary_container
-                    } else {
-                        theme.transparent
-                    })
-                    .text_color(if active {
-                        theme.on_secondary_container
-                    } else {
-                        theme.text_secondary
-                    })
-                    .hover(|s| {
-                        if active {
-                            s.opacity(0.92)
-                        } else {
-                            s.bg(theme.surface_high).text_color(theme.text_primary)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            .h(px(30.0))
+            .bg(theme.glass_cluster_bg)
+            .rounded(px(SHAPE_MD))
+            .border_1()
+            .border_color(theme.glass_outer_edge)
+            .selected_index(selected_idx)
+            .on_click(move |ix, _window, cx| {
+                if let Some(&(mode, _)) = modes.get(*ix) {
+                    let _ = weak.update(cx, |this, cx| {
                         if this.cpu_matrix_mode != mode {
                             this.cpu_matrix_mode = mode;
                             cx.notify();
                         }
-                    }))
-                    .child(label)
-            }))
+                    });
+                }
+            });
+
+        for (mode, label) in modes {
+            let active = active_mode == mode;
+            bar = bar.child(
+                Tab::new().child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            theme.text_primary
+                        } else {
+                            theme.text_secondary
+                        })
+                        .whitespace_nowrap()
+                        .child(label),
+                ),
+            );
+        }
+        if !theme.is_dark {
+            bar = bar.shadow_xs();
+        }
+        bar
     }
 
     fn find_core_metric(cores: &[CpuCoreMetric], tid: usize) -> Option<&CpuCoreMetric> {
@@ -914,63 +915,58 @@ impl PerformanceView {
             (CpuMatrixStyle::WaferDie, t(lang, "晶格", "Die")),
         ];
         let active_style = self.cpu_matrix_style;
+        let selected_idx = styles
+            .iter()
+            .position(|(s, _)| *s == active_style)
+            .unwrap_or(0);
+        let weak = cx.entity().downgrade();
 
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(2.0))
-            .p(px(2.5))
-            .rounded(px(SHAPE_MD))
-            .bg(theme.stage_bg)
-            .border_1()
-            .border_color(theme.border_subtle)
+        let mut bar = TabBar::new("cpu-matrix-style-tabs")
+            .segmented()
             .flex_shrink_0()
-            .children(styles.into_iter().enumerate().map(|(idx, (style, label))| {
-                let active = active_style == style;
-                div()
-                    .id(("cpu-matrix-style-pill", idx))
-                    .px(px(9.0))
-                    .py(px(3.0))
-                    .flex_shrink_0()
-                    .rounded(px(SHAPE_SM))
-                    .cursor_pointer()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.5))
-                    .whitespace_nowrap()
-                    .font_weight(if active {
-                        FontWeight::SEMIBOLD
-                    } else {
-                        FontWeight::MEDIUM
-                    })
-                    .bg(if active {
-                        theme.primary_container
-                    } else {
-                        theme.transparent
-                    })
-                    .text_color(if active {
-                        theme.on_primary_container
-                    } else {
-                        theme.text_secondary
-                    })
-                    .hover(|s| {
-                        if active {
-                            s.opacity(0.92)
-                        } else {
-                            s.bg(theme.surface_high).text_color(theme.text_primary)
-                        }
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+            .h(px(30.0))
+            .bg(theme.glass_cluster_bg)
+            .rounded(px(SHAPE_MD))
+            .border_1()
+            .border_color(theme.glass_outer_edge)
+            .selected_index(selected_idx)
+            .on_click(move |ix, _window, cx| {
+                if let Some(&(style, _)) = styles.get(*ix) {
+                    let _ = weak.update(cx, |this, cx| {
                         if this.cpu_matrix_style != style {
                             this.cpu_matrix_style = style;
                             this.hovered_core_key = None;
                             cx.notify();
                         }
-                    }))
-                    .child(label)
-            }))
+                    });
+                }
+            });
+
+        for (style, label) in styles {
+            let active = active_style == style;
+            bar = bar.child(
+                Tab::new().child(
+                    div()
+                        .text_size(px(11.0))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
+                        } else {
+                            FontWeight::MEDIUM
+                        })
+                        .text_color(if active {
+                            theme.text_primary
+                        } else {
+                            theme.text_secondary
+                        })
+                        .whitespace_nowrap()
+                        .child(label),
+                ),
+            );
+        }
+        if !theme.is_dark {
+            bar = bar.shadow_xs();
+        }
+        bar
     }
 
     fn spectrum_bar_color(usage_pct: f32, ccd_accent: Hsla, theme: &ThemePalette) -> Hsla {
@@ -1399,8 +1395,8 @@ impl PerformanceView {
                 left_strip = left_strip
                     .child(Self::render_chip(
                         format!("{physical_cores}C / {logical_cores}T"),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.cpu_blue,
+                        theme.cpu_blue_fill,
                     ))
                     .child(
                         div()
@@ -1587,8 +1583,8 @@ impl PerformanceView {
             )
             .child(Self::render_chip(
                 format!("{physical_cores}C / {logical_cores}T"),
-                theme.on_primary_container,
-                theme.primary_container,
+                theme.cpu_blue,
+                theme.cpu_blue_fill,
             ));
 
         if let Some((readout, accent)) = hover_readout {
@@ -3448,8 +3444,8 @@ impl PerformanceView {
                     )
                     .child(Self::render_chip(
                         format!("{physical_cores}C / {logical_cores}T"),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.cpu_blue,
+                        theme.cpu_blue_fill,
                     )),
             )
             .child(dossier_card)
@@ -4259,14 +4255,14 @@ impl PerformanceView {
                 {
                     pills = pills.child(Self::render_chip(
                         iface.trim().to_string(),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.disk_amber,
+                        theme.disk_amber_fill,
                     ));
                 } else if !disk.kind.is_empty() {
                     pills = pills.child(Self::render_chip(
                         disk.kind.clone(),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.disk_amber,
+                        theme.disk_amber_fill,
                     ));
                 }
                 if let Some(ref link) = disk.pcie_link
@@ -4648,8 +4644,8 @@ impl PerformanceView {
                     } else {
                         format!("{phys_count} Physical NICs")
                     },
-                    theme.on_primary_container,
-                    theme.primary_container,
+                    theme.net_cyan,
+                    theme.net_cyan_fill,
                 )),
         );
 
@@ -4744,12 +4740,12 @@ impl PerformanceView {
                         if net.is_virtual {
                             theme.text_muted
                         } else {
-                            theme.on_primary_container
+                            theme.net_cyan
                         },
                         if net.is_virtual {
                             theme.surface_high
                         } else {
-                            theme.primary_container
+                            theme.net_cyan_fill
                         },
                     ));
 
@@ -5055,6 +5051,7 @@ impl Render for PerformanceView {
             native_vsync,
             target_fps,
             subframe_phase,
+            sample_interval_ms,
             scrub_inspection,
             cpu_spark,
             mem_spark,
@@ -5072,6 +5069,7 @@ impl Render for PerformanceView {
             let native_vsync = state.chart_uses_native_vsync(window_active);
             let target_fps = state.chart_target_fps(window_active);
             let subframe_phase = state.subframe_phase();
+            let sample_interval_ms = state.sample_interval_ms.max(250);
             let now_ms = snapshot.timestamp_ms;
             let series_key = (now_ms, self.metric, self.range);
             if self.cached_series_key != Some(series_key) {
@@ -5102,6 +5100,7 @@ impl Render for PerformanceView {
                 native_vsync,
                 target_fps,
                 subframe_phase,
+                sample_interval_ms,
                 scrub_inspection,
                 cpu_spark,
                 mem_spark,
@@ -5141,17 +5140,29 @@ impl Render for PerformanceView {
 
         let raw_values = &self.cached_raw_values;
         let is_butterfly = matches!(self.metric, MetricKind::Disk | MetricKind::Network);
+        let wing_floor_bps = match self.metric {
+            MetricKind::Network => 16.0_f32 * 1024.0,
+            _ => 64.0_f32 * 1024.0,
+        };
         let target_max_value = match self.metric {
             MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => 100.0,
             MetricKind::Disk | MetricKind::Network => {
-                let peak = self
-                    .cached_primary_series
+                self.cached_primary_series
                     .iter()
-                    .chain(self.cached_secondary_series.iter())
                     .copied()
-                    .fold(1024.0_f32 * 512.0, f32::max);
-                peak * 1.15
+                    .fold(wing_floor_bps, f32::max)
+                    * 1.15
             }
+        };
+        let target_secondary_max = match self.metric {
+            MetricKind::Disk | MetricKind::Network => {
+                self.cached_secondary_series
+                    .iter()
+                    .copied()
+                    .fold(wing_floor_bps, f32::max)
+                    * 1.15
+            }
+            _ => 100.0,
         };
 
         let max_value = match self.metric {
@@ -5170,8 +5181,25 @@ impl Render for PerformanceView {
                 next
             }
         };
+        let secondary_max_value = match self.metric {
+            MetricKind::Disk | MetricKind::Network => {
+                let next = match self.smoothed_secondary_max {
+                    Some(cur) if can_animate && (high_refresh || bars_settling) => {
+                        exp_smooth(cur, target_secondary_max, dt, AUTOSCALE_TAU_SECS)
+                    }
+                    _ => target_secondary_max,
+                };
+                self.smoothed_secondary_max = Some(next);
+                next
+            }
+            _ => {
+                self.smoothed_secondary_max = None;
+                100.0
+            }
+        };
 
         let denom = max_value.max(1.0);
+        let bottom_denom = secondary_max_value.max(1.0);
         let target_norm: Vec<f32> = raw_values
             .iter()
             .map(|v| (*v / denom).clamp(0.0, 1.0))
@@ -5568,21 +5596,23 @@ impl Render for PerformanceView {
                 38.0_f32,
             ),
             MetricKind::Disk => {
-                let peak = format_bps(denom.max(0.0) as u64);
+                let top_peak = format_bps(denom.max(0.0) as u64);
+                let bot_peak = format_bps(bottom_denom.max(0.0) as u64);
                 (
-                    format!("R {peak}"),
+                    format!("{} {top_peak}", t(lang, "读", "R")),
                     "0".to_string(),
-                    format!("W {peak}"),
-                    78.0_f32,
+                    format!("{} {bot_peak}", t(lang, "写", "W")),
+                    82.0_f32,
                 )
             }
             MetricKind::Network => {
-                let peak = format_bps(denom.max(0.0) as u64);
+                let top_peak = format_bps(denom.max(0.0) as u64);
+                let bot_peak = format_bps(bottom_denom.max(0.0) as u64);
                 (
-                    format!("RX {peak}"),
+                    format!("{} {top_peak}", t(lang, "下行", "RX")),
                     "0".to_string(),
-                    format!("TX {peak}"),
-                    82.0_f32,
+                    format!("{} {bot_peak}", t(lang, "上行", "TX")),
+                    90.0_f32,
                 )
             }
         };
@@ -5626,6 +5656,16 @@ impl Render for PerformanceView {
                 .child("0°C")
         });
 
+        let fixed_slots = match self.range {
+            TimeRange::Live60s => {
+                let slots = (self.range.duration_ms() / sample_interval_ms.max(250))
+                    .saturating_sub(2)
+                    .clamp(12, 180) as usize;
+                Some(slots)
+            }
+            _ => None,
+        };
+
         let main_chart_el: AnyElement = if is_butterfly {
             let (top_stroke, top_fill, bot_stroke, bot_fill) = match self.metric {
                 MetricKind::Disk => (
@@ -5644,7 +5684,8 @@ impl Render for PerformanceView {
             butterfly_chart(ButterflyChartConfig {
                 top_values: self.cached_primary_series.clone(),
                 bottom_values: self.cached_secondary_series.clone(),
-                max_value: denom,
+                top_max_value: denom,
+                bottom_max_value: bottom_denom,
                 top_stroke,
                 top_fill,
                 bottom_stroke: bot_stroke,
@@ -5654,6 +5695,7 @@ impl Render for PerformanceView {
                 hover_ratio: self.hover_ratio,
                 subframe_phase,
                 high_refresh,
+                fixed_slots,
                 height_px: if is_desktop_dual { None } else { Some(210.0) },
                 bounds_handle: self.chart_bounds.clone(),
             })
@@ -5693,6 +5735,7 @@ impl Render for PerformanceView {
                 hover_ratio: self.hover_ratio,
                 subframe_phase,
                 high_refresh,
+                fixed_slots,
                 height_px: if is_desktop_dual { None } else { Some(210.0) },
                 bounds_handle: self.chart_bounds.clone(),
             })
@@ -6105,7 +6148,8 @@ impl Render for PerformanceView {
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
-                                            "RX {}",
+                                            "{} {}",
+                                            t(lang, "下行", "RX"),
                                             format_bps(snapshot.total_net_rx_bps())
                                         )),
                                 ),
@@ -6129,7 +6173,8 @@ impl Render for PerformanceView {
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
-                                            "TX {}",
+                                            "{} {}",
+                                            t(lang, "上行", "TX"),
                                             format_bps(snapshot.total_net_tx_bps())
                                         )),
                                 ),

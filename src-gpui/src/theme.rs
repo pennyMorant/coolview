@@ -121,7 +121,7 @@ fn hex_rgba(hex: u32, alpha: f32) -> Hsla {
     hsla(h, s, l, alpha)
 }
 
-/// Material Design 3 5-tier Tonal Surface Elevation & Semantic Palette (dark & light modes).
+/// macOS 27 (Golden Gate) Surface Elevation & Semantic Telemetry Palette (dark & light modes).
 ///
 /// Uses tonal surface hierarchy instead of heavy border-box outlines, while preserving
 /// crisp Linux CSD window framing and vibrant telemetry spline charts.
@@ -129,7 +129,7 @@ fn hex_rgba(hex: u32, alpha: f32) -> Hsla {
 pub struct ThemePalette {
     pub is_dark: bool,
 
-    // Lumen Deck MD3 5-tier Tonal Surface Hierarchy
+    // macOS 27 5-tier Surface Hierarchy
     pub shell_bg: Hsla,
     pub stage_bg: Hsla,
     pub elevated_surface: Hsla,
@@ -144,11 +144,7 @@ pub struct ThemePalette {
     pub scrim: Hsla,
     pub focus_ring: Hsla,
 
-    // MD3 Semantic Containers
-    pub primary_container: Hsla,
-    pub on_primary_container: Hsla,
-    pub secondary_container: Hsla,
-    pub on_secondary_container: Hsla,
+    // Semantic Status Containers
     pub warn_container: Hsla,
     pub err_container: Hsla,
     pub outline_variant: Hsla,
@@ -221,10 +217,6 @@ impl ThemePalette {
         let surface_highest = hex_rgba(0x323744, 1.0);
 
         let accent = hex_rgba(0x3B9BFF, 1.0);
-        let primary_container = hex_rgba(0x1A365D, 1.0);
-        let on_primary_container = hex_rgba(0xE6F2FF, 1.0);
-        let secondary_container = hex_rgba(0x262B35, 1.0);
-        let on_secondary_container = hex_rgba(0xE8ECF4, 1.0);
         let warn_container = hex_rgba(0x362510, 1.0);
         let err_container = hex_rgba(0x3E1820, 1.0);
         let outline_variant = hex_rgba(0xFFFFFF, 0.095);
@@ -245,10 +237,6 @@ impl ThemePalette {
             scrim: hex_rgba(0x05070B, 0.62),
             focus_ring: hex_rgba(0x3B9BFF, 0.68),
 
-            primary_container,
-            on_primary_container,
-            secondary_container,
-            on_secondary_container,
             warn_container,
             err_container,
             outline_variant,
@@ -312,10 +300,6 @@ impl ThemePalette {
         let surface_highest = hex_rgba(0xDCE1EA, 1.0);
 
         let accent = hex_rgba(0x0066DC, 1.0);
-        let primary_container = hex_rgba(0xDCEBFF, 1.0);
-        let on_primary_container = hex_rgba(0x103A7A, 1.0);
-        let secondary_container = hex_rgba(0xE8EDF5, 1.0);
-        let on_secondary_container = hex_rgba(0x1F2937, 1.0);
         let warn_container = hex_rgba(0xFEF3C7, 1.0);
         let err_container = hex_rgba(0xFEE2E2, 1.0);
         let outline_variant = hex_rgba(0x0F172A, 0.11);
@@ -336,10 +320,6 @@ impl ThemePalette {
             scrim: hex_rgba(0x0F172A, 0.26),
             focus_ring: hex_rgba(0x0066DC, 0.52),
 
-            primary_container,
-            on_primary_container,
-            secondary_container,
-            on_secondary_container,
             warn_container,
             err_container,
             outline_variant,
@@ -685,14 +665,6 @@ mod tests {
                     );
                 }
             }
-            assert!(
-                contrast_ratio(p.on_primary_container, p.primary_container) >= 7.0,
-                "{name} primary_container contrast too low"
-            );
-            assert!(
-                contrast_ratio(p.on_secondary_container, p.secondary_container) >= 7.0,
-                "{name} secondary_container contrast too low"
-            );
             assert!(
                 contrast_ratio(p.status_healthy, p.status_healthy_bg) >= 4.5,
                 "{name} status_healthy contrast too low"

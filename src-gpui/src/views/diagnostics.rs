@@ -6,7 +6,9 @@ use coolview_view_logic::{format_bytes, format_pct};
 use gpui_kit::{
     Context, ExternalPaths, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    assets::IconName, div, px,
+    assets::IconName,
+    component::tab::{Tab, TabBar},
+    div, px,
 };
 
 use crate::i18n::t;
@@ -15,8 +17,8 @@ use crate::theme::{
     SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
 };
 use crate::widgets::macos_chrome::{
-    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_slider_bg,
-    sidebar_nav_row, sidebar_section_title, subpage_transition,
+    animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, sidebar_nav_row,
+    sidebar_section_title, subpage_transition,
 };
 use crate::widgets::micro_bar::full_width_bar;
 
@@ -74,6 +76,8 @@ impl DiagnosticsView {
             .h(px(22.0))
             .rounded(px(SHAPE_SM))
             .bg(bg)
+            .border_1()
+            .border_color(fg.opacity(0.20))
             .flex()
             .items_center()
             .justify_center()
@@ -121,71 +125,53 @@ impl DiagnosticsView {
             (ProtocolFilter::Tcp, "TCP"),
             (ProtocolFilter::Udp, "UDP"),
         ];
-        let hover_bg = theme.row_hover;
-        let text_primary = theme.text_primary;
-        let transparent = theme.transparent;
+        let selected_idx = proto_chips
+            .iter()
+            .position(|(pf, _)| *pf == current_proto)
+            .unwrap_or(0);
+        let weak = cx.entity().downgrade();
 
-        div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .p(px(2.0))
-            .gap(px(2.0))
-            .rounded(px(SHAPE_MD))
+        let mut bar = TabBar::new("diag-protocol-tabs")
+            .segmented()
+            .flex_shrink_0()
+            .h(px(30.0))
             .bg(theme.glass_cluster_bg)
+            .rounded(px(SHAPE_MD))
             .border_1()
-            .border_color(theme.border_subtle)
-            .children(
-                proto_chips
-                    .into_iter()
-                    .enumerate()
-                    .map(|(idx, (pf, label))| {
-                        let active = current_proto == pf;
-                        let mut chip = div()
-                            .id(("diag-proto-chip", idx))
-                            .h(px(24.0))
-                            .px(px(9.0))
-                            .rounded(px(SHAPE_SM))
-                            .border_1()
-                            .border_color(if active {
-                                theme.border_subtle
-                            } else {
-                                transparent
-                            })
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_size(px(11.5))
-                            .whitespace_nowrap()
-                            .font_weight(if active {
-                                FontWeight::SEMIBOLD
-                            } else {
-                                FontWeight::MEDIUM
-                            })
-                            .text_color(if active {
-                                theme.text_primary
-                            } else {
-                                theme.text_secondary
-                            })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.protocol_filter = pf;
-                                this.active_tab = DiagnosticsTab::Sockets;
-                                cx.notify();
-                            }));
+            .border_color(theme.glass_outer_edge)
+            .selected_index(selected_idx)
+            .on_click(move |ix, _window, cx| {
+                if let Some(&(pf, _)) = proto_chips.get(*ix) {
+                    let _ = weak.update(cx, |this, cx| {
+                        this.protocol_filter = pf;
+                        this.active_tab = DiagnosticsTab::Sockets;
+                        cx.notify();
+                    });
+                }
+            });
+        if !theme.is_dark {
+            bar = bar.shadow_xs();
+        }
 
-                        if active {
-                            chip = chip.bg(glass_slider_bg(theme));
-                            if !theme.is_dark {
-                                chip = chip.shadow_xs();
-                            }
+        for &(pf, label) in &proto_chips {
+            let active = current_proto == pf;
+            bar = bar.child(
+                Tab::new().aria_label(label).child(
+                    div()
+                        .px(px(2.0))
+                        .text_size(px(11.5))
+                        .font_weight(if active {
+                            FontWeight::SEMIBOLD
                         } else {
-                            chip = chip.hover(move |s| s.bg(hover_bg).text_color(text_primary));
-                        }
+                            FontWeight::MEDIUM
+                        })
+                        .whitespace_nowrap()
+                        .child(label),
+                ),
+            );
+        }
 
-                        chip.child(label)
-                    }),
-            )
+        bar
     }
 
     fn render_refresh_sockets_button(
@@ -194,14 +180,14 @@ impl DiagnosticsView {
         theme: &ThemePalette,
         cx: &mut Context<Self>,
     ) -> impl IntoElement + use<> {
-        let refresh_hover = theme.surface_highest;
+        let refresh_hover = theme.surface_high;
         let hover_border_strong = theme.border_strong;
         div()
             .id("diag-refresh-sockets")
             .h(px(28.0))
             .px(px(10.0))
             .rounded(px(SHAPE_SM))
-            .bg(theme.secondary_container)
+            .bg(theme.surface_container)
             .border_1()
             .border_color(theme.border_subtle)
             .cursor_pointer()
@@ -211,7 +197,7 @@ impl DiagnosticsView {
             .gap(px(5.0))
             .text_size(px(12.0))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(theme.on_secondary_container)
+            .text_color(theme.text_primary)
             .whitespace_nowrap()
             .hover(move |s| s.bg(refresh_hover).border_color(hover_border_strong))
             .on_click(cx.listener(|this, _, _, cx| {
@@ -968,7 +954,9 @@ impl DiagnosticsView {
                             .child(Self::render_header_badge(
                                 IconName::Shield,
                                 theme.accent,
-                                theme.primary_container,
+                                theme
+                                    .accent
+                                    .opacity(if theme.is_dark { 0.16 } else { 0.11 }),
                             ))
                             .child(
                                 div()
@@ -989,10 +977,12 @@ impl DiagnosticsView {
                             .px(px(8.0))
                             .py(px(2.5))
                             .rounded(px(SHAPE_XS))
-                            .bg(theme.primary_container)
+                            .bg(theme.cpu_blue_fill)
+                            .border_1()
+                            .border_color(theme.cpu_blue.opacity(0.20))
                             .text_size(px(11.5))
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.on_primary_container)
+                            .text_color(theme.cpu_blue)
                             .whitespace_nowrap()
                             .child(t(lang, "支持拖入", "Drop Ready")),
                     ),
@@ -1098,6 +1088,10 @@ impl DiagnosticsView {
             .child(div().flex().flex_row().flex_wrap().gap(px(6.0)).children(
                 quick_paths.into_iter().enumerate().map(|(idx, p)| {
                     let is_active = active_input == p;
+                    let active_chip_bg =
+                        theme
+                            .accent
+                            .opacity(if theme.is_dark { 0.16 } else { 0.11 });
                     let active_chip_border =
                         theme
                             .accent
@@ -1107,11 +1101,7 @@ impl DiagnosticsView {
                         .h(px(25.0))
                         .px(px(9.0))
                         .rounded(px(SHAPE_SM))
-                        .bg(if is_active {
-                            theme.secondary_container
-                        } else {
-                            card_bg
-                        })
+                        .bg(if is_active { active_chip_bg } else { card_bg })
                         .border_1()
                         .border_color(if is_active {
                             active_chip_border
@@ -1130,7 +1120,7 @@ impl DiagnosticsView {
                             FontWeight::NORMAL
                         })
                         .text_color(if is_active {
-                            theme.on_secondary_container
+                            theme.accent
                         } else {
                             theme.text_secondary
                         })
@@ -1192,7 +1182,9 @@ impl DiagnosticsView {
                                 .w(px(36.0))
                                 .h(px(36.0))
                                 .rounded(px(SHAPE_SM))
-                                .bg(theme.primary_container)
+                                .bg(theme
+                                    .accent
+                                    .opacity(if theme.is_dark { 0.16 } else { 0.11 }))
                                 .border_1()
                                 .border_color(badge_border)
                                 .flex()
@@ -1647,6 +1639,10 @@ impl DiagnosticsView {
             );
         }
 
+        let accent_fill = theme
+            .accent
+            .opacity(if theme.is_dark { 0.16 } else { 0.11 });
+
         if whitelisted {
             title_row = title_row.child(
                 div()
@@ -1654,7 +1650,7 @@ impl DiagnosticsView {
                     .h(px(18.0))
                     .px(px(6.0))
                     .rounded(px(SHAPE_XS))
-                    .bg(theme.primary_container)
+                    .bg(accent_fill)
                     .border_1()
                     .border_color(
                         theme
@@ -1665,7 +1661,7 @@ impl DiagnosticsView {
                     .items_center()
                     .text_size(px(10.0))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.on_primary_container)
+                    .text_color(theme.accent)
                     .whitespace_nowrap()
                     .child(t(lang, "已加白名单", "Whitelisted")),
             );
@@ -1678,7 +1674,7 @@ impl DiagnosticsView {
             .px(px(7.5))
             .rounded(px(SHAPE_XS))
             .bg(if is_expanded {
-                theme.secondary_container
+                theme.surface_high
             } else {
                 theme.surface_lowest
             })
@@ -1696,7 +1692,7 @@ impl DiagnosticsView {
             .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if is_expanded {
-                theme.on_secondary_container
+                theme.text_primary
             } else {
                 theme.text_secondary
             })
@@ -1733,7 +1729,7 @@ impl DiagnosticsView {
             .px(px(7.5))
             .rounded(px(SHAPE_XS))
             .bg(if whitelisted {
-                theme.primary_container
+                accent_fill
             } else {
                 theme.surface_lowest
             })
@@ -1753,7 +1749,7 @@ impl DiagnosticsView {
             .text_size(px(11.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if whitelisted {
-                theme.on_primary_container
+                theme.accent
             } else {
                 theme.text_secondary
             })
@@ -2053,7 +2049,7 @@ impl DiagnosticsView {
         let rescan_disabled = cleaner_scanning || cleaner_running;
         let clean_disabled = selected_count == 0 || cleaner_scanning || cleaner_running;
 
-        let hover_refresh_bg = theme.surface_highest;
+        let hover_refresh_bg = theme.surface_high;
         let hover_border_strong = theme.border_strong;
         let accent_hover_bg = Hsla {
             l: if theme.is_dark {
@@ -2072,7 +2068,7 @@ impl DiagnosticsView {
             .bg(if rescan_disabled {
                 theme.surface_high
             } else {
-                theme.secondary_container
+                theme.surface_container
             })
             .border_1()
             .border_color(theme.border_subtle)
@@ -2085,7 +2081,7 @@ impl DiagnosticsView {
             .text_color(if rescan_disabled {
                 theme.text_muted
             } else {
-                theme.on_secondary_container
+                theme.text_primary
             })
             .whitespace_nowrap()
             .child(
@@ -2335,7 +2331,11 @@ impl DiagnosticsView {
                                             .child(Self::render_header_badge(
                                                 IconName::Trash,
                                                 theme.accent,
-                                                theme.primary_container,
+                                                theme.accent.opacity(if theme.is_dark {
+                                                    0.16
+                                                } else {
+                                                    0.11
+                                                }),
                                             ))
                                             .child(
                                                 div()
@@ -2815,17 +2815,20 @@ impl Render for DiagnosticsView {
                 theme.warn_container,
             )
         });
+        let accent_fill = theme
+            .accent
+            .opacity(if theme.is_dark { 0.16 } else { 0.11 });
         let cleaner_badge = if cleaner_total_reclaimable > 0 {
             Some((
                 format_bytes(cleaner_total_reclaimable),
                 theme.accent,
-                theme.primary_container,
+                accent_fill,
             ))
         } else if cleaner_scanning {
             Some((
                 t(lang, "扫描中", "Scanning").to_string(),
                 theme.accent,
-                theme.primary_container,
+                accent_fill,
             ))
         } else {
             Some((
@@ -3011,92 +3014,81 @@ impl Render for DiagnosticsView {
                 ),
                 (DiagnosticsTab::Cleaner, IconName::Trash, cleaner_tab_label),
             ];
-            let hover_bg = theme.row_hover;
-            let text_primary = theme.text_primary;
-            let transparent = theme.transparent;
+            let tab_ids = [
+                DiagnosticsTab::Sockets,
+                DiagnosticsTab::FileLocks,
+                DiagnosticsTab::Cleaner,
+            ];
+            let selected_tab_idx = tab_ids
+                .iter()
+                .position(|&tab| tab == active_tab)
+                .unwrap_or(0);
+            let weak_tab = cx.entity().downgrade();
 
-            let mut top_bar =
-                div()
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_row()
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.0))
-                    .child(
+            let mut tab_bar = TabBar::new("diag-compact-tabs")
+                .segmented()
+                .flex_shrink_0()
+                .h(px(30.0))
+                .bg(theme.glass_cluster_bg)
+                .rounded(px(SHAPE_MD))
+                .border_1()
+                .border_color(theme.glass_outer_edge)
+                .selected_index(selected_tab_idx)
+                .on_click(move |ix, _window, cx| {
+                    if let Some(&tab) = tab_ids.get(*ix) {
+                        let _ = weak_tab.update(cx, |this, cx| {
+                            if tab == DiagnosticsTab::Cleaner {
+                                this.activate_cleaner_tab(cx);
+                            } else {
+                                this.active_tab = tab;
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+            if !theme.is_dark {
+                tab_bar = tab_bar.shadow_xs();
+            }
+
+            for (tab, icon, label) in tabs {
+                let active = active_tab == tab;
+                tab_bar = tab_bar.child(
+                    Tab::new().aria_label(label.clone()).child(
                         div()
+                            .px(px(2.0))
                             .flex()
                             .flex_row()
                             .items_center()
-                            .p(px(2.0))
-                            .gap(px(2.0))
-                            .rounded(px(SHAPE_MD))
-                            .bg(theme.glass_cluster_bg)
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .children(tabs.into_iter().enumerate().map(
-                                |(idx, (tab, icon, label))| {
-                                    let active = active_tab == tab;
-                                    let mut seg = div()
-                                        .id(("diag-tab", idx))
-                                        .h(px(26.0))
-                                        .px(px(10.0))
-                                        .rounded(px(SHAPE_SM))
-                                        .border_1()
-                                        .border_color(if active {
-                                            theme.border_subtle
-                                        } else {
-                                            transparent
-                                        })
-                                        .cursor_pointer()
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(5.5))
-                                        .text_size(px(12.0))
-                                        .whitespace_nowrap()
-                                        .font_weight(if active {
-                                            FontWeight::SEMIBOLD
-                                        } else {
-                                            FontWeight::MEDIUM
-                                        })
-                                        .text_color(if active {
-                                            theme.text_primary
-                                        } else {
-                                            theme.text_secondary
-                                        })
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            if tab == DiagnosticsTab::Cleaner {
-                                                this.activate_cleaner_tab(cx);
-                                            } else {
-                                                this.active_tab = tab;
-                                                cx.notify();
-                                            }
-                                        }));
+                            .gap(px(5.5))
+                            .text_size(px(12.0))
+                            .whitespace_nowrap()
+                            .font_weight(if active {
+                                FontWeight::SEMIBOLD
+                            } else {
+                                FontWeight::MEDIUM
+                            })
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .text_size(px(12.5))
+                                    .child(icon),
+                            )
+                            .child(label),
+                    ),
+                );
+            }
 
-                                    if active {
-                                        seg = seg.bg(glass_slider_bg(&theme));
-                                        if !theme.is_dark {
-                                            seg = seg.shadow_xs();
-                                        }
-                                    } else {
-                                        seg = seg.hover(move |s| {
-                                            s.bg(hover_bg).text_color(text_primary)
-                                        });
-                                    }
-                                    seg.child(
-                                        div()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .text_size(px(12.5))
-                                            .child(icon),
-                                    )
-                                    .child(label)
-                                },
-                            )),
-                    );
+            let mut top_bar = div()
+                .flex_shrink_0()
+                .flex()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap(px(8.0))
+                .child(tab_bar);
 
             if active_tab == DiagnosticsTab::Sockets {
                 top_bar = top_bar.child(

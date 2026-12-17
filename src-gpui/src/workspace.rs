@@ -542,7 +542,6 @@ impl WorkspaceView {
 
         let hover_bg = theme.row_hover;
         let text_primary = theme.text_primary;
-        let border_subtle = theme.border_subtle;
         let danger_bg = theme.err_container;
         let danger_fg = theme.danger;
 
@@ -1054,12 +1053,15 @@ impl WorkspaceView {
                     )
             }))
             .children({
+                let accent_tint = theme
+                    .accent
+                    .opacity(if theme.is_dark { 0.16 } else { 0.11 });
                 let pill_meta = match &update_status {
                     UpdateStatus::Available(c) => Some((
                         IconName::CircleArrowUp,
                         format!("{} {}", t(lang, "新版本", "New"), c.version_label),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.accent,
+                        accent_tint,
                     )),
                     UpdateStatus::Downloading { .. }
                     | UpdateStatus::Verifying { .. }
@@ -1067,8 +1069,8 @@ impl WorkspaceView {
                     | UpdateStatus::Checking => Some((
                         IconName::RefreshCw,
                         t(lang, "更新中…", "Updating…").to_string(),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.accent,
+                        accent_tint,
                     )),
                     UpdateStatus::ReadyToRestart { .. } => Some((
                         IconName::Check,
@@ -1079,8 +1081,8 @@ impl WorkspaceView {
                     UpdateStatus::ManualUpdateRequired { candidate, .. } => Some((
                         IconName::CircleArrowUp,
                         candidate.version_label.clone(),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.accent,
+                        accent_tint,
                     )),
                     UpdateStatus::Failed { .. } if update_popover_open => Some((
                         IconName::TriangleAlert,
@@ -1091,8 +1093,8 @@ impl WorkspaceView {
                     _ if update_popover_open => Some((
                         IconName::CircleArrowUp,
                         t(lang, "更新中心", "Updates").to_string(),
-                        theme.on_primary_container,
-                        theme.primary_container,
+                        theme.accent,
+                        accent_tint,
                     )),
                     _ => None,
                 };
@@ -1107,7 +1109,7 @@ impl WorkspaceView {
                         .cursor_pointer()
                         .bg(bg)
                         .border_1()
-                        .border_color(border_subtle)
+                        .border_color(fg.opacity(0.24))
                         .hover(move |s| s.border_color(border_strong).opacity(0.92))
                         .flex()
                         .flex_row()
