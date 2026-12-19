@@ -322,3 +322,54 @@ pub fn animated_sidebar_slot(
         .child(sidebar)
         .into_any_element()
 }
+
+/// macOS 27 (Golden Gate) tonal surface card with hairline subtle edge instead of heavy borders.
+pub fn tonal_card(theme: &ThemePalette) -> Div {
+    let border = if theme.is_dark {
+        theme.border_subtle.opacity(0.62)
+    } else {
+        theme.border_subtle
+    };
+    div()
+        .w_full()
+        .rounded(px(SHAPE_MD))
+        .bg(theme.surface_container)
+        .border_1()
+        .border_color(border)
+}
+
+/// macOS 27 Inset Grouped List container (`SHAPE_MD` concentric radius, hairline outer stroke).
+pub fn inset_grouped_list(theme: &ThemePalette) -> Div {
+    tonal_card(theme).overflow_hidden().flex().flex_col()
+}
+
+/// Compact macOS 27 KPI pill with tabular monospace numeric value.
+pub fn kpi_stat_pill(
+    label: impl Into<SharedString>,
+    value: impl Into<SharedString>,
+    label_fg: Hsla,
+    value_fg: Hsla,
+    bg: Hsla,
+    border: Hsla,
+) -> Div {
+    div()
+        .px(px(9.0))
+        .py(px(3.5))
+        .rounded(px(SHAPE_SM))
+        .bg(bg)
+        .border_1()
+        .border_color(border)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(5.0))
+        .text_size(px(11.5))
+        .child(div().text_color(label_fg).child(label.into()))
+        .child(
+            div()
+                .font_family(mono_font_family())
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(value_fg)
+                .child(value.into()),
+        )
+}

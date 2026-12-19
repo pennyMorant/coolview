@@ -1512,6 +1512,8 @@ impl DiagnosticsView {
             theme
                 .accent
                 .opacity(if theme.is_dark { 0.34 } else { 0.28 })
+        } else if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
         } else {
             theme.border_subtle
         };

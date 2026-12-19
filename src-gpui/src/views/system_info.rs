@@ -203,10 +203,14 @@ impl SystemInfoView {
         value_color: Hsla,
         theme: &ThemePalette,
     ) -> impl IntoElement {
+        let row_hover = theme.row_hover;
         div()
             .w_full()
-            .min_h(px(22.0))
-            .py(px(1.0))
+            .min_h(px(23.0))
+            .px(px(6.0))
+            .py(px(1.5))
+            .rounded(px(SHAPE_XS))
+            .hover(move |s| s.bg(row_hover))
             .flex()
             .flex_row()
             .items_center()

@@ -14,7 +14,7 @@ use gpui_kit::{
     ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Task, Window,
     assets::IconName,
     component::tab::{Tab, TabBar},
-    div, hsla, px,
+    div, px,
 };
 
 use crate::i18n::t;
@@ -770,28 +770,28 @@ impl PerformanceView {
         if usage_pct >= 90.0 {
             let c = theme.status_critical;
             (
-                hsla(c.h, c.s, c.l, if theme.is_dark { 0.22 } else { 0.13 }),
-                hsla(c.h, c.s, c.l, if theme.is_dark { 0.46 } else { 0.36 }),
+                c.opacity(if theme.is_dark { 0.22 } else { 0.13 }),
+                c.opacity(if theme.is_dark { 0.46 } else { 0.36 }),
                 c,
             )
         } else if usage_pct >= 75.0 {
             let c = theme.status_warning;
             (
-                hsla(c.h, c.s, c.l, if theme.is_dark { 0.20 } else { 0.13 }),
-                hsla(c.h, c.s, c.l, if theme.is_dark { 0.42 } else { 0.34 }),
+                c.opacity(if theme.is_dark { 0.20 } else { 0.13 }),
+                c.opacity(if theme.is_dark { 0.42 } else { 0.34 }),
                 c,
             )
         } else if usage_pct >= 40.0 {
             let c = theme.cpu_blue;
             (
-                hsla(c.h, c.s, c.l, if theme.is_dark { 0.20 } else { 0.13 }),
-                hsla(c.h, c.s, c.l, if theme.is_dark { 0.34 } else { 0.26 }),
+                c.opacity(if theme.is_dark { 0.20 } else { 0.13 }),
+                c.opacity(if theme.is_dark { 0.34 } else { 0.26 }),
                 c,
             )
         } else if usage_pct >= 5.0 {
             let c = theme.cpu_blue;
             (
-                hsla(c.h, c.s, c.l, if theme.is_dark { 0.09 } else { 0.06 }),
+                c.opacity(if theme.is_dark { 0.09 } else { 0.06 }),
                 theme.border_subtle,
                 theme.text_primary,
             )
@@ -1104,7 +1104,7 @@ impl PerformanceView {
             .min_w(px(0.0))
             .py(px(3.0))
             .px(px(1.5))
-            .rounded(px(5.0))
+            .rounded(px(SHAPE_XS))
             .bg(if is_hovered {
                 hover_bg
             } else {
@@ -1190,7 +1190,7 @@ impl PerformanceView {
             .flex_1()
             .min_w(px(0.0))
             .h(px(cell_h))
-            .rounded(px(4.5))
+            .rounded(px(SHAPE_XS))
             .bg(active_bg)
             .border_1()
             .border_color(border_col)
@@ -2115,7 +2115,7 @@ impl PerformanceView {
             .flex()
             .flex_row()
             .gap(px(2.5))
-            .rounded(px(6.0))
+            .rounded(px(SHAPE_SM))
             .overflow_hidden();
 
         for (_, bytes, pct, color, is_free) in &segments {
@@ -2126,7 +2126,7 @@ impl PerformanceView {
             ribbon = ribbon.child(
                 div()
                     .h_full()
-                    .rounded(px(4.5))
+                    .rounded(px(SHAPE_XS))
                     .bg(*color)
                     .flex()
                     .items_center()
@@ -2728,7 +2728,7 @@ impl PerformanceView {
                                 div()
                                     .flex_1()
                                     .h(px(density.bar_height() + 5.0))
-                                    .rounded(px(5.0))
+                                    .rounded(px(SHAPE_XS))
                                     .bg(track_bg)
                                     .overflow_hidden()
                                     .flex()
@@ -2738,7 +2738,7 @@ impl PerformanceView {
                                         div()
                                             .h_full()
                                             .w(gpui_kit::relative(r_ratio.clamp(0.0, 1.0)))
-                                            .rounded(px(4.5))
+                                            .rounded(px(SHAPE_XS))
                                             .bg(theme.disk_amber),
                                     ),
                             )
@@ -2754,7 +2754,7 @@ impl PerformanceView {
                                 div()
                                     .flex_1()
                                     .h(px(density.bar_height() + 5.0))
-                                    .rounded(px(5.0))
+                                    .rounded(px(SHAPE_XS))
                                     .bg(track_bg)
                                     .overflow_hidden()
                                     .flex()
@@ -2764,7 +2764,7 @@ impl PerformanceView {
                                         div()
                                             .h_full()
                                             .w(gpui_kit::relative(w_ratio.clamp(0.0, 1.0)))
-                                            .rounded(px(4.5))
+                                            .rounded(px(SHAPE_XS))
                                             .bg(theme.net_cyan),
                                     ),
                             )
@@ -2925,14 +2925,14 @@ impl PerformanceView {
                     .relative()
                     .flex_1()
                     .h(px(duplex_h))
-                    .rounded(px(6.0))
+                    .rounded(px(SHAPE_SM))
                     .bg(track_bg)
                     .overflow_hidden()
                     .child(
                         div()
                             .h_full()
                             .w(gpui_kit::relative(ratio.clamp(0.0, 1.0)))
-                            .rounded(px(6.0))
+                            .rounded(px(SHAPE_SM))
                             .bg(color),
                     );
                 if show_peak {

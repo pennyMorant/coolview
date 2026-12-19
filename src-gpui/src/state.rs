@@ -1002,7 +1002,10 @@ impl TelemetryState {
                 kind: TaskKind::ThirdPartyUpdate,
                 command_preview,
                 phase: TaskPhase::Running,
-                log_lines: vec![format!("▶ Starting third-party update for {}...", item.name)],
+                log_lines: vec![format!(
+                    "▶ Starting third-party update for {}...",
+                    item.name
+                )],
                 started_at_unix: now,
                 finished_at_unix: None,
             },
@@ -1020,10 +1023,8 @@ impl TelemetryState {
                             .market_task_last_was_cr
                             .entry(task_id)
                             .or_insert(false);
-                        if let Some(task) = state
-                            .market_tasks
-                            .iter_mut()
-                            .find(|t| t.task_id == task_id)
+                        if let Some(task) =
+                            state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
                         {
                             Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
                         }
@@ -1039,14 +1040,10 @@ impl TelemetryState {
             let result = cx
                 .background_executor()
                 .spawn(async move {
-                    let res = run_third_party_update_streaming(
-                        &item,
-                        &caps,
-                        &cancel_for_bg,
-                        |line| {
+                    let res =
+                        run_third_party_update_streaming(&item, &caps, &cancel_for_bg, |line| {
                             let _ = log_tx.send(line);
-                        },
-                    );
+                        });
                     drop(log_tx);
                     res
                 })
@@ -1063,11 +1060,7 @@ impl TelemetryState {
                 state.market_cancels.remove(&task_id);
                 state.market_task_last_was_cr.remove(&task_id);
                 let succeeded = result.is_ok();
-                if let Some(task) = state
-                    .market_tasks
-                    .iter_mut()
-                    .find(|t| t.task_id == task_id)
-                {
+                if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
                     task.finished_at_unix = Some(end_ts);
                     match result {
                         Ok(summary) => {
@@ -1158,10 +1151,8 @@ impl TelemetryState {
                             .market_task_last_was_cr
                             .entry(task_id)
                             .or_insert(false);
-                        if let Some(task) = state
-                            .market_tasks
-                            .iter_mut()
-                            .find(|t| t.task_id == task_id)
+                        if let Some(task) =
+                            state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
                         {
                             Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
                         }
@@ -1200,11 +1191,7 @@ impl TelemetryState {
             let _ = this.update(cx, |state, cx| {
                 state.market_cancels.remove(&task_id);
                 state.market_task_last_was_cr.remove(&task_id);
-                if let Some(task) = state
-                    .market_tasks
-                    .iter_mut()
-                    .find(|t| t.task_id == task_id)
-                {
+                if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
                     task.finished_at_unix = Some(end_ts);
                     match result {
                         Ok(summary) => {

@@ -486,7 +486,7 @@ impl ProcessesView {
                 .text_size(px(font_sz))
                 .line_height(relative(1.0))
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.96))
+                .text_color(theme.on_saturated)
                 .child(SharedString::from(initials.to_string()))
                 .into_any_element(),
         }
@@ -1230,12 +1230,7 @@ impl ProcessesView {
             theme.text_secondary
         };
         let freeze_border = if menu_frozen {
-            gpui_kit::hsla(
-                theme.status_warning.h,
-                theme.status_warning.s,
-                theme.status_warning.l,
-                0.35,
-            )
+            theme.status_warning.opacity(0.35)
         } else if is_frozen {
             theme.glass_outer_edge
         } else {
@@ -1665,19 +1660,13 @@ impl ProcessesView {
         let row_bg = if is_selected {
             theme.row_selected
         } else if is_child_row {
-            gpui_kit::hsla(
-                theme.surface_container.h,
-                theme.surface_container.s,
-                theme.surface_container.l,
-                if theme.is_dark { 0.44 } else { 0.52 },
-            )
+            theme
+                .surface_container
+                .opacity(if theme.is_dark { 0.44 } else { 0.52 })
         } else if idx % 2 == 1 {
-            gpui_kit::hsla(
-                theme.surface_container.h,
-                theme.surface_container.s,
-                theme.surface_container.l,
-                if theme.is_dark { 0.24 } else { 0.36 },
-            )
+            theme
+                .surface_container
+                .opacity(if theme.is_dark { 0.24 } else { 0.36 })
         } else {
             theme.transparent
         };
@@ -1700,31 +1689,19 @@ impl ProcessesView {
         } else {
             theme.border_subtle
         };
-        let chevron_hover_bg = gpui_kit::hsla(
-            theme.text_primary.h,
-            theme.text_primary.s,
-            theme.text_primary.l,
-            if theme.is_dark { 0.10 } else { 0.07 },
-        );
+        let chevron_hover_bg = theme
+            .text_primary
+            .opacity(if theme.is_dark { 0.10 } else { 0.07 });
         let chevron_hover_fg = theme.text_primary;
-        let rail_inner_color = gpui_kit::hsla(
-            theme.text_muted.h,
-            theme.text_muted.s,
-            theme.text_muted.l,
-            if theme.is_dark { 0.34 } else { 0.28 },
-        );
-        let rail_outer_color = gpui_kit::hsla(
-            theme.text_muted.h,
-            theme.text_muted.s,
-            theme.text_muted.l,
-            if theme.is_dark { 0.16 } else { 0.14 },
-        );
-        let count_pill_bg = gpui_kit::hsla(
-            theme.text_primary.h,
-            theme.text_primary.s,
-            theme.text_primary.l,
-            if theme.is_dark { 0.08 } else { 0.055 },
-        );
+        let rail_inner_color = theme
+            .text_muted
+            .opacity(if theme.is_dark { 0.34 } else { 0.28 });
+        let rail_outer_color = theme
+            .text_muted
+            .opacity(if theme.is_dark { 0.16 } else { 0.14 });
+        let count_pill_bg = theme
+            .text_primary
+            .opacity(if theme.is_dark { 0.08 } else { 0.055 });
 
         let mut name_cell = div()
             .flex_1()
@@ -1774,7 +1751,7 @@ impl ProcessesView {
                         .w(px(22.0))
                         .h(px(22.0))
                         .flex_shrink_0()
-                        .rounded(px(6.0))
+                        .rounded(px(SHAPE_SM))
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1921,7 +1898,7 @@ impl ProcessesView {
             .items_center()
             .gap(px(8.0))
             .px(px(12.0))
-            .rounded(px(10.0))
+            .rounded(px(SHAPE_MD))
             .bg(row_bg)
             .border_1()
             .border_color(row_border)
@@ -2597,7 +2574,7 @@ impl ProcessesView {
                                             .py(px(6.5))
                                             .rounded(px(SHAPE_SM))
                                             .border_1()
-                                            .border_color(gpui_kit::hsla(0.0, 0.0, 0.0, 0.0))
+                                            .border_color(theme.transparent)
                                             .cursor_pointer()
                                             .hover(move |s| {
                                                 s.bg(mover_hover_bg)
@@ -2906,20 +2883,14 @@ impl ProcessesView {
         let term_bg = if theme.is_dark {
             theme.err_container
         } else {
-            gpui_kit::hsla(theme.danger.h, theme.danger.s, theme.danger.l, 0.08)
+            theme.danger.opacity(0.08)
         };
-        let term_border = gpui_kit::hsla(
-            theme.danger.h,
-            theme.danger.s,
-            theme.danger.l,
-            if theme.is_dark { 0.36 } else { 0.34 },
-        );
-        let term_hover_bg = gpui_kit::hsla(
-            theme.danger.h,
-            theme.danger.s,
-            theme.danger.l,
-            if theme.is_dark { 0.28 } else { 0.14 },
-        );
+        let term_border = theme
+            .danger
+            .opacity(if theme.is_dark { 0.36 } else { 0.34 });
+        let term_hover_bg = theme
+            .danger
+            .opacity(if theme.is_dark { 0.28 } else { 0.14 });
         let kill_border = gpui_kit::hsla(
             theme.danger.h,
             theme.danger.s,
@@ -3355,12 +3326,7 @@ impl ProcessesView {
                     .bg(theme.surface_lowest)
                     .border_1()
                     .border_color(if theme.is_dark {
-                        gpui_kit::hsla(
-                            theme.border_subtle.h,
-                            theme.border_subtle.s,
-                            theme.border_subtle.l,
-                            0.85,
-                        )
+                        theme.border_subtle.opacity(0.85)
                     } else {
                         theme.border_subtle
                     })
@@ -4143,7 +4109,7 @@ impl ProcessesView {
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::BOLD)
                                 .whitespace_nowrap()
-                                .text_color(gpui_kit::hsla(0.0, 0.0, 1.0, 0.98))
+                                .text_color(theme.on_saturated)
                                 .hover(move |s| s.bg(kill_hover_bg))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| {

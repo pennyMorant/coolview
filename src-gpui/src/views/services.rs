@@ -6,7 +6,9 @@ use gpui_kit::{
     SharedString, StatefulInteractiveElement, Styled, Window,
     assets::IconName,
     component::tab::{Tab, TabBar},
-    div, px,
+    div,
+    prelude::FluentBuilder,
+    px,
 };
 
 use crate::i18n::t;
@@ -100,6 +102,11 @@ impl ServicesView {
         };
         let hover_border = theme.border_strong;
         let icon_border = icon_fg.opacity(if theme.is_dark { 0.24 } else { 0.18 });
+        let card_border = if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
+        } else {
+            theme.border_subtle
+        };
         let card = div()
             .relative()
             .overflow_hidden()
@@ -110,7 +117,8 @@ impl ServicesView {
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(card_border)
+            .when(!theme.is_dark, |s| s.shadow_xs())
             .hover(move |s| s.border_color(hover_border))
             .flex()
             .flex_col()

@@ -192,6 +192,7 @@ pub struct ThemePalette {
     // Accent & danger
     pub accent: Hsla,
     pub on_accent: Hsla,
+    pub on_saturated: Hsla,
     pub danger: Hsla,
 
     // macOS 27 (Golden Gate) Refined Liquid Glass functional layer tokens
@@ -276,6 +277,7 @@ impl ThemePalette {
 
             accent,
             on_accent: hex_rgba(0x090E18, 1.0),
+            on_saturated: hsla(0.0, 0.0, 1.0, 0.96),
             danger: hex_rgba(0xF97066, 1.0),
 
             glass_sidebar_bg: hex_rgba(0x1B1E25, 0.96),
@@ -359,6 +361,7 @@ impl ThemePalette {
 
             accent,
             on_accent: hex_rgba(0xFFFFFF, 1.0),
+            on_saturated: hsla(0.0, 0.0, 1.0, 0.96),
             danger: hex_rgba(0xDC2626, 1.0),
 
             glass_sidebar_bg: hex_rgba(0xF6F7FA, 0.97),

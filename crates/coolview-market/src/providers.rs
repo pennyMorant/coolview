@@ -547,10 +547,12 @@ fn curl_get_conditional(
 }
 
 /// Cached GET helper for general JSON APIs (e.g. crates.io) with 30-minute TTL.
-pub(crate) fn cached_http_get(cache_key: &str, url: &str, force_refresh: bool) -> Result<(String, bool), String> {
-    if !force_refresh
-        && let Some(cached) = read_cache(cache_key)
-    {
+pub(crate) fn cached_http_get(
+    cache_key: &str,
+    url: &str,
+    force_refresh: bool,
+) -> Result<(String, bool), String> {
+    if !force_refresh && let Some(cached) = read_cache(cache_key) {
         return Ok((cached, true));
     }
     let fetched = curl_request(url, "GET", &[], None)?;
@@ -660,9 +662,7 @@ pub fn fetch_github_latest_release_cached(
         owner.to_ascii_lowercase(),
         repo.to_ascii_lowercase()
     );
-    let authenticated = github_token
-        .map(str::trim)
-        .is_some_and(|t| !t.is_empty());
+    let authenticated = github_token.map(str::trim).is_some_and(|t| !t.is_empty());
     let now = now_unix_secs();
     let existing = read_etag_cache(&cache_key);
 
@@ -671,8 +671,9 @@ pub fn fetch_github_latest_release_cached(
         && let Some(ref entry) = existing
         && now.saturating_sub(entry.cached_at_unix) <= CACHE_TTL.as_secs()
     {
-        let release: GitHubReleaseResponse = serde_json::from_str(&entry.body)
-            .map_err(|e| format!("Failed to parse cached GitHub release JSON for {owner}/{repo}: {e}"))?;
+        let release: GitHubReleaseResponse = serde_json::from_str(&entry.body).map_err(|e| {
+            format!("Failed to parse cached GitHub release JSON for {owner}/{repo}: {e}")
+        })?;
         let resolved_asset =
             match_release_asset(owner, repo, &release, arch, pkg_manager, preferred_format);
         return Ok(GitHubReleaseDetails {
@@ -703,7 +704,9 @@ pub fn fetch_github_latest_release_cached(
             write_etag_cache(&cache_key, &entry);
             (entry.body, true, entry.rate_limit)
         } else {
-            return Err(format!("Unexpected HTTP 304 without cached body for {owner}/{repo}"));
+            return Err(format!(
+                "Unexpected HTTP 304 without cached body for {owner}/{repo}"
+            ));
         }
     } else if (200..300).contains(&resp.status_code) {
         let entry = CachedHttpEntry {
@@ -720,7 +723,9 @@ pub fn fetch_github_latest_release_cached(
                 .to_string(),
         );
     } else if resp.status_code == 404 {
-        return Err(format!("Repository or latest release not found: {owner}/{repo} (HTTP 404)"));
+        return Err(format!(
+            "Repository or latest release not found: {owner}/{repo} (HTTP 404)"
+        ));
     } else {
         return Err(format!("HTTP {} from {url}", resp.status_code));
     };

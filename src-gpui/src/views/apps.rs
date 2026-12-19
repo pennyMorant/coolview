@@ -5,11 +5,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use coolview_app::{AppLanguage, AppSource, InstalledApp, preview_uninstall_command};
 use coolview_core::model::ProcessOrigin;
 use coolview_market::{
-    CpuArch, EnvCategory, EnvItemStatus, EnvMode, GitHubRateLimit, HostCapabilities,
-    InstallMethod, ManagedAppRecord, MarketApp, MarketCategory, MarketOrigin, MarketTask,
-    PkgManager, TaskKind, TaskPhase, ThirdPartySoftwareItem, ThirdPartySource,
-    ThirdPartyUpdateReport, ThirdPartyUpdateStatus, TrackedTargetKind, filter_curated_catalog,
-    format_size_human,
+    CpuArch, EnvCategory, EnvItemStatus, EnvMode, GitHubRateLimit, HostCapabilities, InstallMethod,
+    ManagedAppRecord, MarketApp, MarketCategory, MarketOrigin, MarketTask, PkgManager, TaskKind,
+    TaskPhase, ThirdPartySoftwareItem, ThirdPartySource, ThirdPartyUpdateReport,
+    ThirdPartyUpdateStatus, TrackedTargetKind, filter_curated_catalog, format_size_human,
     parse_github_repo_input, preview_install_command, rank_methods_for_host,
 };
 use coolview_view_logic::{avatar_initials, format_bytes};
@@ -19,7 +18,7 @@ use gpui_kit::{
     Styled, Window,
     assets::IconName,
     component::input::{Input, InputState},
-    div, hsla, img,
+    div, img,
     prelude::FluentBuilder,
     px,
 };
@@ -32,7 +31,8 @@ use crate::theme::{
 };
 use crate::widgets::macos_chrome::{
     animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_slider_bg,
-    sidebar_nav_row, sidebar_section_title, subpage_transition,
+    inset_grouped_list, kpi_stat_pill, sidebar_nav_row, sidebar_section_title, subpage_transition,
+    tonal_card,
 };
 
 /// Top-level sub-tabs for the App Center & Environment Manager.
@@ -665,7 +665,7 @@ impl AppsView {
             .justify_center()
             .text_size(px(font_sz))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(hsla(0.0, 0.0, 1.0, 0.96))
+            .text_color(theme.on_saturated)
             .child(SharedString::from(initials))
             .into_any_element()
     }
@@ -710,7 +710,7 @@ impl AppsView {
             .justify_center()
             .text_size(px(font_sz))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(hsla(0.0, 0.0, 1.0, 0.96))
+            .text_color(theme.on_saturated)
             .child(SharedString::from(initials))
             .into_any_element()
     }
@@ -3628,7 +3628,7 @@ impl AppsView {
                         div()
                             .w(px(20.0))
                             .h(px(20.0))
-                            .rounded(px(6.0))
+                            .rounded(px(SHAPE_SM))
                             .bg(cat_bg)
                             .border_1()
                             .border_color(theme.border_subtle)
@@ -5661,7 +5661,7 @@ impl AppsView {
                         .w(px(16.0))
                         .h(px(16.0))
                         .flex_shrink_0()
-                        .rounded(px(4.0))
+                        .rounded(px(SHAPE_XS))
                         .border_1()
                         .border_color(if remove_residuals {
                             theme.accent
@@ -6233,10 +6233,7 @@ impl AppsView {
             .unwrap_or(&item.name);
 
         let resolved_path = crate::market_icons::resolve_or_fetch_market_icon(
-            lookup_key,
-            None,
-            &item.name,
-            lookup_key,
+            lookup_key, None, &item.name, lookup_key,
         )
         .or_else(|| {
             let origin = ProcessOrigin::DesktopApp {
@@ -6278,12 +6275,15 @@ impl AppsView {
             .justify_center()
             .text_size(px(font_sz))
             .font_weight(FontWeight::SEMIBOLD)
-            .text_color(hsla(0.0, 0.0, 1.0, 0.96))
+            .text_color(theme.on_saturated)
             .child(SharedString::from(initials))
             .into_any_element()
     }
 
-    fn third_party_source_badge_colors(source: ThirdPartySource, theme: &ThemePalette) -> (Hsla, Hsla) {
+    fn third_party_source_badge_colors(
+        source: ThirdPartySource,
+        theme: &ThemePalette,
+    ) -> (Hsla, Hsla) {
         match source {
             ThirdPartySource::ManagedAppImage => (theme.gpu_emerald_fill, theme.gpu_emerald),
             ThirdPartySource::LocalAppImage => (theme.cpu_blue_fill, theme.cpu_blue),
@@ -6297,7 +6297,11 @@ impl AppsView {
         }
     }
 
-    fn third_party_matches_query(item: &ThirdPartySoftwareItem, query_lower: &str, is_zh: bool) -> bool {
+    fn third_party_matches_query(
+        item: &ThirdPartySoftwareItem,
+        query_lower: &str,
+        is_zh: bool,
+    ) -> bool {
         if query_lower.is_empty() {
             return true;
         }
@@ -6310,10 +6314,11 @@ impl AppsView {
                 .package_name
                 .as_deref()
                 .is_some_and(|p| p.to_ascii_lowercase().contains(query_lower))
-            || item
-                .local_path
-                .as_ref()
-                .is_some_and(|p| p.to_string_lossy().to_ascii_lowercase().contains(query_lower))
+            || item.local_path.as_ref().is_some_and(|p| {
+                p.to_string_lossy()
+                    .to_ascii_lowercase()
+                    .contains(query_lower)
+            })
             || item
                 .source
                 .badge(is_zh)
@@ -6382,16 +6387,16 @@ impl AppsView {
                 .iter()
                 .all(|id| self.selected_update_ids.contains(id));
 
-        let selected_batch_items: Vec<ThirdPartySoftwareItem> = if self.selected_update_ids.is_empty()
-        {
-            auto_updatable_items.clone()
-        } else {
-            auto_updatable_items
-                .iter()
-                .filter(|item| self.selected_update_ids.contains(&item.id))
-                .cloned()
-                .collect()
-        };
+        let selected_batch_items: Vec<ThirdPartySoftwareItem> =
+            if self.selected_update_ids.is_empty() {
+                auto_updatable_items.clone()
+            } else {
+                auto_updatable_items
+                    .iter()
+                    .filter(|item| self.selected_update_ids.contains(&item.id))
+                    .cloned()
+                    .collect()
+            };
 
         let is_dark = theme.is_dark;
         let btn_hover_bg = theme.surface_highest;
@@ -6408,13 +6413,8 @@ impl AppsView {
         let quota_low = rate_limit.is_some_and(|rl| rl.remaining <= 10);
 
         // ── Top Summary & Controls Header ──
-        let header_bar = div()
-            .w_full()
+        let header_bar = tonal_card(theme)
             .p(px(14.0))
-            .rounded(px(SHAPE_MD))
-            .bg(theme.surface_container)
-            .border_1()
-            .border_color(theme.border_subtle)
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -6469,7 +6469,7 @@ impl AppsView {
                                             div()
                                                 .px(px(7.0))
                                                 .py(px(2.0))
-                                                .rounded(px(999.0))
+                                                .rounded_full()
                                                 .bg(theme.surface_high)
                                                 .flex()
                                                 .flex_row()
@@ -6491,120 +6491,65 @@ impl AppsView {
                                     }),
                             )
                             .child(
-                                // KPI stat pills
+                                // KPI stat pills (tabular monospace numerals)
                                 div()
                                     .flex()
                                     .flex_row()
                                     .items_center()
                                     .flex_wrap()
                                     .gap(px(8.0))
-                                    .child(
-                                        div()
-                                            .px(px(9.0))
-                                            .py(px(3.5))
-                                            .rounded(px(SHAPE_SM))
-                                            .bg(theme.surface_low)
-                                            .border_1()
-                                            .border_color(theme.border_subtle)
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(5.0))
-                                            .text_size(px(11.5))
-                                            .child(
-                                                div()
-                                                    .text_color(theme.text_muted)
-                                                    .child(t(lang, "已追踪", "Tracked")),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(theme.text_primary)
-                                                    .child(SharedString::from(format!(
-                                                        "{tracked_count}"
-                                                    ))),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(9.0))
-                                            .py(px(3.5))
-                                            .rounded(px(SHAPE_SM))
-                                            .bg(if updatable_count > 0 {
-                                                theme.status_warning_bg
-                                            } else {
-                                                theme.surface_low
-                                            })
-                                            .border_1()
-                                            .border_color(if updatable_count > 0 {
-                                                theme.status_warning.opacity(0.35)
-                                            } else {
-                                                theme.border_subtle
-                                            })
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(5.0))
-                                            .text_size(px(11.5))
-                                            .child(
-                                                div()
-                                                    .text_color(if updatable_count > 0 {
-                                                        theme.status_warning
-                                                    } else {
-                                                        theme.text_muted
-                                                    })
-                                                    .child(t(lang, "可更新", "Updates")),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(if updatable_count > 0 {
-                                                        theme.status_warning
-                                                    } else {
-                                                        theme.text_primary
-                                                    })
-                                                    .child(SharedString::from(format!(
-                                                        "{updatable_count}"
-                                                    ))),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .px(px(9.0))
-                                            .py(px(3.5))
-                                            .rounded(px(SHAPE_SM))
-                                            .bg(if quota_low {
-                                                theme.status_warning_bg
-                                            } else {
-                                                theme.surface_low
-                                            })
-                                            .border_1()
-                                            .border_color(if quota_low {
-                                                theme.status_warning.opacity(0.35)
-                                            } else {
-                                                theme.border_subtle
-                                            })
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(5.0))
-                                            .text_size(px(11.5))
-                                            .child(
-                                                div()
-                                                    .text_color(theme.text_muted)
-                                                    .child("GitHub API"),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(if quota_low {
-                                                        theme.status_warning
-                                                    } else {
-                                                        theme.text_secondary
-                                                    })
-                                                    .child(SharedString::from(quota_value)),
-                                            ),
-                                    ),
+                                    .child(kpi_stat_pill(
+                                        t(lang, "已追踪", "Tracked"),
+                                        format!("{tracked_count}"),
+                                        theme.text_muted,
+                                        theme.text_primary,
+                                        theme.surface_low,
+                                        theme.border_subtle.opacity(0.75),
+                                    ))
+                                    .child(kpi_stat_pill(
+                                        t(lang, "可更新", "Updates"),
+                                        format!("{updatable_count}"),
+                                        if updatable_count > 0 {
+                                            theme.status_warning
+                                        } else {
+                                            theme.text_muted
+                                        },
+                                        if updatable_count > 0 {
+                                            theme.status_warning
+                                        } else {
+                                            theme.text_primary
+                                        },
+                                        if updatable_count > 0 {
+                                            theme.status_warning_bg
+                                        } else {
+                                            theme.surface_low
+                                        },
+                                        if updatable_count > 0 {
+                                            theme.status_warning.opacity(0.35)
+                                        } else {
+                                            theme.border_subtle.opacity(0.75)
+                                        },
+                                    ))
+                                    .child(kpi_stat_pill(
+                                        "GitHub API",
+                                        quota_value,
+                                        theme.text_muted,
+                                        if quota_low {
+                                            theme.status_warning
+                                        } else {
+                                            theme.text_secondary
+                                        },
+                                        if quota_low {
+                                            theme.status_warning_bg
+                                        } else {
+                                            theme.surface_low
+                                        },
+                                        if quota_low {
+                                            theme.status_warning.opacity(0.35)
+                                        } else {
+                                            theme.border_subtle.opacity(0.75)
+                                        },
+                                    )),
                             ),
                     )
                     .child(
@@ -6634,12 +6579,11 @@ impl AppsView {
                                     })
                                     .cursor_pointer()
                                     .hover(move |s| {
-                                        s.border_color(btn_hover_border)
-                                            .bg(if include_toolchains {
-                                                theme.accent.opacity(0.20)
-                                            } else {
-                                                btn_hover_bg
-                                            })
+                                        s.border_color(btn_hover_border).bg(if include_toolchains {
+                                            theme.accent.opacity(0.20)
+                                        } else {
+                                            btn_hover_bg
+                                        })
                                     })
                                     .flex()
                                     .flex_row()
@@ -6899,7 +6843,11 @@ impl AppsView {
                                 .text_color(theme.text_primary)
                                 .child(SharedString::from(format!(
                                     "{} \"{}\"",
-                                    t(lang, "未找到匹配的第三方软件：", "No matching third-party software for"),
+                                    t(
+                                        lang,
+                                        "未找到匹配的第三方软件：",
+                                        "No matching third-party software for"
+                                    ),
                                     self.search_query.trim()
                                 ))),
                         )
@@ -7035,17 +6983,13 @@ impl AppsView {
                         .flex_row()
                         .items_center()
                         .gap(px(8.0))
-                        .child(
-                            div()
-                                .w(px(7.0))
-                                .h(px(7.0))
-                                .rounded(px(999.0))
-                                .bg(if updatable_items.is_empty() {
-                                    theme.status_healthy
-                                } else {
-                                    theme.status_warning
-                                }),
-                        )
+                        .child(div().w(px(7.0)).h(px(7.0)).rounded_full().bg(
+                            if updatable_items.is_empty() {
+                                theme.status_healthy
+                            } else {
+                                theme.status_warning
+                            },
+                        ))
                         .child(
                             div()
                                 .text_size(px(12.5))
@@ -7122,7 +7066,11 @@ impl AppsView {
                         .gap(px(8.0))
                         .text_size(px(12.0))
                         .text_color(theme.text_secondary)
-                        .child(Self::render_icon(IconName::Check, 14.0, theme.status_healthy))
+                        .child(Self::render_icon(
+                            IconName::Check,
+                            14.0,
+                            theme.status_healthy,
+                        ))
                         .child(t(
                             lang,
                             "当前所有已追踪的第三方软件均已是最新版本。",
@@ -7137,16 +7085,8 @@ impl AppsView {
                     let (src_bg, src_fg) =
                         Self::third_party_source_badge_colors(item.source, theme);
                     let source_badge = item.source.badge(is_zh);
-                    let cur_v = item
-                        .current_version
-                        .as_deref()
-                        .unwrap_or("?")
-                        .to_string();
-                    let lat_v = item
-                        .latest_version
-                        .as_deref()
-                        .unwrap_or("?")
-                        .to_string();
+                    let cur_v = item.current_version.as_deref().unwrap_or("?").to_string();
+                    let lat_v = item.latest_version.as_deref().unwrap_or("?").to_string();
 
                     let pkg_meta = match (&item.asset_format, item.asset_size_bytes) {
                         (Some(fmt), Some(sz)) if sz > 0 => {
@@ -7213,7 +7153,7 @@ impl AppsView {
                                 .w(px(18.0))
                                 .h(px(18.0))
                                 .flex_shrink_0()
-                                .rounded(px(5.0))
+                                .rounded(px(SHAPE_XS))
                                 .bg(if is_checked {
                                     theme.accent
                                 } else {
@@ -7231,7 +7171,11 @@ impl AppsView {
                                 .items_center()
                                 .justify_center()
                                 .when(is_checked, |el| {
-                                    el.child(Self::render_icon(IconName::Check, 11.0, theme.on_accent))
+                                    el.child(Self::render_icon(
+                                        IconName::Check,
+                                        11.0,
+                                        theme.on_accent,
+                                    ))
                                 })
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     if !this.selected_update_ids.remove(&item_id_chk) {
@@ -7299,6 +7243,7 @@ impl AppsView {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(5.0))
+                                .font_family(mono_font_family())
                                 .text_size(px(11.0))
                                 .child(
                                     div()
@@ -7321,6 +7266,7 @@ impl AppsView {
                                 .py(px(2.0))
                                 .rounded(px(SHAPE_SM))
                                 .bg(theme.surface_high)
+                                .font_family(mono_font_family())
                                 .text_size(px(10.5))
                                 .text_color(theme.text_secondary)
                                 .child(SharedString::from(pm)),
@@ -7341,7 +7287,11 @@ impl AppsView {
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.status_healthy)
-                                .child(Self::render_icon(IconName::Shield, 10.0, theme.status_healthy))
+                                .child(Self::render_icon(
+                                    IconName::Shield,
+                                    10.0,
+                                    theme.status_healthy,
+                                ))
                                 .child("SHA256"),
                         );
                     }
@@ -7556,9 +7506,7 @@ impl AppsView {
                     top_row = top_row.child(left).child(actions);
                     card = card.child(top_row);
 
-                    if notes_expanded
-                        && let Some(notes) = release_notes
-                    {
+                    if notes_expanded && let Some(notes) = release_notes {
                         card = card.child(
                             div()
                                 .w_full()
@@ -7581,40 +7529,35 @@ impl AppsView {
 
             // ── Group 2: Auto-discovered but unbound (发现的第三方软件 · 未绑定仓库) ──
             if !unbound_items.is_empty() {
-                let mut group2 = div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(8.0))
-                            .child(
-                                div()
-                                    .w(px(7.0))
-                                    .h(px(7.0))
-                                    .rounded(px(999.0))
-                                    .bg(theme.cpu_blue),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(12.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(theme.text_primary)
-                                    .child(SharedString::from(format!(
-                                        "{} ({})",
-                                        t(
-                                            lang,
-                                            "自动发现但未绑定仓库的第三方软件",
-                                            "Discovered Third-Party Apps (Unbound)"
-                                        ),
-                                        unbound_items.len()
-                                    ))),
-                            ),
-                    );
+                let mut group2 = div().w_full().flex().flex_col().gap(px(8.0)).child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .w(px(7.0))
+                                .h(px(7.0))
+                                .rounded_full()
+                                .bg(theme.cpu_blue),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(SharedString::from(format!(
+                                    "{} ({})",
+                                    t(
+                                        lang,
+                                        "自动发现但未绑定仓库的第三方软件",
+                                        "Discovered Third-Party Apps (Unbound)"
+                                    ),
+                                    unbound_items.len()
+                                ))),
+                        ),
+                );
 
                 for (idx, item) in unbound_items.into_iter().enumerate() {
                     let (src_bg, src_fg) =
@@ -7743,89 +7686,74 @@ impl AppsView {
             let collapsed_total = up_to_date_items.len() + other_tracked_items.len();
             if collapsed_total > 0 {
                 let expanded = self.up_to_date_expanded;
-                let mut group3 = div()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .gap(px(8.0))
-                    .child(
-                        div()
-                            .id("upd-toggle-up-to-date")
-                            .w_full()
-                            .px(px(12.0))
-                            .py(px(8.0))
-                            .rounded(px(SHAPE_MD))
-                            .bg(theme.surface_container)
-                            .border_1()
-                            .border_color(theme.border_subtle)
-                            .cursor_pointer()
-                            .hover(move |s| {
-                                s.bg(row_hover_bg).border_color(btn_hover_border)
-                            })
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .child(Self::render_icon(
-                                        if expanded {
-                                            IconName::ChevronDown
-                                        } else {
-                                            IconName::ChevronRight
-                                        },
-                                        13.0,
-                                        theme.text_muted,
-                                    ))
-                                    .child(
-                                        div()
-                                            .w(px(7.0))
-                                            .h(px(7.0))
-                                            .rounded(px(999.0))
-                                            .bg(theme.status_healthy),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(12.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.text_secondary)
-                                            .child(SharedString::from(format!(
-                                                "{} ({})",
-                                                t(lang, "已是最新", "Up to Date"),
-                                                collapsed_total
-                                            ))),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(theme.text_muted)
-                                    .child(if expanded {
-                                        t(lang, "收起", "Collapse")
-                                    } else {
-                                        t(lang, "展开查看", "Expand")
-                                    }),
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.up_to_date_expanded = !this.up_to_date_expanded;
-                                cx.notify();
-                            })),
-                    );
-
-                if expanded {
-                    let mut list = div()
+                let mut group3 = div().w_full().flex().flex_col().gap(px(8.0)).child(
+                    div()
+                        .id("upd-toggle-up-to-date")
                         .w_full()
+                        .px(px(12.0))
+                        .py(px(8.0))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.surface_container)
                         .border_1()
                         .border_color(theme.border_subtle)
-                        .overflow_hidden()
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(row_hover_bg).border_color(btn_hover_border))
                         .flex()
-                        .flex_col();
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(7.0))
+                                .child(Self::render_icon(
+                                    if expanded {
+                                        IconName::ChevronDown
+                                    } else {
+                                        IconName::ChevronRight
+                                    },
+                                    13.0,
+                                    theme.text_muted,
+                                ))
+                                .child(
+                                    div()
+                                        .w(px(7.0))
+                                        .h(px(7.0))
+                                        .rounded_full()
+                                        .bg(theme.status_healthy),
+                                )
+                                .child(
+                                    div()
+                                        .text_size(px(12.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.text_secondary)
+                                        .child(SharedString::from(format!(
+                                            "{} ({})",
+                                            t(lang, "已是最新", "Up to Date"),
+                                            collapsed_total
+                                        ))),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_muted)
+                                .child(if expanded {
+                                    t(lang, "收起", "Collapse")
+                                } else {
+                                    t(lang, "展开查看", "Expand")
+                                }),
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.up_to_date_expanded = !this.up_to_date_expanded;
+                            cx.notify();
+                        })),
+                );
+
+                if expanded {
+                    let mut list = inset_grouped_list(theme);
 
                     let all_group3: Vec<ThirdPartySoftwareItem> = up_to_date_items
                         .into_iter()
@@ -7938,6 +7866,7 @@ impl AppsView {
                                                 .py(px(1.5))
                                                 .rounded(px(SHAPE_SM))
                                                 .bg(theme.surface_low)
+                                                .font_family(mono_font_family())
                                                 .text_size(px(11.0))
                                                 .text_color(theme.text_secondary)
                                                 .child(SharedString::from(ver)),
@@ -7961,14 +7890,17 @@ impl AppsView {
                                                     .text_size(px(10.5))
                                                     .text_color(theme.status_critical)
                                                     .child(t(lang, "移除追踪", "Untrack"))
-                                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                                        this.telemetry.update(cx, |s, cx| {
-                                                            let _ = s.remove_tracked_third_party_app(
-                                                                tid.clone(),
-                                                                cx,
-                                                            );
-                                                        });
-                                                    })),
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            this.telemetry.update(cx, |s, cx| {
+                                                                let _ = s
+                                                                    .remove_tracked_third_party_app(
+                                                                        tid.clone(),
+                                                                        cx,
+                                                                    );
+                                                            });
+                                                        },
+                                                    )),
                                             )
                                         }),
                                 ),
@@ -8011,10 +7943,16 @@ impl AppsView {
 
         let target_kinds = [
             (TrackedTargetKind::AppImage, "AppImage"),
-            (TrackedTargetKind::Binary, t(lang, "CLI 二进制", "CLI Binary")),
+            (
+                TrackedTargetKind::Binary,
+                t(lang, "CLI 二进制", "CLI Binary"),
+            ),
             (TrackedTargetKind::DebPackage, "DEB"),
             (TrackedTargetKind::RpmPackage, "RPM"),
-            (TrackedTargetKind::Directory, t(lang, "独立目录", "Directory")),
+            (
+                TrackedTargetKind::Directory,
+                t(lang, "独立目录", "Directory"),
+            ),
         ];
 
         div()

@@ -521,8 +521,9 @@ pub fn add_manual_tracked_repo(
     local_path: Option<PathBuf>,
     target_kind: Option<TrackedTargetKind>,
 ) -> Result<TrackedAppRecord, String> {
-    let (owner, repo) = parse_github_repo_input(repo_input)
-        .ok_or_else(|| "Invalid GitHub repository. Use `owner/repo` or a GitHub URL.".to_string())?;
+    let (owner, repo) = parse_github_repo_input(repo_input).ok_or_else(|| {
+        "Invalid GitHub repository. Use `owner/repo` or a GitHub URL.".to_string()
+    })?;
     let slug = format!("{owner}/{repo}");
     let local_path = local_path.map(expand_user_path);
 
@@ -575,8 +576,9 @@ pub fn bind_repo_to_item(
     item: &ThirdPartySoftwareItem,
     repo_input: &str,
 ) -> Result<TrackedAppRecord, String> {
-    let (owner, repo) = parse_github_repo_input(repo_input)
-        .ok_or_else(|| "Invalid GitHub repository. Use `owner/repo` or a GitHub URL.".to_string())?;
+    let (owner, repo) = parse_github_repo_input(repo_input).ok_or_else(|| {
+        "Invalid GitHub repository. Use `owner/repo` or a GitHub URL.".to_string()
+    })?;
     let slug = format!("{owner}/{repo}");
     let id = if let Some(ref tid) = item.tracked_id {
         tid.clone()
@@ -758,8 +760,16 @@ const KNOWN_GITHUB_CLIS: &[(&str, &str, &str)] = &[
 /// Common sideloaded desktop apps whose package names or AppImage names map directly to GitHub.
 const KNOWN_DESKTOP_REPOS: &[(&str, &str, &str)] = &[
     ("obsidian", "Obsidian", "obsidianmd/obsidian-releases"),
-    ("clash-verge", "Clash Verge Rev", "clash-verge-rev/clash-verge-rev"),
-    ("clash-verge-rev", "Clash Verge Rev", "clash-verge-rev/clash-verge-rev"),
+    (
+        "clash-verge",
+        "Clash Verge Rev",
+        "clash-verge-rev/clash-verge-rev",
+    ),
+    (
+        "clash-verge-rev",
+        "Clash Verge Rev",
+        "clash-verge-rev/clash-verge-rev",
+    ),
     ("cherry-studio", "Cherry Studio", "CherryHQ/cherry-studio"),
     ("cherrystudio", "Cherry Studio", "CherryHQ/cherry-studio"),
     ("localsend", "LocalSend", "localsend/localsend"),
@@ -1751,7 +1761,11 @@ pub fn scan_and_check_third_party_updates(
         };
 
         let memo_key = (
-            format!("{}/{}", owner.to_ascii_lowercase(), repo.to_ascii_lowercase()),
+            format!(
+                "{}/{}",
+                owner.to_ascii_lowercase(),
+                repo.to_ascii_lowercase()
+            ),
             cand.preferred_format.clone(),
         );
         let res = gh_memo
@@ -1809,9 +1823,7 @@ pub fn scan_and_check_third_party_updates(
                     download_url: asset.as_ref().map(|a| a.download_url.clone()),
                     sha256_url: asset.as_ref().and_then(|a| a.sha256_url.clone()),
                     release_url: Some(details.release_url),
-                    release_notes_summary: summarize_release_notes(
-                        details.release_body.as_deref(),
-                    ),
+                    release_notes_summary: summarize_release_notes(details.release_body.as_deref()),
                     from_cache: details.from_cache,
                     can_auto_update: can_auto,
                     managed_app_id: cand.managed_app_id,
@@ -1855,9 +1867,11 @@ pub fn scan_and_check_third_party_updates(
             ThirdPartyUpdateStatus::CheckFailed(_) => 3,
             ThirdPartyUpdateStatus::UpToDate => 4,
         };
-        rank(&a.status)
-            .cmp(&rank(&b.status))
-            .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        rank(&a.status).cmp(&rank(&b.status)).then_with(|| {
+            a.name
+                .to_ascii_lowercase()
+                .cmp(&b.name.to_ascii_lowercase())
+        })
     });
 
     ThirdPartyUpdateReport {
@@ -2039,7 +2053,10 @@ where
             let _ = fs::rename(bak, target_path);
             on_log("Restored previous version from .bak after replace error.".to_string());
         }
-        return Err(format!("Failed to replace {}: {err}", target_path.display()));
+        return Err(format!(
+            "Failed to replace {}: {err}",
+            target_path.display()
+        ));
     }
 
     Ok(backup_path)
@@ -2339,8 +2356,7 @@ where
                 .unwrap_or(item.name.as_str());
 
             let work_dir = std::env::temp_dir().join(format!("coolview-cli-upd-{}", temp_nonce()));
-            fs::create_dir_all(&work_dir)
-                .map_err(|e| format!("Failed to create temp dir: {e}"))?;
+            fs::create_dir_all(&work_dir).map_err(|e| format!("Failed to create temp dir: {e}"))?;
             let archive_path = work_dir.join(&safe_asset);
 
             let res = (|| {

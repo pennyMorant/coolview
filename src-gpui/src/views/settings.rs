@@ -15,7 +15,8 @@ use gpui_kit::{
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
 use crate::theme::{
-    SHAPE_LG, SHAPE_MD, SHAPE_SM, ThemePalette, UiDensity, mono_font_family, ui_font_family,
+    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
+    ui_font_family,
 };
 use crate::tray::TrayCapabilities;
 use crate::widgets::macos_chrome::{
@@ -2538,7 +2539,11 @@ impl SettingsView {
         show_divider: bool,
         theme: ThemePalette,
     ) -> impl IntoElement {
+        let row_hover = theme.row_hover;
         let mut row = div()
+            .px(px(6.0))
+            .rounded(px(SHAPE_XS))
+            .hover(move |s| s.bg(row_hover))
             .flex()
             .flex_row()
             .items_center()
@@ -2546,7 +2551,11 @@ impl SettingsView {
             .gap(px(12.0))
             .py(px(8.0));
         if show_divider {
-            row = row.border_b_1().border_color(theme.border_subtle);
+            row = row.border_b_1().border_color(if theme.is_dark {
+                theme.border_subtle.opacity(0.65)
+            } else {
+                theme.border_subtle
+            });
         }
         row.child(
             div()
