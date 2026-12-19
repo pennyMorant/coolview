@@ -39,11 +39,12 @@ use crate::{
     },
     error::{CoreError, CoreResult},
     model::{
-        BatteryInfo, CpuCoreMetric, CpuPhysicalCoreMap, CpuSnapshot, DiskMountInfo, DiskSnapshot,
-        FileLockMatch, GpuSnapshot, HostStaticInfo, MemorySnapshot, NetworkSnapshot,
-        NetworkSocketEntry, ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin,
-        ProcessSignal, PsiMetrics, SensorKind, SensorReading, ServiceScope, SocketProtocol,
-        StartupEntry, SystemSnapshot, SystemdUnit, ZramInfo,
+        BatteryInfo, BootTimingReport, BootUnitTiming, CpuCoreMetric, CpuPhysicalCoreMap,
+        CpuSnapshot, DiskMountInfo, DiskSnapshot, FileLockMatch, GpuSnapshot, HostStaticInfo,
+        IoPriorityClass, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry, ProcessEntry,
+        ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal, PsiMetrics, SensorKind,
+        SensorReading, ServiceScope, SocketProtocol, StartupEntry, SystemSnapshot, SystemdUnit,
+        ZramInfo,
     },
 };
 
@@ -993,6 +994,53 @@ impl SystemBackend for LinuxBackend {
 
         Ok(matches)
     }
+
+    fn boot_timing(&self) -> CoreResult<BootTimingReport> {
+        let output = match Command::new("systemd-analyze").output() {
+            Ok(out) => out,
+            Err(_) => {
+                return Ok(BootTimingReport {
+                    available: false,
+                    note: Some("systemd-analyze is not available on this system".into()),
+                    ..Default::default()
+                });
+            }
+        };
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+
+        if !output.status.success() {
+            let detail = stderr
+                .lines()
+                .chain(stdout.lines())
+                .map(str::trim)
+                .find(|l| !l.is_empty())
+                .unwrap_or("systemd-analyze exited with an error");
+            return Ok(BootTimingReport {
+                available: false,
+                note: Some(detail.to_string()),
+                ..Default::default()
+            });
+        }
+
+        let Some(mut report) = parse_systemd_analyze_summary(&stdout) else {
+            return Ok(BootTimingReport {
+                available: false,
+                note: Some("Boot timing unavailable (containerized or boot incomplete)".into()),
+                ..Default::default()
+            });
+        };
+
+        if let Ok(blame_out) = Command::new("systemd-analyze").arg("blame").output()
+            && blame_out.status.success()
+        {
+            let blame_stdout = String::from_utf8_lossy(&blame_out.stdout);
+            report.top_units = parse_systemd_analyze_blame(&blame_stdout, 25);
+        }
+
+        Ok(report)
+    }
 }
 
 impl ProcessController for LinuxProcessController {
@@ -1034,9 +1082,28 @@ impl ProcessController for LinuxProcessController {
             let err = std::io::Error::last_os_error();
             match err.raw_os_error() {
                 Some(libc::ESRCH) => Err(CoreError::ProcessNotFound(id.pid)),
-                Some(libc::EPERM) | Some(libc::EACCES) => Err(CoreError::PermissionDenied(
-                    format!("insufficient privileges to renice PID {}", id.pid),
-                )),
+                Some(libc::EPERM) | Some(libc::EACCES) => {
+                    let nice_str = clamped.to_string();
+                    let pid_str = id.pid.to_string();
+                    match Command::new("pkexec")
+                        .args(["renice", "-n", &nice_str, "-p", &pid_str])
+                        .output()
+                    {
+                        Ok(out) if out.status.success() => Ok(()),
+                        Ok(out) => {
+                            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                            Err(CoreError::PermissionDenied(if stderr.is_empty() {
+                                format!("insufficient privileges to renice PID {}", id.pid)
+                            } else {
+                                stderr
+                            }))
+                        }
+                        Err(_) => Err(CoreError::PermissionDenied(format!(
+                            "insufficient privileges to renice PID {}",
+                            id.pid
+                        ))),
+                    }
+                }
                 _ => Err(CoreError::Io {
                     context: format!("setpriority({}, {clamped})", id.pid),
                     source: err,
@@ -1091,6 +1158,68 @@ impl ProcessController for LinuxProcessController {
             ))
         }
     }
+
+    fn set_ionice(&self, id: ProcessIdentity, class: IoPriorityClass, level: u8) -> CoreResult<()> {
+        verify_linux_process_identity(id)?;
+        let args = build_ionice_args(id.pid, class, level);
+        let output = Command::new("ionice")
+            .args(&args)
+            .output()
+            .map_err(|source| CoreError::Io {
+                context: format!("ionice {}", args.join(" ")),
+                source,
+            })?;
+        if output.status.success() {
+            return Ok(());
+        }
+
+        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let lower = stderr.to_ascii_lowercase();
+        if lower.contains("no such process") || lower.contains("esrch") {
+            return Err(CoreError::ProcessNotFound(id.pid));
+        }
+
+        if lower.contains("not permitted")
+            || lower.contains("permission")
+            || lower.contains("eperm")
+            || lower.contains("access denied")
+        {
+            match Command::new("pkexec").arg("ionice").args(&args).output() {
+                Ok(pk_out) if pk_out.status.success() => return Ok(()),
+                Ok(pk_out) => {
+                    let pk_stderr = String::from_utf8_lossy(&pk_out.stderr).trim().to_string();
+                    return Err(CoreError::PermissionDenied(if pk_stderr.is_empty() {
+                        format!(
+                            "insufficient privileges to set I/O priority for PID {}",
+                            id.pid
+                        )
+                    } else {
+                        pk_stderr
+                    }));
+                }
+                Err(_) => {
+                    return Err(CoreError::PermissionDenied(if stderr.is_empty() {
+                        format!(
+                            "insufficient privileges to set I/O priority for PID {}",
+                            id.pid
+                        )
+                    } else {
+                        stderr
+                    }));
+                }
+            }
+        }
+
+        Err(CoreError::Backend(format!(
+            "ionice failed for PID {}: {}",
+            id.pid,
+            if stderr.is_empty() {
+                "unknown error"
+            } else {
+                &stderr
+            }
+        )))
+    }
 }
 
 impl ServiceController for LinuxServiceController {
@@ -1104,6 +1233,38 @@ impl ServiceController for LinuxServiceController {
 
     fn restart(&self, unit: &str, scope: ServiceScope) -> CoreResult<()> {
         run_systemctl_action("restart", unit, scope)
+    }
+
+    fn disable_unit(&self, unit: &str, scope: ServiceScope) -> CoreResult<()> {
+        match scope {
+            ServiceScope::User => run_systemctl_action("disable", unit, scope),
+            ServiceScope::System => {
+                let output = Command::new("pkexec")
+                    .args(["systemctl", "disable", unit])
+                    .output()
+                    .map_err(|source| CoreError::Io {
+                        context: format!("pkexec systemctl disable {unit}"),
+                        source,
+                    })?;
+                if output.status.success() {
+                    Ok(())
+                } else {
+                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                    let lower = stderr.to_ascii_lowercase();
+                    if lower.contains("access denied")
+                        || lower.contains("permission")
+                        || lower.contains("not authorized")
+                        || lower.contains("dismissed")
+                    {
+                        Err(CoreError::PermissionDenied(stderr))
+                    } else {
+                        Err(CoreError::Backend(format!(
+                            "pkexec systemctl disable {unit} failed: {stderr}"
+                        )))
+                    }
+                }
+            }
+        }
     }
 
     fn read_service_logs(
@@ -2652,6 +2813,174 @@ fn run_systemctl_action(action: &str, unit: &str, scope: ServiceScope) -> CoreRe
     }
 }
 
+fn build_ionice_args(pid: u32, class: IoPriorityClass, level: u8) -> Vec<String> {
+    let pid_str = pid.to_string();
+    match class {
+        IoPriorityClass::RealTime => vec![
+            "-c".into(),
+            "1".into(),
+            "-n".into(),
+            level.min(7).to_string(),
+            "-p".into(),
+            pid_str,
+        ],
+        IoPriorityClass::BestEffort => vec![
+            "-c".into(),
+            "2".into(),
+            "-n".into(),
+            level.min(7).to_string(),
+            "-p".into(),
+            pid_str,
+        ],
+        IoPriorityClass::Idle => vec!["-c".into(), "3".into(), "-p".into(), pid_str],
+    }
+}
+
+/// Parses a systemd duration token sequence such as `1min 2.345s`, `12.345s`, `456ms`, or `980us`
+/// into integer milliseconds.
+pub(crate) fn parse_systemd_duration_ms(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+
+    let mut total_ms = 0.0_f64;
+    let mut parsed_any = false;
+
+    for token in trimmed.split_whitespace() {
+        let (num_str, multiplier_ms) = if let Some(v) = token.strip_suffix("ms") {
+            (v, 1.0)
+        } else if let Some(v) = token
+            .strip_suffix("us")
+            .or_else(|| token.strip_suffix("µs"))
+            .or_else(|| token.strip_suffix("μs"))
+        {
+            (v, 0.001)
+        } else if let Some(v) = token.strip_suffix("ns") {
+            (v, 0.000_001)
+        } else if let Some(v) = token.strip_suffix("min") {
+            (v, 60_000.0)
+        } else if let Some(v) = token.strip_suffix('h') {
+            (v, 3_600_000.0)
+        } else if let Some(v) = token.strip_suffix('d') {
+            (v, 86_400_000.0)
+        } else {
+            let v = token.strip_suffix('s')?;
+            (v, 1_000.0)
+        };
+
+        let value = num_str.parse::<f64>().ok()?;
+        if !value.is_finite() || value < 0.0 {
+            return None;
+        }
+        total_ms += value * multiplier_ms;
+        parsed_any = true;
+    }
+
+    if !parsed_any || !total_ms.is_finite() || total_ms < 0.0 {
+        return None;
+    }
+
+    Some(total_ms.round() as u64)
+}
+
+/// Parses the summary line of `systemd-analyze` output into a [`BootTimingReport`].
+pub(crate) fn parse_systemd_analyze_summary(stdout: &str) -> Option<BootTimingReport> {
+    let summary_line = stdout
+        .lines()
+        .map(str::trim)
+        .find(|line| line.starts_with("Startup finished in "))?;
+
+    let body = summary_line.strip_prefix("Startup finished in ")?.trim();
+    let (phases_part, total_part) = match body.split_once('=') {
+        Some((left, right)) => (left.trim(), Some(right.trim())),
+        None => (body, None),
+    };
+
+    let mut report = BootTimingReport {
+        available: true,
+        ..Default::default()
+    };
+    let mut parsed_any = false;
+
+    for segment in phases_part.split('+') {
+        let seg = segment.trim();
+        let Some((dur_part, label_part)) = seg.rsplit_once('(') else {
+            continue;
+        };
+        let label = label_part.trim().trim_end_matches(')').trim();
+        let Some(ms) = parse_systemd_duration_ms(dur_part) else {
+            continue;
+        };
+        match label.to_ascii_lowercase().as_str() {
+            "firmware" => {
+                report.firmware_ms = Some(ms);
+                parsed_any = true;
+            }
+            "loader" => {
+                report.loader_ms = Some(ms);
+                parsed_any = true;
+            }
+            "kernel" => {
+                report.kernel_ms = Some(ms);
+                parsed_any = true;
+            }
+            "initrd" => {
+                report.initrd_ms = Some(ms);
+                parsed_any = true;
+            }
+            "userspace" => {
+                report.userspace_ms = Some(ms);
+                parsed_any = true;
+            }
+            _ => {}
+        }
+    }
+
+    if let Some(total_str) = total_part
+        && let Some(ms) = parse_systemd_duration_ms(total_str)
+    {
+        report.total_ms = Some(ms);
+        parsed_any = true;
+    }
+
+    if parsed_any { Some(report) } else { None }
+}
+
+/// Parses `systemd-analyze blame` stdout into up to `limit` [`BootUnitTiming`] entries sorted
+/// by `duration_ms` descending.
+pub(crate) fn parse_systemd_analyze_blame(stdout: &str, limit: usize) -> Vec<BootUnitTiming> {
+    let mut units = Vec::new();
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((dur_part, unit_part)) = trimmed.rsplit_once(char::is_whitespace) else {
+            continue;
+        };
+        let unit = unit_part.trim();
+        if unit.is_empty() {
+            continue;
+        }
+        let Some(duration_ms) = parse_systemd_duration_ms(dur_part) else {
+            continue;
+        };
+        units.push(BootUnitTiming {
+            unit: unit.to_string(),
+            duration_ms,
+        });
+    }
+
+    units.sort_by(|a, b| {
+        b.duration_ms
+            .cmp(&a.duration_ms)
+            .then_with(|| a.unit.cmp(&b.unit))
+    });
+    units.truncate(limit);
+    units
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3062,5 +3391,107 @@ Architecture:           aarch64
         assert!(!enabled_content.contains("Hidden=true"));
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn parses_systemd_durations_across_units() {
+        assert_eq!(parse_systemd_duration_ms("1min 2.345s"), Some(62_345));
+        assert_eq!(parse_systemd_duration_ms("12.345s"), Some(12_345));
+        assert_eq!(parse_systemd_duration_ms("456ms"), Some(456));
+        assert_eq!(parse_systemd_duration_ms("980us"), Some(1));
+        assert_eq!(parse_systemd_duration_ms("980µs"), Some(1));
+        assert_eq!(parse_systemd_duration_ms("120us"), Some(0));
+        assert_eq!(parse_systemd_duration_ms("1h 2min 3.5s"), Some(3_723_500));
+        assert_eq!(parse_systemd_duration_ms(""), None);
+        assert_eq!(parse_systemd_duration_ms("-5s"), None);
+        assert_eq!(parse_systemd_duration_ms("bogus"), None);
+    }
+
+    #[test]
+    fn parses_systemd_analyze_summary_full_minimal_and_unavailable() {
+        let full = "\
+Startup finished in 4.215s (firmware) + 1.102s (loader) + 1.845s (kernel) + 1.430s (initrd) + 5.612s (userspace) = 14.204s
+graphical.target reached after 5.598s in userspace.
+";
+        let parsed = parse_systemd_analyze_summary(full).expect("full summary");
+        assert!(parsed.available);
+        assert_eq!(parsed.firmware_ms, Some(4_215));
+        assert_eq!(parsed.loader_ms, Some(1_102));
+        assert_eq!(parsed.kernel_ms, Some(1_845));
+        assert_eq!(parsed.initrd_ms, Some(1_430));
+        assert_eq!(parsed.userspace_ms, Some(5_612));
+        assert_eq!(parsed.total_ms, Some(14_204));
+        assert!(parsed.top_units.is_empty());
+        assert_eq!(parsed.note, None);
+
+        let minimal = "\
+Startup finished in 1.234s (kernel) + 1min 2.500s (userspace) = 1min 3.734s
+multi-user.target reached after 1min 2.400s in userspace.
+";
+        let parsed_min = parse_systemd_analyze_summary(minimal).expect("minimal summary");
+        assert_eq!(parsed_min.firmware_ms, None);
+        assert_eq!(parsed_min.loader_ms, None);
+        assert_eq!(parsed_min.kernel_ms, Some(1_234));
+        assert_eq!(parsed_min.initrd_ms, None);
+        assert_eq!(parsed_min.userspace_ms, Some(62_500));
+        assert_eq!(parsed_min.total_ms, Some(63_734));
+
+        let container = "\
+Bootup is not yet finished (org.freedesktop.systemd1.Manager.FinishTimestampMonotonic=0).
+Please try again later.
+";
+        assert_eq!(parse_systemd_analyze_summary(container), None);
+    }
+
+    #[test]
+    fn parses_systemd_analyze_blame_sorted_and_limited() {
+        let blame = "\
+  842ms plymouth-quit-wait.service
+ 4.312s NetworkManager-wait-online.service
+1min 2.100s apt-daily-upgrade.service
+  980us sys-fs-fuse-connections.mount
+ 1.245s docker.service
+
+malformed-line-without-space
+";
+        let top = parse_systemd_analyze_blame(blame, 3);
+        assert_eq!(
+            top,
+            vec![
+                BootUnitTiming {
+                    unit: "apt-daily-upgrade.service".into(),
+                    duration_ms: 62_100,
+                },
+                BootUnitTiming {
+                    unit: "NetworkManager-wait-online.service".into(),
+                    duration_ms: 4_312,
+                },
+                BootUnitTiming {
+                    unit: "docker.service".into(),
+                    duration_ms: 1_245,
+                },
+            ]
+        );
+
+        let all = parse_systemd_analyze_blame(blame, 25);
+        assert_eq!(all.len(), 5);
+        assert_eq!(all[4].unit, "sys-fs-fuse-connections.mount");
+        assert_eq!(all[4].duration_ms, 1);
+    }
+
+    #[test]
+    fn builds_ionice_cli_arguments_for_all_classes() {
+        assert_eq!(
+            build_ionice_args(1234, IoPriorityClass::RealTime, 2),
+            vec!["-c", "1", "-n", "2", "-p", "1234"]
+        );
+        assert_eq!(
+            build_ionice_args(5678, IoPriorityClass::BestEffort, 9),
+            vec!["-c", "2", "-n", "7", "-p", "5678"]
+        );
+        assert_eq!(
+            build_ionice_args(9012, IoPriorityClass::Idle, 4),
+            vec!["-c", "3", "-p", "9012"]
+        );
     }
 }

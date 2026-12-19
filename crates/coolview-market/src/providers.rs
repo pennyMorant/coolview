@@ -3,14 +3,15 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::distro::host_command;
+use crate::installer::temp_nonce;
 use crate::model::{
-    CpuArch, InstallMethod, MarketApp, MarketCategory, MarketOrigin, PkgManager,
+    CpuArch, GitHubRateLimit, InstallMethod, MarketApp, MarketCategory, MarketOrigin, PkgManager,
     ResolvedGitHubAsset,
 };
 
@@ -380,13 +381,195 @@ fn url_encode_query(input: &str) -> String {
 }
 
 // ---------------------------------------------------------------------------
-// GitHub Latest Release resolver
+// ETag-aware HTTP request & GitHub rate-limit header parser
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct CachedHttpEntry {
+    body: String,
+    #[serde(default)]
+    etag: Option<String>,
+    #[serde(default)]
+    cached_at_unix: u64,
+    #[serde(default)]
+    rate_limit: Option<GitHubRateLimit>,
+}
+
+fn now_unix_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+fn etag_cache_path(key: &str) -> PathBuf {
+    let mut hasher = Sha256::new();
+    hasher.update(format!("etag:{key}").as_bytes());
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    market_cache_dir().join(format!("etag-{hex}.json"))
+}
+
+fn read_etag_cache(key: &str) -> Option<CachedHttpEntry> {
+    let raw = fs::read_to_string(etag_cache_path(key)).ok()?;
+    serde_json::from_str::<CachedHttpEntry>(&raw).ok()
+}
+
+fn write_etag_cache(key: &str, entry: &CachedHttpEntry) {
+    let dir = market_cache_dir();
+    if fs::create_dir_all(&dir).is_ok()
+        && let Ok(json) = serde_json::to_string(entry)
+    {
+        let _ = fs::write(etag_cache_path(key), json);
+    }
+}
+
+/// Extracts the final HTTP header block (after any 301/302 redirects).
+fn last_http_header_block(raw_headers: &str) -> &str {
+    let normalized = raw_headers.trim_end();
+    if let Some(pos) = normalized.rfind("\r\n\r\n") {
+        &normalized[pos + 4..]
+    } else if let Some(pos) = normalized.rfind("\n\n") {
+        &normalized[pos + 2..]
+    } else {
+        normalized
+    }
+}
+
+/// Parses `ETag` from raw curl response headers.
+pub(crate) fn parse_etag_header(raw_headers: &str) -> Option<String> {
+    let block = last_http_header_block(raw_headers);
+    for line in block.lines() {
+        if let Some((k, v)) = line.split_once(':')
+            && k.trim().eq_ignore_ascii_case("etag")
+        {
+            let val = v.trim();
+            if !val.is_empty() {
+                return Some(val.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Parses `X-RateLimit-Remaining`, `X-RateLimit-Limit`, and `X-RateLimit-Reset`.
+pub(crate) fn parse_rate_limit_headers(
+    raw_headers: &str,
+    authenticated: bool,
+) -> Option<GitHubRateLimit> {
+    let block = last_http_header_block(raw_headers);
+    let mut remaining: Option<u32> = None;
+    let mut limit: Option<u32> = None;
+    let mut reset_unix: u64 = 0;
+
+    for line in block.lines() {
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim();
+            match key.as_str() {
+                "x-ratelimit-remaining" => remaining = val.parse().ok(),
+                "x-ratelimit-limit" => limit = val.parse().ok(),
+                "x-ratelimit-reset" => reset_unix = val.parse().unwrap_or(0),
+                _ => {}
+            }
+        }
+    }
+
+    Some(GitHubRateLimit {
+        remaining: remaining?,
+        limit: limit?,
+        reset_unix,
+        authenticated,
+    })
+}
+
+struct CurlConditionalResponse {
+    status_code: u16,
+    body: String,
+    etag: Option<String>,
+    rate_limit: Option<GitHubRateLimit>,
+}
+
+fn curl_get_conditional(
+    url: &str,
+    headers: &[(&str, String)],
+    if_none_match: Option<&str>,
+    authenticated: bool,
+) -> Result<CurlConditionalResponse, String> {
+    let hdr_file = std::env::temp_dir().join(format!("coolview-hdr-{}.txt", temp_nonce()));
+    let mut cmd = host_command("curl");
+    cmd.args([
+        "-sSL",
+        "--connect-timeout",
+        "10",
+        "--max-time",
+        "25",
+        "-D",
+        &hdr_file.to_string_lossy(),
+        "-w",
+        "\n%{http_code}",
+    ]);
+    cmd.args(["-H", &format!("User-Agent: {USER_AGENT}")]);
+    for (k, v) in headers {
+        cmd.args(["-H", &format!("{k}: {v}")]);
+    }
+    if let Some(etag) = if_none_match.map(str::trim).filter(|e| !e.is_empty()) {
+        cmd.args(["-H", &format!("If-None-Match: {etag}")]);
+    }
+    cmd.arg(url);
+
+    let output = cmd.output();
+    let raw_headers = fs::read_to_string(&hdr_file).unwrap_or_default();
+    let _ = fs::remove_file(&hdr_file);
+
+    let output = output.map_err(|e| format!("Failed to invoke curl: {e}"))?;
+    if !output.status.success() {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("curl request failed for {url}: {}", stderr.trim()));
+    }
+
+    let raw = String::from_utf8_lossy(&output.stdout);
+    let (body, status_str) = raw.rsplit_once('\n').unwrap_or((raw.as_ref(), "0"));
+    let status_code: u16 = status_str.trim().parse().unwrap_or(0);
+    let etag = parse_etag_header(&raw_headers);
+    let rate_limit = parse_rate_limit_headers(&raw_headers, authenticated);
+
+    Ok(CurlConditionalResponse {
+        status_code,
+        body: body.to_string(),
+        etag,
+        rate_limit,
+    })
+}
+
+/// Cached GET helper for general JSON APIs (e.g. crates.io) with 30-minute TTL.
+pub(crate) fn cached_http_get(cache_key: &str, url: &str, force_refresh: bool) -> Result<(String, bool), String> {
+    if !force_refresh
+        && let Some(cached) = read_cache(cache_key)
+    {
+        return Ok((cached, true));
+    }
+    let fetched = curl_request(url, "GET", &[], None)?;
+    write_cache(cache_key, &fetched);
+    Ok((fetched, false))
+}
+
+// ---------------------------------------------------------------------------
+// GitHub Latest Release resolver (with ETag / 304 & rate-limit reporting)
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 struct GitHubReleaseResponse {
     tag_name: String,
     html_url: String,
+    #[serde(default)]
+    body: Option<String>,
+    #[serde(default)]
+    prerelease: bool,
     #[serde(default)]
     assets: Vec<GitHubReleaseAsset>,
 }
@@ -399,52 +582,38 @@ struct GitHubReleaseAsset {
     size: u64,
 }
 
-/// Resolves the best Linux release asset from `owner/repo`'s latest GitHub Release.
-pub fn resolve_github_latest_release(
+/// Detailed GitHub Release metadata including release notes, ETag cache status,
+/// API rate-limit quota, and an optional architecture-matched asset.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GitHubReleaseDetails {
+    pub owner: String,
+    pub repo: String,
+    pub tag_name: String,
+    pub release_url: String,
+    pub release_body: Option<String>,
+    pub prerelease: bool,
+    pub resolved_asset: Option<ResolvedGitHubAsset>,
+    pub rate_limit: Option<GitHubRateLimit>,
+    pub from_cache: bool,
+}
+
+fn match_release_asset(
     owner: &str,
     repo: &str,
+    release: &GitHubReleaseResponse,
     arch: CpuArch,
     pkg_manager: PkgManager,
     preferred_format: Option<&str>,
-    github_token: Option<&str>,
-) -> Result<ResolvedGitHubAsset, String> {
-    let cache_key = format!(
-        "gh_release:{}/{}",
-        owner.to_ascii_lowercase(),
-        repo.to_ascii_lowercase()
-    );
-
-    let body = if let Some(cached) = read_cache(&cache_key) {
-        cached
-    } else {
-        let url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
-        let headers = github_headers(github_token);
-        let fetched = curl_request(&url, "GET", &headers, None)?;
-        write_cache(&cache_key, &fetched);
-        fetched
-    };
-
-    let release: GitHubReleaseResponse = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub release JSON for {owner}/{repo}: {e}"))?;
-
-    let best = release
+) -> Option<ResolvedGitHubAsset> {
+    let (_, format, asset) = release
         .assets
         .iter()
         .filter_map(|asset| {
             score_github_asset(&asset.name, arch, pkg_manager, preferred_format)
                 .map(|(score, format)| (score, format, asset))
         })
-        .max_by(|(s1, _, a1), (s2, _, a2)| s1.cmp(s2).then_with(|| a1.name.cmp(&a2.name)));
+        .max_by(|(s1, _, a1), (s2, _, a2)| s1.cmp(s2).then_with(|| a1.name.cmp(&a2.name)))?;
 
-    let (_, format, asset) = best.ok_or_else(|| {
-        format!(
-            "No compatible Linux {} asset found in {owner}/{repo} ({})",
-            arch.as_str(),
-            release.tag_name
-        )
-    })?;
-
-    // Find matching SHA256SUMS or <asset>.sha256 checksum asset if present.
     let target_lower = asset.name.to_ascii_lowercase();
     let sha256_url = release
         .assets
@@ -459,16 +628,145 @@ pub fn resolve_github_latest_release(
         })
         .map(|a| a.browser_download_url.clone());
 
-    Ok(ResolvedGitHubAsset {
+    Some(ResolvedGitHubAsset {
         owner: owner.to_string(),
         repo: repo.to_string(),
-        tag_name: release.tag_name,
-        release_url: release.html_url,
+        tag_name: release.tag_name.clone(),
+        release_url: release.html_url.clone(),
         asset_name: asset.name.clone(),
         download_url: asset.browser_download_url.clone(),
         size_bytes: asset.size,
         format,
         sha256_url,
+    })
+}
+
+/// Fetches `owner/repo`'s latest GitHub Release using a 30-minute disk cache
+/// and `If-None-Match` ETag conditional requests (HTTP 304 does not consume
+/// GitHub API quota). Returns `Ok` even when no compatible Linux asset exists
+/// (`resolved_asset: None`) so callers can gracefully degrade to opening the
+/// release page.
+pub fn fetch_github_latest_release_cached(
+    owner: &str,
+    repo: &str,
+    arch: CpuArch,
+    pkg_manager: PkgManager,
+    preferred_format: Option<&str>,
+    github_token: Option<&str>,
+    force_refresh: bool,
+) -> Result<GitHubReleaseDetails, String> {
+    let cache_key = format!(
+        "gh_release:{}/{}",
+        owner.to_ascii_lowercase(),
+        repo.to_ascii_lowercase()
+    );
+    let authenticated = github_token
+        .map(str::trim)
+        .is_some_and(|t| !t.is_empty());
+    let now = now_unix_secs();
+    let existing = read_etag_cache(&cache_key);
+
+    // 1. Fresh TTL hit (zero network calls, zero API quota).
+    if !force_refresh
+        && let Some(ref entry) = existing
+        && now.saturating_sub(entry.cached_at_unix) <= CACHE_TTL.as_secs()
+    {
+        let release: GitHubReleaseResponse = serde_json::from_str(&entry.body)
+            .map_err(|e| format!("Failed to parse cached GitHub release JSON for {owner}/{repo}: {e}"))?;
+        let resolved_asset =
+            match_release_asset(owner, repo, &release, arch, pkg_manager, preferred_format);
+        return Ok(GitHubReleaseDetails {
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+            tag_name: release.tag_name,
+            release_url: release.html_url,
+            release_body: release.body,
+            prerelease: release.prerelease,
+            resolved_asset,
+            rate_limit: entry.rate_limit,
+            from_cache: true,
+        });
+    }
+
+    // 2. Conditional GET with ETag (`If-None-Match`) when cached entry exists.
+    let url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+    let headers = github_headers(github_token);
+    let if_none_match = existing.as_ref().and_then(|e| e.etag.as_deref());
+    let resp = curl_get_conditional(&url, &headers, if_none_match, authenticated)?;
+
+    let (body, from_cache, rate_limit) = if resp.status_code == 304 {
+        if let Some(mut entry) = existing {
+            entry.cached_at_unix = now;
+            if resp.rate_limit.is_some() {
+                entry.rate_limit = resp.rate_limit;
+            }
+            write_etag_cache(&cache_key, &entry);
+            (entry.body, true, entry.rate_limit)
+        } else {
+            return Err(format!("Unexpected HTTP 304 without cached body for {owner}/{repo}"));
+        }
+    } else if (200..300).contains(&resp.status_code) {
+        let entry = CachedHttpEntry {
+            body: resp.body.clone(),
+            etag: resp.etag,
+            cached_at_unix: now,
+            rate_limit: resp.rate_limit,
+        };
+        write_etag_cache(&cache_key, &entry);
+        (resp.body, false, resp.rate_limit)
+    } else if resp.status_code == 403 {
+        return Err(
+            "GitHub API rate limit exceeded (HTTP 403). Configure a GitHub token in Settings to increase quota."
+                .to_string(),
+        );
+    } else if resp.status_code == 404 {
+        return Err(format!("Repository or latest release not found: {owner}/{repo} (HTTP 404)"));
+    } else {
+        return Err(format!("HTTP {} from {url}", resp.status_code));
+    };
+
+    let release: GitHubReleaseResponse = serde_json::from_str(&body)
+        .map_err(|e| format!("Failed to parse GitHub release JSON for {owner}/{repo}: {e}"))?;
+    let resolved_asset =
+        match_release_asset(owner, repo, &release, arch, pkg_manager, preferred_format);
+
+    Ok(GitHubReleaseDetails {
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        tag_name: release.tag_name,
+        release_url: release.html_url,
+        release_body: release.body,
+        prerelease: release.prerelease,
+        resolved_asset,
+        rate_limit,
+        from_cache,
+    })
+}
+
+/// Resolves the best Linux release asset from `owner/repo`'s latest GitHub Release.
+pub fn resolve_github_latest_release(
+    owner: &str,
+    repo: &str,
+    arch: CpuArch,
+    pkg_manager: PkgManager,
+    preferred_format: Option<&str>,
+    github_token: Option<&str>,
+) -> Result<ResolvedGitHubAsset, String> {
+    let details = fetch_github_latest_release_cached(
+        owner,
+        repo,
+        arch,
+        pkg_manager,
+        preferred_format,
+        github_token,
+        false,
+    )?;
+    details.resolved_asset.ok_or_else(|| {
+        format!(
+            "No compatible Linux {} asset found in {owner}/{repo} ({})",
+            arch.as_str(),
+            details.tag_name
+        )
     })
 }
 
@@ -944,5 +1242,16 @@ mod tests {
         assert_eq!(parsed.hits.len(), 1);
         assert_eq!(parsed.hits[0].app_id, "com.obsproject.Studio");
         assert!(parsed.hits[0].categories.is_none());
+    }
+
+    #[test]
+    fn parses_etag_and_rate_limit_headers_across_redirects() {
+        let raw = "HTTP/1.1 302 Found\r\nLocation: /releases/1\r\n\r\nHTTP/2 200\r\netag: W/\"abc123\"\r\nx-ratelimit-remaining: 42\r\nx-ratelimit-limit: 60\r\nx-ratelimit-reset: 1700000000\r\n\r\n";
+        assert_eq!(parse_etag_header(raw).as_deref(), Some("W/\"abc123\""));
+        let rl = parse_rate_limit_headers(raw, true).expect("rate limit");
+        assert_eq!(rl.remaining, 42);
+        assert_eq!(rl.limit, 60);
+        assert_eq!(rl.reset_unix, 1_700_000_000);
+        assert!(rl.authenticated);
     }
 }

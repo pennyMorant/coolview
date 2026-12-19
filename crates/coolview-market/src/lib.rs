@@ -1,5 +1,6 @@
 //! Cross-distro Linux App Market, GitHub/Flathub providers, streaming installer,
-//! managed AppImage host, and 25-item developer environment provisioner.
+//! managed AppImage host, third-party GitHub update tracker, and 25-item developer
+//! environment provisioner.
 
 pub mod catalog;
 pub mod distro;
@@ -7,6 +8,7 @@ pub mod env_setup;
 pub mod installer;
 pub mod model;
 pub mod providers;
+pub mod third_party_updates;
 
 pub use catalog::{curated_catalog, filter_curated_catalog};
 pub use distro::{
@@ -21,5 +23,13 @@ pub use installer::{
 };
 pub use model::*;
 pub use providers::{
-    parse_github_repo_input, resolve_github_latest_release, search_flathub, search_github_apps,
+    GitHubReleaseDetails, fetch_github_latest_release_cached, parse_github_repo_input,
+    resolve_github_latest_release, search_flathub, search_github_apps,
+};
+pub use third_party_updates::{
+    ThirdPartySoftwareItem, ThirdPartySource, ThirdPartyUpdateReport, ThirdPartyUpdateStatus,
+    TrackedAppRecord, TrackedTargetKind, add_manual_tracked_repo, bind_repo_to_item,
+    format_size_human, is_newer_version, load_tracked_apps, remove_tracked_app,
+    run_batch_third_party_updates_streaming, run_third_party_update_streaming,
+    scan_and_check_third_party_updates, tracked_manifest_path, upsert_tracked_app,
 };

@@ -50,7 +50,7 @@ impl CancelHandle {
 // Managed AppImage directory & manifest persistence
 // ---------------------------------------------------------------------------
 
-fn local_share_dir() -> PathBuf {
+pub(crate) fn local_share_dir() -> PathBuf {
     dirs::data_local_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join(".local").join("share")))
         .unwrap_or_else(|| PathBuf::from("/tmp/coolview-local-share"))
@@ -84,7 +84,7 @@ pub fn list_managed_apps() -> Vec<ManagedAppRecord> {
     records
 }
 
-fn save_managed_apps(records: &[ManagedAppRecord]) -> Result<(), String> {
+pub(crate) fn save_managed_apps(records: &[ManagedAppRecord]) -> Result<(), String> {
     let path = managed_manifest_path();
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -95,7 +95,7 @@ fn save_managed_apps(records: &[ManagedAppRecord]) -> Result<(), String> {
     fs::write(&path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
 }
 
-fn upsert_managed_app(record: ManagedAppRecord) -> Result<(), String> {
+pub(crate) fn upsert_managed_app(record: ManagedAppRecord) -> Result<(), String> {
     let mut records = load_managed_apps();
     records.retain(|r| r.app_id != record.app_id);
     records.push(record);
@@ -366,7 +366,7 @@ pub(crate) fn is_pkexec_command(cmd: &Command) -> bool {
     program == "pkexec" || program.ends_with("/pkexec")
 }
 
-fn run_command_streaming<F>(
+pub(crate) fn run_command_streaming<F>(
     cmd: &mut Command,
     cancel: &CancelHandle,
     on_log: &mut F,
@@ -474,7 +474,7 @@ where
 // Helper utilities (.desktop generation, permissions, downloads, env.d)
 // ---------------------------------------------------------------------------
 
-fn sanitize_id(raw: &str) -> String {
+pub(crate) fn sanitize_id(raw: &str) -> String {
     let mut out: String = raw
         .chars()
         .map(|c| {
@@ -496,14 +496,14 @@ fn sanitize_id(raw: &str) -> String {
     }
 }
 
-fn unix_timestamp_secs() -> u64 {
+pub(crate) fn unix_timestamp_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
 }
 
-fn temp_nonce() -> String {
+pub(crate) fn temp_nonce() -> String {
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
@@ -512,7 +512,7 @@ fn temp_nonce() -> String {
 }
 
 #[cfg(unix)]
-fn set_file_mode(path: &Path, mode: u32) -> Result<(), String> {
+pub(crate) fn set_file_mode(path: &Path, mode: u32) -> Result<(), String> {
     use std::os::unix::fs::PermissionsExt;
     let perms = fs::Permissions::from_mode(mode);
     fs::set_permissions(path, perms)
@@ -520,7 +520,7 @@ fn set_file_mode(path: &Path, mode: u32) -> Result<(), String> {
 }
 
 #[cfg(not(unix))]
-fn set_file_mode(_path: &Path, _mode: u32) -> Result<(), String> {
+pub(crate) fn set_file_mode(_path: &Path, _mode: u32) -> Result<(), String> {
     Ok(())
 }
 
@@ -577,7 +577,7 @@ fn install_icon_to_hicolor(safe_id: &str, bytes: &[u8]) -> Option<PathBuf> {
 
 /// Attempts lightweight extraction of an AppImage's bundled `.DirIcon` / top-level icon
 /// without executing the application itself.
-fn extract_appimage_icon(appimage_path: &Path, safe_id: &str) -> Option<PathBuf> {
+pub(crate) fn extract_appimage_icon(appimage_path: &Path, safe_id: &str) -> Option<PathBuf> {
     let tmp_dir = PathBuf::from(format!("/tmp/coolview-icon-extract-{}", temp_nonce()));
     fs::create_dir_all(&tmp_dir).ok()?;
 
@@ -684,7 +684,7 @@ where
 
 /// Refreshes standard Freedesktop application and icon theme caches when available
 /// so GNOME/KDE/XFCE launchers display the new app and logo immediately.
-fn refresh_desktop_icon_caches() {
+pub(crate) fn refresh_desktop_icon_caches() {
     let apps_dir = local_share_dir().join("applications");
     let _ = host_command("update-desktop-database")
         .arg(&apps_dir)
@@ -844,7 +844,7 @@ where
     ))
 }
 
-fn download_file_streaming<F>(
+pub(crate) fn download_file_streaming<F>(
     url: &str,
     dest: &Path,
     cancel: &CancelHandle,

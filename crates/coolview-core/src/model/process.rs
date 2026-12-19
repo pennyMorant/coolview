@@ -132,3 +132,10 @@ pub enum ProcessSignal {
     Cont,
     Hup,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum IoPriorityClass {
+    RealTime,
+    BestEffort,
+    Idle,
+}

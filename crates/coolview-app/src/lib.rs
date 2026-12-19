@@ -7,6 +7,7 @@ use thiserror::Error;
 
 pub mod apps;
 pub mod cleaner;
+pub mod disk_radar;
 pub mod history_storage;
 pub mod hub;
 pub mod mcp;
@@ -41,6 +42,10 @@ pub use cleaner::{
     CleanupCategory, CleanupRisk, CleanupRuleScan, CleanupRunItemResult, CleanupRunSummary,
     audit_log_path, load_whitelist, run_cleanup_rules, safe_clear_dir_contents, save_whitelist,
     scan_all_rules, toggle_whitelist_entry, validate_safe_delete_path, whitelist_path,
+};
+pub use disk_radar::{
+    DiskRadarNode, DiskRadarRootOption, DiskRadarScan, find_node_by_path, list_radar_roots,
+    scan_directory,
 };
 pub use history_storage::{DEFAULT_HISTORY_MAX_AGE_SECS, HistoryPersistence};
 pub use hub::{AppHub, ServiceAction};

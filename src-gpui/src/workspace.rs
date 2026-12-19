@@ -95,7 +95,7 @@ impl WorkspaceView {
 
         let processes_view = cx.new(|_| ProcessesView::new(telemetry.clone()));
         let performance_view = cx.new(|_| PerformanceView::new(telemetry.clone()));
-        let apps_view = cx.new(|_| AppsView::new(telemetry.clone()));
+        let apps_view = cx.new(|cx| AppsView::new(telemetry.clone(), window, cx));
         let services_view = cx.new(|_| ServicesView::new(telemetry.clone()));
         let diagnostics_view = cx.new(|_| DiagnosticsView::new(telemetry.clone()));
         let system_info_view = cx.new(|_| SystemInfoView::new(telemetry.clone()));

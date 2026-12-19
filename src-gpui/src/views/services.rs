@@ -1,5 +1,5 @@
 use coolview_app::{AppLanguage, ServiceAction};
-use coolview_core::model::{ServiceScope, StartupEntry, SystemdUnit};
+use coolview_core::model::{BootTimingReport, ServiceScope, StartupEntry, SystemdUnit};
 use coolview_view_logic::format_bytes;
 use gpui_kit::{
     Context, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
@@ -23,6 +23,7 @@ use crate::widgets::macos_chrome::{
 enum ServicesTab {
     SystemdUnits,
     Autostart,
+    BootTime,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -695,6 +696,508 @@ impl ServicesView {
             drawer = drawer.shadow_xs();
         }
         drawer
+    }
+
+    fn format_boot_ms(ms: u64) -> String {
+        if ms >= 60_000 {
+            let mins = ms / 60_000;
+            let secs = (ms % 60_000) as f64 / 1000.0;
+            format!("{mins}m {secs:.1}s")
+        } else if ms >= 1_000 {
+            format!("{:.2}s", ms as f64 / 1000.0)
+        } else {
+            format!("{ms}ms")
+        }
+    }
+
+    fn render_boot_timing_pane(
+        &self,
+        report: Option<&BootTimingReport>,
+        loading: bool,
+        density: UiDensity,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mono_font = mono_font_family();
+        let accent_fill = theme
+            .accent
+            .opacity(if theme.is_dark { 0.16 } else { 0.11 });
+        let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
+
+        let refresh_btn = div()
+            .id("svc-boot-refresh-btn")
+            .h(px(30.0))
+            .px(px(11.0))
+            .rounded(px(SHAPE_SM))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .cursor_pointer()
+            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+            .flex()
+            .flex_row()
+            .items_center()
+            .gap(px(5.5))
+            .text_size(px(12.0))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text_primary)
+            .whitespace_nowrap()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.telemetry.update(cx, |s, cx| s.refresh_boot_timing(cx));
+            }))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .child(IconName::RefreshCw),
+            )
+            .child(if loading {
+                t(lang, "分析中…", "Analyzing…")
+            } else {
+                t(lang, "重新分析", "Analyze")
+            });
+
+        let Some(report) = report else {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .w(px(40.0))
+                        .h(px(40.0))
+                        .rounded(px(SHAPE_MD))
+                        .bg(accent_fill)
+                        .border_1()
+                        .border_color(theme.accent.opacity(0.24))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(18.0))
+                        .text_color(theme.accent)
+                        .child(IconName::Clock),
+                )
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child(if loading {
+                            t(
+                                lang,
+                                "正在读取 systemd-analyze 启动耗时…",
+                                "Reading systemd-analyze boot timing…",
+                            )
+                        } else {
+                            t(
+                                lang,
+                                "点击下方按钮分析本次开机耗时",
+                                "Analyze system boot timing",
+                            )
+                        }),
+                )
+                .child(refresh_btn)
+                .into_any_element();
+        };
+
+        if !report.available {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .text_size(px(13.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child(t(
+                            lang,
+                            "当前环境不支持 systemd-analyze 开机耗时分析",
+                            "systemd-analyze boot timing is unavailable on this host",
+                        )),
+                )
+                .children(report.note.as_ref().map(|n| {
+                    div()
+                        .max_w(px(460.0))
+                        .text_center()
+                        .font_family(mono_font)
+                        .text_size(px(11.5))
+                        .text_color(theme.text_muted)
+                        .child(SharedString::from(n.clone()))
+                }))
+                .child(refresh_btn)
+                .into_any_element();
+        }
+
+        let phases: [(&str, Option<u64>, Hsla); 5] = [
+            (
+                t(lang, "固件 Firmware", "Firmware"),
+                report.firmware_ms,
+                theme.mem_violet,
+            ),
+            (
+                t(lang, "引导 Loader", "Loader"),
+                report.loader_ms,
+                theme.net_cyan,
+            ),
+            (
+                t(lang, "内核 Kernel", "Kernel"),
+                report.kernel_ms,
+                theme.cpu_blue,
+            ),
+            (
+                t(lang, "initrd", "initrd"),
+                report.initrd_ms,
+                theme.disk_amber,
+            ),
+            (
+                t(lang, "用户空间 Userspace", "Userspace"),
+                report.userspace_ms,
+                theme.gpu_emerald,
+            ),
+        ];
+        let phase_sum_ms: u64 = phases.iter().filter_map(|(_, ms, _)| *ms).sum();
+        let total_ms = report.total_ms.unwrap_or(phase_sum_ms).max(1);
+
+        let mut phase_bar = div()
+            .w_full()
+            .h(px(12.0))
+            .rounded(px(SHAPE_XS))
+            .bg(theme.surface_highest)
+            .overflow_hidden()
+            .flex()
+            .flex_row()
+            .gap(px(1.5));
+        let mut phase_legend = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(12.0));
+
+        for (label, ms_opt, color) in phases {
+            if let Some(ms) = ms_opt.filter(|&v| v > 0) {
+                let frac = (ms as f32 / phase_sum_ms.max(1) as f32).clamp(0.02, 1.0);
+                phase_bar = phase_bar.child(
+                    div()
+                        .h_full()
+                        .flex_grow(frac)
+                        .flex_basis(px(0.0))
+                        .min_w(px(3.0))
+                        .rounded(px(2.0))
+                        .bg(color),
+                );
+                phase_legend = phase_legend.child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(5.0))
+                        .child(div().w(px(8.0)).h(px(8.0)).rounded(px(2.5)).bg(color))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(theme.text_secondary)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .font_family(mono_font)
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(Self::format_boot_ms(ms)),
+                        ),
+                );
+            }
+        }
+
+        let mut hero_card = div()
+            .flex_shrink_0()
+            .p(px(density.card_pad()))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(9.0))
+                            .child(Self::render_header_badge(
+                                IconName::Clock,
+                                theme.accent,
+                                accent_fill,
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.5))
+                                    .child(
+                                        div()
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_muted)
+                                            .child(t(
+                                                lang,
+                                                "本次系统开机总耗时",
+                                                "Total Boot Duration",
+                                            )),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(17.0))
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(theme.text_primary)
+                                            .child(Self::format_boot_ms(total_ms)),
+                                    ),
+                            ),
+                    )
+                    .child(refresh_btn),
+            )
+            .child(phase_bar)
+            .child(phase_legend);
+        if !theme.is_dark {
+            hero_card = hero_card.shadow_xs();
+        }
+
+        let max_unit_ms = report
+            .top_units
+            .iter()
+            .map(|u| u.duration_ms)
+            .max()
+            .unwrap_or(1)
+            .max(1);
+
+        let mut rows = div().w_full().flex().flex_col().gap(px(5.0));
+        for (idx, item) in report.top_units.iter().enumerate() {
+            let ratio = (item.duration_ms as f32 / max_unit_ms as f32).clamp(0.02, 1.0);
+            let bar_color = if item.duration_ms >= 3_000 {
+                theme.status_critical
+            } else if item.duration_ms >= 1_000 {
+                theme.disk_amber
+            } else {
+                theme.cpu_blue
+            };
+            let unit_for_logs = item.unit.clone();
+            let unit_for_disable = item.unit.clone();
+            let row_hover = theme.row_hover;
+
+            rows = rows.child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(7.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.bg(row_hover))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .w(px(22.0))
+                            .flex_shrink_0()
+                            .font_family(mono_font)
+                            .text_size(px(10.5))
+                            .text_color(theme.text_muted)
+                            .child(format!("{:02}", idx + 1)),
+                    )
+                    .child(
+                        div()
+                            .w(px(230.0))
+                            .flex_shrink_0()
+                            .min_w_0()
+                            .font_family(mono_font)
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_primary)
+                            .truncate()
+                            .child(SharedString::from(item.unit.clone())),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(60.0))
+                            .h(px(7.0))
+                            .rounded(px(SHAPE_XS))
+                            .bg(theme.surface_highest)
+                            .overflow_hidden()
+                            .flex()
+                            .flex_row()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex_grow(ratio)
+                                    .flex_basis(px(0.0))
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(bar_color),
+                            )
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex_grow((1.0 - ratio).max(0.0))
+                                    .flex_basis(px(0.0)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(66.0))
+                            .flex_shrink_0()
+                            .text_right()
+                            .font_family(mono_font)
+                            .text_size(px(12.0))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(bar_color)
+                            .whitespace_nowrap()
+                            .child(Self::format_boot_ms(item.duration_ms)),
+                    )
+                    .child(
+                        div()
+                            .id(("boot-unit-logs", idx))
+                            .h(px(24.0))
+                            .px(px(7.5))
+                            .rounded(px(SHAPE_XS))
+                            .bg(theme.surface_container)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .cursor_pointer()
+                            .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                            .flex()
+                            .items_center()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text_secondary)
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let name = unit_for_logs.clone();
+                                this.active_tab = ServicesTab::SystemdUnits;
+                                this.selected_log_unit = Some((name.clone(), ServiceScope::System));
+                                this.service_log_text = this
+                                    .telemetry
+                                    .read(cx)
+                                    .hub
+                                    .read_service_logs(&name, ServiceScope::System, 120)
+                                    .unwrap_or_else(|e| format!("Failed to read logs: {e}"));
+                                cx.notify();
+                            }))
+                            .child(t(lang, "日志", "Logs")),
+                    )
+                    .child(
+                        div()
+                            .id(("boot-unit-disable", idx))
+                            .h(px(24.0))
+                            .px(px(7.5))
+                            .rounded(px(SHAPE_XS))
+                            .bg(theme.err_container)
+                            .border_1()
+                            .border_color(theme.danger.opacity(0.24))
+                            .cursor_pointer()
+                            .hover(|s| s.opacity(0.88))
+                            .flex()
+                            .items_center()
+                            .text_size(px(11.0))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.danger)
+                            .whitespace_nowrap()
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let name = unit_for_disable.clone();
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.disable_service(name, ServiceScope::System, cx);
+                                });
+                            }))
+                            .child(t(lang, "禁用自启", "Disable")),
+                    ),
+            );
+        }
+
+        let mut list_card = div()
+            .flex_1()
+            .min_h_0()
+            .p(px(density.card_pad()))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .child(t(
+                                lang,
+                                "启动耗时瀑布排行 (systemd-analyze blame)",
+                                "Boot Waterfall Ranking (systemd-analyze blame)",
+                            )),
+                    )
+                    .child(
+                        div()
+                            .font_family(mono_font)
+                            .text_size(px(11.0))
+                            .text_color(theme.text_muted)
+                            .child(format!("Top {}", report.top_units.len())),
+                    ),
+            )
+            .child(
+                div()
+                    .id("svc-boot-waterfall-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(rows),
+            );
+        if !theme.is_dark {
+            list_card = list_card.shadow_xs();
+        }
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(hero_card)
+            .child(list_card)
+            .into_any_element()
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1805,6 +2308,8 @@ impl Render for ServicesView {
             .count();
         let total_startups = state.startup_cache.len();
         let enabled_startups = state.startup_cache.iter().filter(|e| e.enabled).count();
+        let boot_timing_report = state.boot_timing_cache.clone();
+        let boot_timing_loading = state.boot_timing_loading;
 
         let failed_units: Vec<String> = state
             .services_cache
@@ -1926,6 +2431,37 @@ impl Render for ServicesView {
                             cx.notify();
                         })),
                     )
+                    .child(
+                        sidebar_nav_row(
+                            "svc-nav-boot-time",
+                            IconName::Clock,
+                            t(lang, "启动耗时", "Boot Time"),
+                            boot_timing_report
+                                .as_ref()
+                                .and_then(|r| r.total_ms)
+                                .map(|ms| {
+                                    (
+                                        Self::format_boot_ms(ms),
+                                        theme.accent,
+                                        theme.accent.opacity(if theme.is_dark {
+                                            0.16
+                                        } else {
+                                            0.11
+                                        }),
+                                    )
+                                }),
+                            active_tab == ServicesTab::BootTime,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.active_tab = ServicesTab::BootTime;
+                            let needs_load = this.telemetry.read(cx).boot_timing_cache.is_none();
+                            if needs_load {
+                                this.telemetry.update(cx, |s, cx| s.refresh_boot_timing(cx));
+                            }
+                            cx.notify();
+                        })),
+                    )
                     .child(div().h(px(6.0)))
                     .child(sidebar_section_title(
                         t(lang, "单元状态筛选", "Unit Filter"),
@@ -2030,8 +2566,17 @@ impl Render for ServicesView {
                         filtered_startups.len()
                     ),
                 ),
+                (
+                    ServicesTab::BootTime,
+                    IconName::Clock,
+                    t(lang, "启动耗时", "Boot Time").to_string(),
+                ),
             ];
-            let tab_ids = [ServicesTab::SystemdUnits, ServicesTab::Autostart];
+            let tab_ids = [
+                ServicesTab::SystemdUnits,
+                ServicesTab::Autostart,
+                ServicesTab::BootTime,
+            ];
             let selected_tab_idx = tab_ids
                 .iter()
                 .position(|&tab| tab == active_tab)
@@ -2051,6 +2596,11 @@ impl Render for ServicesView {
                     if let Some(&tab) = tab_ids.get(*ix) {
                         let _ = weak_tab.update(cx, |this, cx| {
                             this.active_tab = tab;
+                            if tab == ServicesTab::BootTime
+                                && this.telemetry.read(cx).boot_timing_cache.is_none()
+                            {
+                                this.telemetry.update(cx, |s, cx| s.refresh_boot_timing(cx));
+                            }
                             cx.notify();
                         });
                     }
@@ -2140,6 +2690,20 @@ impl Render for ServicesView {
                         failed_units,
                         show_sidebar,
                         show_sidebar,
+                        density,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+            ServicesTab::BootTime => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_boot_timing_pane(
+                        boot_timing_report.as_ref(),
+                        boot_timing_loading,
                         density,
                         lang,
                         &theme,

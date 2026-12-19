@@ -1,24 +1,31 @@
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use coolview_app::{
     ActivePage, AppHub, AppLanguage, ChartRefreshMode, CleanupRuleScan, CleanupRunSummary,
-    InstalledApp, ServiceAction, UninstallResult, UpdateChannel, UpdateStatus, run_cleanup_rules,
-    scan_all_rules, toggle_whitelist_entry,
+    DiskRadarScan, InstalledApp, ServiceAction, UninstallResult, UpdateChannel, UpdateStatus,
+    run_cleanup_rules, scan_all_rules, scan_directory, toggle_whitelist_entry,
 };
 use coolview_core::model::{
-    FileLockMatch, HistoryPoint, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
-    ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
+    BootTimingReport, FileLockMatch, HistoryPoint, IoPriorityClass, NetworkSocketEntry,
+    ProcessIdentity, ProcessMemoryDetail, ProcessSignal, ServiceScope, StartupEntry,
+    SystemSnapshot, SystemdUnit,
 };
 use coolview_market::{
     CancelHandle, EnvItemStatus, HostCapabilities, InstallMethod, LogChunk, ManagedAppRecord,
-    MarketApp, MarketCategory, MarketOrigin, MarketTask, TaskKind, TaskPhase, augmented_user_path,
-    binary_in_path, clear_completed_task_history, curated_catalog, detect_host_capabilities,
-    load_managed_apps, load_task_history, parse_github_repo_input, preview_install_command,
-    probe_all_environments, resolve_github_latest_release, run_env_setup_streaming,
-    run_market_install_streaming, save_task_history, search_flathub, search_github_apps,
+    MarketApp, MarketCategory, MarketOrigin, MarketTask, TaskKind, TaskPhase,
+    ThirdPartySoftwareItem, ThirdPartyUpdateReport, TrackedAppRecord, TrackedTargetKind,
+    add_manual_tracked_repo, augmented_user_path, binary_in_path, bind_repo_to_item,
+    clear_completed_task_history, curated_catalog, detect_host_capabilities, load_managed_apps,
+    load_task_history, parse_github_repo_input, preview_install_command, probe_all_environments,
+    remove_tracked_app, resolve_github_latest_release, run_batch_third_party_updates_streaming,
+    run_env_setup_streaming, run_market_install_streaming, run_third_party_update_streaming,
+    save_task_history, scan_and_check_third_party_updates, search_flathub, search_github_apps,
     strip_ansi_codes,
 };
 use coolview_view_logic::MetricKind;
@@ -51,6 +58,8 @@ pub struct TelemetryState {
 
     pub services_cache: Vec<SystemdUnit>,
     pub startup_cache: Vec<StartupEntry>,
+    pub boot_timing_cache: Option<BootTimingReport>,
+    pub boot_timing_loading: bool,
     pub sockets_cache: Vec<NetworkSocketEntry>,
     pub file_locks_cache: Vec<FileLockMatch>,
     pub apps_cache: Vec<InstalledApp>,
@@ -62,6 +71,12 @@ pub struct TelemetryState {
     pub cleaner_scanning: bool,
     pub cleaner_running: bool,
     pub cleaner_last_summary: Option<CleanupRunSummary>,
+
+    // Disk Space Radar state
+    pub disk_radar_scan: Option<DiskRadarScan>,
+    pub disk_radar_scanning: bool,
+    pub disk_radar_root: PathBuf,
+    disk_radar_cancel: Option<Arc<AtomicBool>>,
 
     // Lazy App Center & Environment Manager state (zero work until ActivePage::Apps is opened)
     pub market_caps: Option<HostCapabilities>,
@@ -80,6 +95,12 @@ pub struct TelemetryState {
     market_cancels: HashMap<u64, CancelHandle>,
     market_task_last_was_cr: HashMap<u64, bool>,
     next_market_task_id: u64,
+
+    // Third-party / GitHub software tracking & updates state
+    pub third_party_report: Option<ThirdPartyUpdateReport>,
+    pub third_party_scanning: bool,
+    pub third_party_include_toolchains: bool,
+    pub third_party_error: Option<String>,
 
     pub update_status: UpdateStatus,
     pub status_message: Option<String>,
@@ -117,6 +138,8 @@ impl TelemetryState {
             per_process_history,
             services_cache: Vec::new(),
             startup_cache: Vec::new(),
+            boot_timing_cache: None,
+            boot_timing_loading: false,
             sockets_cache: Vec::new(),
             file_locks_cache: Vec::new(),
             apps_cache: Vec::new(),
@@ -126,6 +149,10 @@ impl TelemetryState {
             cleaner_scanning: false,
             cleaner_running: false,
             cleaner_last_summary: None,
+            disk_radar_scan: None,
+            disk_radar_scanning: false,
+            disk_radar_root: dirs::home_dir().unwrap_or_else(|| PathBuf::from("/")),
+            disk_radar_cancel: None,
             market_caps: None,
             market_catalog: Vec::new(),
             market_flathub_results: Vec::new(),
@@ -142,6 +169,10 @@ impl TelemetryState {
             market_cancels: HashMap::new(),
             market_task_last_was_cr: HashMap::new(),
             next_market_task_id: 1,
+            third_party_report: None,
+            third_party_scanning: false,
+            third_party_include_toolchains: false,
+            third_party_error: None,
             update_status: initial_update_status,
             status_message: None,
         };
@@ -848,6 +879,375 @@ impl TelemetryState {
         }
     }
 
+    pub fn scan_third_party_updates_async(&mut self, force_refresh: bool, cx: &mut Context<Self>) {
+        if self.third_party_scanning {
+            return;
+        }
+        self.third_party_scanning = true;
+        self.third_party_error = None;
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let token = self.hub.settings().github_token.clone();
+        let include_toolchains = self.third_party_include_toolchains;
+        cx.notify();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let report = cx
+                .background_executor()
+                .spawn(async move {
+                    scan_and_check_third_party_updates(
+                        &caps,
+                        token.as_deref(),
+                        include_toolchains,
+                        force_refresh,
+                    )
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.third_party_scanning = false;
+                state.third_party_report = Some(report);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn set_third_party_include_toolchains(&mut self, include: bool, cx: &mut Context<Self>) {
+        if self.third_party_include_toolchains == include {
+            return;
+        }
+        self.third_party_include_toolchains = include;
+        cx.notify();
+        self.scan_third_party_updates_async(false, cx);
+    }
+
+    pub fn add_tracked_github_repo(
+        &mut self,
+        repo_input: String,
+        local_path: Option<PathBuf>,
+        target_kind: Option<TrackedTargetKind>,
+        cx: &mut Context<Self>,
+    ) -> Result<TrackedAppRecord, String> {
+        let record = add_manual_tracked_repo(&repo_input, local_path, target_kind)?;
+        self.third_party_error = None;
+        cx.notify();
+        self.scan_third_party_updates_async(false, cx);
+        Ok(record)
+    }
+
+    pub fn bind_repo_to_third_party_item(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        repo_input: String,
+        cx: &mut Context<Self>,
+    ) -> Result<TrackedAppRecord, String> {
+        let record = bind_repo_to_item(&item, &repo_input)?;
+        self.third_party_error = None;
+        cx.notify();
+        self.scan_third_party_updates_async(false, cx);
+        Ok(record)
+    }
+
+    pub fn remove_tracked_third_party_app(
+        &mut self,
+        id: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        remove_tracked_app(&id)?;
+        self.third_party_error = None;
+        cx.notify();
+        self.scan_third_party_updates_async(false, cx);
+        Ok(())
+    }
+
+    pub fn start_third_party_update(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        cx: &mut Context<Self>,
+    ) {
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let task_id = self.next_market_task_id;
+        self.next_market_task_id += 1;
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let cancel = CancelHandle::new();
+        self.market_cancels.insert(task_id, cancel.clone());
+        self.market_task_last_was_cr.insert(task_id, false);
+
+        let command_preview = item
+            .github_repo
+            .clone()
+            .or_else(|| item.package_name.clone())
+            .unwrap_or_else(|| item.source.badge(false).to_string());
+        let title = if let Some(latest) = &item.latest_version {
+            format!("{} → {}", item.name, latest)
+        } else {
+            item.name.clone()
+        };
+
+        self.market_tasks.insert(
+            0,
+            MarketTask {
+                task_id,
+                title,
+                kind: TaskKind::ThirdPartyUpdate,
+                command_preview,
+                phase: TaskPhase::Running,
+                log_lines: vec![format!("▶ Starting third-party update for {}...", item.name)],
+                started_at_unix: now,
+                finished_at_unix: None,
+            },
+        );
+        cx.notify();
+
+        let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let this_for_logs = this.clone();
+            let log_forwarder = cx.spawn(async move |cx| {
+                while let Some(line) = log_rx.recv().await {
+                    let updated = this_for_logs.update(cx, |state, cx| {
+                        let last_was_cr = state
+                            .market_task_last_was_cr
+                            .entry(task_id)
+                            .or_insert(false);
+                        if let Some(task) = state
+                            .market_tasks
+                            .iter_mut()
+                            .find(|t| t.task_id == task_id)
+                        {
+                            Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
+                        }
+                        cx.notify();
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+            });
+
+            let cancel_for_bg = cancel.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = run_third_party_update_streaming(
+                        &item,
+                        &caps,
+                        &cancel_for_bg,
+                        |line| {
+                            let _ = log_tx.send(line);
+                        },
+                    );
+                    drop(log_tx);
+                    res
+                })
+                .await;
+
+            log_forwarder.await;
+
+            let end_ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let _ = this.update(cx, |state, cx| {
+                state.market_cancels.remove(&task_id);
+                state.market_task_last_was_cr.remove(&task_id);
+                let succeeded = result.is_ok();
+                if let Some(task) = state
+                    .market_tasks
+                    .iter_mut()
+                    .find(|t| t.task_id == task_id)
+                {
+                    task.finished_at_unix = Some(end_ts);
+                    match result {
+                        Ok(summary) => {
+                            task.phase = TaskPhase::Succeeded;
+                            task.log_lines.push(format!("✓ {summary}"));
+                        }
+                        Err(err) if cancel.is_cancelled() => {
+                            task.phase = TaskPhase::Cancelled;
+                            task.log_lines.push(format!("⏹ {err}"));
+                        }
+                        Err(err) => {
+                            task.phase = TaskPhase::Failed;
+                            task.log_lines.push(format!("✗ {err}"));
+                        }
+                    }
+                }
+                save_task_history(&state.market_tasks);
+                if succeeded {
+                    state.market_managed_apps = load_managed_apps();
+                    state.scan_third_party_updates_async(false, cx);
+                    state.refresh_apps_async(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn start_batch_third_party_updates(
+        &mut self,
+        items: Vec<ThirdPartySoftwareItem>,
+        cx: &mut Context<Self>,
+    ) {
+        if items.is_empty() {
+            return;
+        }
+        if items.len() == 1 {
+            let single = items.into_iter().next().expect("non-empty");
+            self.start_third_party_update(single, cx);
+            return;
+        }
+
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let task_id = self.next_market_task_id;
+        self.next_market_task_id += 1;
+
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+
+        let cancel = CancelHandle::new();
+        self.market_cancels.insert(task_id, cancel.clone());
+        self.market_task_last_was_cr.insert(task_id, false);
+
+        let count = items.len();
+        let preview = items
+            .iter()
+            .map(|i| i.name.as_str())
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.market_tasks.insert(
+            0,
+            MarketTask {
+                task_id,
+                title: format!("Batch Update ({count} apps)"),
+                kind: TaskKind::ThirdPartyUpdate,
+                command_preview: preview,
+                phase: TaskPhase::Running,
+                log_lines: vec![format!("▶ Starting batch update for {count} apps...")],
+                started_at_unix: now,
+                finished_at_unix: None,
+            },
+        );
+        cx.notify();
+
+        let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let this_for_logs = this.clone();
+            let log_forwarder = cx.spawn(async move |cx| {
+                while let Some(line) = log_rx.recv().await {
+                    let updated = this_for_logs.update(cx, |state, cx| {
+                        let last_was_cr = state
+                            .market_task_last_was_cr
+                            .entry(task_id)
+                            .or_insert(false);
+                        if let Some(task) = state
+                            .market_tasks
+                            .iter_mut()
+                            .find(|t| t.task_id == task_id)
+                        {
+                            Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
+                        }
+                        cx.notify();
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+            });
+
+            let cancel_for_bg = cancel.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = run_batch_third_party_updates_streaming(
+                        &items,
+                        &caps,
+                        &cancel_for_bg,
+                        |line| {
+                            let _ = log_tx.send(line);
+                        },
+                    );
+                    drop(log_tx);
+                    res
+                })
+                .await;
+
+            log_forwarder.await;
+
+            let end_ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let _ = this.update(cx, |state, cx| {
+                state.market_cancels.remove(&task_id);
+                state.market_task_last_was_cr.remove(&task_id);
+                if let Some(task) = state
+                    .market_tasks
+                    .iter_mut()
+                    .find(|t| t.task_id == task_id)
+                {
+                    task.finished_at_unix = Some(end_ts);
+                    match result {
+                        Ok(summary) => {
+                            task.phase = TaskPhase::Succeeded;
+                            task.log_lines.push(format!("✓ {summary}"));
+                        }
+                        Err(err) if cancel.is_cancelled() => {
+                            task.phase = TaskPhase::Cancelled;
+                            task.log_lines.push(format!("⏹ {err}"));
+                        }
+                        Err(err) => {
+                            task.phase = TaskPhase::Failed;
+                            task.log_lines.push(format!("✗ {err}"));
+                        }
+                    }
+                }
+                save_task_history(&state.market_tasks);
+                state.market_managed_apps = load_managed_apps();
+                state.scan_third_party_updates_async(false, cx);
+                state.refresh_apps_async(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn open_external_url(&mut self, url: String, cx: &mut Context<Self>) {
+        let trimmed = url.trim().to_string();
+        if (!trimmed.starts_with("https://") && !trimmed.starts_with("http://"))
+            || trimmed.chars().any(|c| c.is_control() || c.is_whitespace())
+        {
+            return;
+        }
+        cx.background_executor()
+            .spawn(async move {
+                #[cfg(target_os = "macos")]
+                let _ = std::process::Command::new("open").arg(&trimmed).spawn();
+                #[cfg(not(target_os = "macos"))]
+                let _ = std::process::Command::new("xdg-open").arg(&trimmed).spawn();
+            })
+            .detach();
+    }
+
     pub fn toggle_freeze(&mut self, cx: &mut Context<Self>) {
         self.is_frozen = !self.is_frozen;
         cx.notify();
@@ -1237,6 +1637,165 @@ impl TelemetryState {
             });
         })
         .detach();
+    }
+
+    // -----------------------------------------------------------------------
+    // Process Scheduling Control (renice + ionice)
+    // -----------------------------------------------------------------------
+
+    /// Apply CPU nice value and optional I/O priority class/level asynchronously.
+    pub fn set_process_scheduling(
+        &mut self,
+        id: ProcessIdentity,
+        nice: i32,
+        io_class: IoPriorityClass,
+        io_level: u8,
+        preset_label: String,
+        cx: &mut Context<Self>,
+    ) {
+        let hub = self.hub.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let (nice_res, io_res) = cx
+                .background_executor()
+                .spawn(async move {
+                    let nr = hub.set_nice(id, nice);
+                    let ir = hub.set_ionice(id, io_class, io_level);
+                    (nr, ir)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                match (nice_res, io_res) {
+                    (Ok(()), Ok(())) => {
+                        state.status_message =
+                            Some(format!("PID {} → {preset_label} (nice {nice:+})", id.pid));
+                    }
+                    (Ok(()), Err(io_err)) => {
+                        state.status_message = Some(format!(
+                            "PID {} nice {nice:+} ok · ionice skipped: {io_err}",
+                            id.pid
+                        ));
+                    }
+                    (Err(err), _) => {
+                        state.status_message =
+                            Some(format!("PID {} priority update failed: {err}", id.pid));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // -----------------------------------------------------------------------
+    // Boot Time Waterfall (systemd-analyze)
+    // -----------------------------------------------------------------------
+
+    /// Load boot timing report asynchronously on the background executor.
+    pub fn refresh_boot_timing(&mut self, cx: &mut Context<Self>) {
+        if self.boot_timing_loading {
+            return;
+        }
+        self.boot_timing_loading = true;
+        cx.notify();
+
+        let hub = self.hub.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { hub.boot_timing() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.boot_timing_loading = false;
+                match result {
+                    Ok(report) => state.boot_timing_cache = Some(report),
+                    Err(err) => {
+                        state.status_message = Some(format!("Boot timing check failed: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Disable a systemd unit from booting at startup asynchronously.
+    pub fn disable_service(&mut self, unit: String, scope: ServiceScope, cx: &mut Context<Self>) {
+        let hub = self.hub.clone();
+        let unit_for_bg = unit.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { hub.disable_service(&unit_for_bg, scope) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                match result {
+                    Ok(()) => {
+                        state.status_message = Some(format!("Disabled boot unit: {unit}"));
+                        state.refresh_services();
+                    }
+                    Err(err) => {
+                        state.status_message = Some(format!("Disable {unit} failed: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    // -----------------------------------------------------------------------
+    // Disk Space Radar (async cancellable scanner)
+    // -----------------------------------------------------------------------
+
+    /// Start a multi-threaded Disk Space Radar scan for `root` in the background.
+    pub fn scan_disk_radar(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if let Some(prev_cancel) = self.disk_radar_cancel.take() {
+            prev_cancel.store(true, Ordering::Relaxed);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.disk_radar_cancel = Some(cancel.clone());
+        self.disk_radar_root = root.clone();
+        self.disk_radar_scanning = true;
+        cx.notify();
+
+        let target = root.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async move { scan_directory(&target, &cancel) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                // Only apply result if this scan is still the active root.
+                if state.disk_radar_root == root {
+                    state.disk_radar_scanning = false;
+                    state.disk_radar_cancel = None;
+                    match result {
+                        Ok(scan) => {
+                            if !scan.cancelled {
+                                state.disk_radar_scan = Some(scan);
+                            }
+                        }
+                        Err(err) => {
+                            state.status_message = Some(format!(
+                                "Disk Radar scan failed ({}): {err}",
+                                root.display()
+                            ));
+                        }
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Cancel any in-progress Disk Space Radar scan.
+    pub fn cancel_disk_radar(&mut self, cx: &mut Context<Self>) {
+        if let Some(cancel) = self.disk_radar_cancel.take() {
+            cancel.store(true, Ordering::Relaxed);
+        }
+        self.disk_radar_scanning = false;
+        cx.notify();
     }
 }
 

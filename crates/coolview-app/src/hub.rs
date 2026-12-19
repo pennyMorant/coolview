@@ -11,8 +11,9 @@ use coolview_core::backend::traits::{
 use coolview_core::error::{CoreError, CoreResult};
 use coolview_core::history::HistoryStore;
 use coolview_core::model::{
-    FileLockMatch, HistoryPoint, HostStaticInfo, NetworkSocketEntry, ProcessIdentity,
-    ProcessMemoryDetail, ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
+    BootTimingReport, FileLockMatch, HistoryPoint, HostStaticInfo, IoPriorityClass,
+    NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail, ProcessSignal, ServiceScope,
+    StartupEntry, SystemSnapshot, SystemdUnit,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -376,6 +377,15 @@ impl AppHub {
         self.process_controller.set_nice(id, nice)
     }
 
+    pub fn set_ionice(
+        &self,
+        id: ProcessIdentity,
+        class: IoPriorityClass,
+        level: u8,
+    ) -> CoreResult<()> {
+        self.process_controller.set_ionice(id, class, level)
+    }
+
     pub fn set_cpu_affinity(&self, id: ProcessIdentity, cores: &[usize]) -> CoreResult<()> {
         self.process_controller.set_cpu_affinity(id, cores)
     }
@@ -388,6 +398,15 @@ impl AppHub {
     pub fn list_services(&self) -> CoreResult<Vec<SystemdUnit>> {
         let guard = self.lock_backend()?;
         guard.list_services()
+    }
+
+    pub fn boot_timing(&self) -> CoreResult<BootTimingReport> {
+        let guard = self.lock_backend()?;
+        guard.boot_timing()
+    }
+
+    pub fn disable_service(&self, unit: &str, scope: ServiceScope) -> CoreResult<()> {
+        self.service_controller.disable_unit(unit, scope)
     }
 
     pub fn list_startup_entries(&self) -> CoreResult<Vec<StartupEntry>> {

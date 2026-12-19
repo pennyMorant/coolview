@@ -4,8 +4,9 @@ use std::time::{Duration, Instant};
 
 use coolview_app::{ActivePage, AppLanguage};
 use coolview_core::model::{
-    HostStaticInfo, NetworkSocketEntry, ProcessEntry, ProcessIdentity, ProcessMemoryDetail,
-    ProcessOrigin, ProcessSignal, ProcessState, SocketProtocol, SystemSnapshot,
+    HostStaticInfo, IoPriorityClass, NetworkSocketEntry, ProcessEntry, ProcessIdentity,
+    ProcessMemoryDetail, ProcessOrigin, ProcessSignal, ProcessState, SocketProtocol,
+    SystemSnapshot,
 };
 use coolview_view_logic::{
     HeatLevel, MetricKind, OrderFreezeState, ProcessQuery, ProcessRowViewModel, ProcessScopeFilter,
@@ -3190,13 +3191,138 @@ impl ProcessesView {
             }
         }
 
+        let current_nice = entry.nice;
+        let sched_presets: [(&str, i32, IoPriorityClass, u8, bool); 4] = [
+            (
+                t(lang, "高优先 (-5)", "High (-5)"),
+                -5,
+                IoPriorityClass::BestEffort,
+                2,
+                current_nice <= -3,
+            ),
+            (
+                t(lang, "标准 (0)", "Normal (0)"),
+                0,
+                IoPriorityClass::BestEffort,
+                4,
+                (-2..=4).contains(&current_nice),
+            ),
+            (
+                t(lang, "后台 (+10)", "Bg (+10)"),
+                10,
+                IoPriorityClass::BestEffort,
+                6,
+                (5..=14).contains(&current_nice),
+            ),
+            (
+                t(lang, "空闲 (+19/Idle)", "Idle (+19)"),
+                19,
+                IoPriorityClass::Idle,
+                0,
+                current_nice >= 15,
+            ),
+        ];
+
+        let mut sched_row = div()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0));
+
+        for (idx, (label, nice_val, io_class, io_level, is_active)) in
+            sched_presets.into_iter().enumerate()
+        {
+            let preset_name = label.to_string();
+            let active_bg = theme
+                .accent
+                .opacity(if theme.is_dark { 0.18 } else { 0.12 });
+            let active_border = theme.accent.opacity(0.36);
+            sched_row = sched_row.child(
+                div()
+                    .id(("xray-sched-preset", idx))
+                    .h(px(25.0))
+                    .px(px(8.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(if is_active {
+                        active_bg
+                    } else {
+                        theme.surface_container
+                    })
+                    .border_1()
+                    .border_color(if is_active {
+                        active_border
+                    } else {
+                        theme.border_subtle
+                    })
+                    .cursor_pointer()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .font_family(mono_font_family())
+                    .text_size(px(11.0))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.text_secondary
+                    })
+                    .whitespace_nowrap()
+                    .hover(move |s| {
+                        if is_active {
+                            s.opacity(0.92)
+                        } else {
+                            s.bg(btn_hover_bg).border_color(btn_hover_border)
+                        }
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let lbl = preset_name.clone();
+                        this.telemetry.update(cx, |s, cx| {
+                            s.set_process_scheduling(id, nice_val, io_class, io_level, lbl, cx);
+                        });
+                    }))
+                    .child(label),
+            );
+        }
+
         let affinity_card = xray_card(density.card_pad())
-            .child(Self::section_header_label(
-                IconName::Cpu,
-                t(lang, "CPU 亲和度与控制", "Affinity & Control"),
-                theme.text_muted,
-            ))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .child(Self::section_header_label(
+                        IconName::Cpu,
+                        t(lang, "调度优先级与亲和度", "Scheduling & Affinity"),
+                        theme.text_muted,
+                    ))
+                    .child(
+                        div()
+                            .h(px(19.0))
+                            .px(px(6.5))
+                            .rounded(px(SHAPE_XS))
+                            .bg(theme.surface_high)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .flex()
+                            .items_center()
+                            .font_family(mono_font_family())
+                            .text_size(px(10.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_secondary)
+                            .child(format!("Nice {current_nice:+}")),
+                    ),
+            )
             .child(div().h(px(1.0)).w_full().bg(theme.border_subtle))
+            .child(sched_row)
             .child(control_pills);
 
         // 5. Cgroup v2 Slice, Cmdline, CWD & Environment (Deep X-Ray)
@@ -4248,11 +4374,12 @@ impl ProcessesView {
                     }))
                     .child(t(lang, "恢复运行 (SIGCONT)", "Resume Process (SIGCONT)")),
             )
+            .child(div().h(px(1.0)).my(px(2.0)).bg(theme.outline_variant))
             .child(
                 div()
-                    .id("ctx-renice")
+                    .id("ctx-sched-high")
                     .px(px(10.0))
-                    .py(px(7.0))
+                    .py(px(6.5))
                     .rounded(px(SHAPE_SM))
                     .cursor_pointer()
                     .text_size(px(12.0))
@@ -4260,14 +4387,100 @@ impl ProcessesView {
                     .hover(move |s| s.bg(hover_bg))
                     .on_click(cx.listener(move |this, _ev, _window, cx| {
                         this.telemetry.update(cx, |s, cx| {
-                            s.set_process_nice(id, 10, cx);
+                            s.set_process_scheduling(
+                                id,
+                                -5,
+                                IoPriorityClass::BestEffort,
+                                2,
+                                "High".into(),
+                                cx,
+                            );
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "提高优先级 (Nice -5)", "High Priority (Nice -5)")),
+            )
+            .child(
+                div()
+                    .id("ctx-sched-normal")
+                    .px(px(10.0))
+                    .py(px(6.5))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.set_process_scheduling(
+                                id,
+                                0,
+                                IoPriorityClass::BestEffort,
+                                4,
+                                "Normal".into(),
+                                cx,
+                            );
                         });
                         this.close_context_menu(cx);
                     }))
                     .child(t(
                         lang,
-                        "降低优先级 (Nice +10)",
-                        "Lower Priority (Nice +10)",
+                        "恢复标准优先级 (Nice 0)",
+                        "Normal Priority (Nice 0)",
+                    )),
+            )
+            .child(
+                div()
+                    .id("ctx-renice")
+                    .px(px(10.0))
+                    .py(px(6.5))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.set_process_scheduling(
+                                id,
+                                10,
+                                IoPriorityClass::BestEffort,
+                                6,
+                                "Background".into(),
+                                cx,
+                            );
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(lang, "后台降权 (Nice +10)", "Background (Nice +10)")),
+            )
+            .child(
+                div()
+                    .id("ctx-sched-idle")
+                    .px(px(10.0))
+                    .py(px(6.5))
+                    .rounded(px(SHAPE_SM))
+                    .cursor_pointer()
+                    .text_size(px(12.0))
+                    .text_color(theme.text_primary)
+                    .hover(move |s| s.bg(hover_bg))
+                    .on_click(cx.listener(move |this, _ev, _window, cx| {
+                        this.telemetry.update(cx, |s, cx| {
+                            s.set_process_scheduling(
+                                id,
+                                19,
+                                IoPriorityClass::Idle,
+                                0,
+                                "Idle I/O".into(),
+                                cx,
+                            );
+                        });
+                        this.close_context_menu(cx);
+                    }))
+                    .child(t(
+                        lang,
+                        "极低 / 空闲 I/O (Nice +19)",
+                        "Idle Priority (+19 / Idle I/O)",
                     )),
             );
 

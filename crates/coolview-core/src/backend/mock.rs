@@ -6,11 +6,12 @@ use crate::{
     backend::traits::{ProcessController, SampleMask, ServiceController, SystemBackend},
     error::{CoreError, CoreResult},
     model::{
-        BatteryInfo, CpuCoreMetric, CpuSnapshot, DiskSnapshot, FileLockMatch, GpuSnapshot,
-        HostStaticInfo, MemoryDimmInfo, MemorySnapshot, NetworkSnapshot, NetworkSocketEntry,
-        ProcessEntry, ProcessIdentity, ProcessMemoryDetail, ProcessOrigin, ProcessSignal,
-        ProcessState, PsiMetrics, SensorKind, SensorReading, ServiceScope, SocketProtocol,
-        StartupEntry, SystemSnapshot, SystemdUnit, ZramInfo,
+        BatteryInfo, BootTimingReport, BootUnitTiming, CpuCoreMetric, CpuSnapshot, DiskSnapshot,
+        FileLockMatch, GpuSnapshot, HostStaticInfo, IoPriorityClass, MemoryDimmInfo,
+        MemorySnapshot, NetworkSnapshot, NetworkSocketEntry, ProcessEntry, ProcessIdentity,
+        ProcessMemoryDetail, ProcessOrigin, ProcessSignal, ProcessState, PsiMetrics, SensorKind,
+        SensorReading, ServiceScope, SocketProtocol, StartupEntry, SystemSnapshot, SystemdUnit,
+        ZramInfo,
     },
 };
 
@@ -733,6 +734,61 @@ impl SystemBackend for MockBackend {
 
         Ok(matches)
     }
+
+    fn boot_timing(&self) -> CoreResult<BootTimingReport> {
+        Ok(BootTimingReport {
+            available: true,
+            firmware_ms: Some(4_200),
+            loader_ms: Some(1_100),
+            kernel_ms: Some(1_800),
+            initrd_ms: Some(1_400),
+            userspace_ms: Some(5_600),
+            total_ms: Some(14_100),
+            top_units: vec![
+                BootUnitTiming {
+                    unit: "NetworkManager-wait-online.service".into(),
+                    duration_ms: 3_420,
+                },
+                BootUnitTiming {
+                    unit: "docker.service".into(),
+                    duration_ms: 1_680,
+                },
+                BootUnitTiming {
+                    unit: "plymouth-quit-wait.service".into(),
+                    duration_ms: 1_240,
+                },
+                BootUnitTiming {
+                    unit: "systemd-udev-settle.service".into(),
+                    duration_ms: 960,
+                },
+                BootUnitTiming {
+                    unit: "fwupd.service".into(),
+                    duration_ms: 740,
+                },
+                BootUnitTiming {
+                    unit: "postgresql.service".into(),
+                    duration_ms: 610,
+                },
+                BootUnitTiming {
+                    unit: "ModemManager.service".into(),
+                    duration_ms: 480,
+                },
+                BootUnitTiming {
+                    unit: "udisks2.service".into(),
+                    duration_ms: 350,
+                },
+                BootUnitTiming {
+                    unit: "firewalld.service".into(),
+                    duration_ms: 290,
+                },
+                BootUnitTiming {
+                    unit: "systemd-journal-flush.service".into(),
+                    duration_ms: 210,
+                },
+            ],
+            note: None,
+        })
+    }
 }
 
 impl ProcessController for MockProcessController {
@@ -782,6 +838,15 @@ impl ProcessController for MockProcessController {
         proc.nice = nice.clamp(-20, 19);
         Ok(())
     }
+
+    fn set_ionice(
+        &self,
+        _id: ProcessIdentity,
+        _class: IoPriorityClass,
+        _level: u8,
+    ) -> CoreResult<()> {
+        Ok(())
+    }
 }
 
 impl ServiceController for MockServiceController {
@@ -827,6 +892,10 @@ impl ServiceController for MockServiceController {
             .ok_or_else(|| CoreError::Backend(format!("unit not found: {unit}")))?;
         svc.active_state = "active".into();
         svc.sub_state = "running".into();
+        Ok(())
+    }
+
+    fn disable_unit(&self, _unit: &str, _scope: ServiceScope) -> CoreResult<()> {
         Ok(())
     }
 

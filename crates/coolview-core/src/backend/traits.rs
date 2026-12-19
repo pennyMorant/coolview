@@ -3,8 +3,9 @@ use std::path::Path;
 use crate::{
     error::{CoreError, CoreResult},
     model::{
-        FileLockMatch, HostStaticInfo, NetworkSocketEntry, ProcessIdentity, ProcessMemoryDetail,
-        ProcessSignal, ServiceScope, StartupEntry, SystemSnapshot, SystemdUnit,
+        BootTimingReport, FileLockMatch, HostStaticInfo, IoPriorityClass, NetworkSocketEntry,
+        ProcessIdentity, ProcessMemoryDetail, ProcessSignal, ServiceScope, StartupEntry,
+        SystemSnapshot, SystemdUnit,
     },
 };
 
@@ -52,6 +53,13 @@ pub trait SystemBackend: Send + Sync {
     fn find_file_locks(&self, _target: &Path) -> CoreResult<Vec<FileLockMatch>> {
         Ok(Vec::new())
     }
+
+    fn boot_timing(&self) -> CoreResult<BootTimingReport> {
+        Ok(BootTimingReport {
+            available: false,
+            ..Default::default()
+        })
+    }
 }
 
 /// Privileged / mutating process controls kept separate from read-only telemetry.
@@ -65,6 +73,17 @@ pub trait ProcessController: Send + Sync {
             "CPU affinity is only supported on Linux".into(),
         ))
     }
+
+    fn set_ionice(
+        &self,
+        _id: ProcessIdentity,
+        _class: IoPriorityClass,
+        _level: u8,
+    ) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "I/O priority is only supported on Linux".into(),
+        ))
+    }
 }
 
 /// Service control port (e.g., systemd D-Bus on Linux).
@@ -72,6 +91,11 @@ pub trait ServiceController: Send + Sync {
     fn start(&self, unit: &str, scope: ServiceScope) -> CoreResult<()>;
     fn stop(&self, unit: &str, scope: ServiceScope) -> CoreResult<()>;
     fn restart(&self, unit: &str, scope: ServiceScope) -> CoreResult<()>;
+    fn disable_unit(&self, _unit: &str, _scope: ServiceScope) -> CoreResult<()> {
+        Err(CoreError::Unsupported(
+            "Disabling systemd units is only supported on Linux".into(),
+        ))
+    }
     fn read_service_logs(
         &self,
         unit: &str,

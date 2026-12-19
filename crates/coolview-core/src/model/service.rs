@@ -26,3 +26,22 @@ pub struct StartupEntry {
     pub enabled: bool,
     pub is_system_wide: bool,
 }
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BootUnitTiming {
+    pub unit: String,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct BootTimingReport {
+    pub available: bool,
+    pub firmware_ms: Option<u64>,
+    pub loader_ms: Option<u64>,
+    pub kernel_ms: Option<u64>,
+    pub initrd_ms: Option<u64>,
+    pub userspace_ms: Option<u64>,
+    pub total_ms: Option<u64>,
+    pub top_units: Vec<BootUnitTiming>,
+    pub note: Option<String>,
+}

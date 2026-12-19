@@ -1,14 +1,18 @@
 use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
-use coolview_app::{AppLanguage, CleanupCategory, CleanupRisk, CleanupRuleScan, CleanupRunSummary};
+use coolview_app::{
+    AppLanguage, CleanupCategory, CleanupRisk, CleanupRuleScan, CleanupRunSummary,
+    DiskRadarRootOption, DiskRadarScan, find_node_by_path, list_radar_roots,
+};
 use coolview_core::model::{FileLockMatch, NetworkSocketEntry, PsiMetrics, SocketProtocol};
 use coolview_view_logic::{format_bytes, format_pct};
 use gpui_kit::{
-    Context, ExternalPaths, FontWeight, Hsla, InteractiveElement, IntoElement, KeyDownEvent,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    ClipboardItem, Context, ExternalPaths, FontWeight, Hsla, InteractiveElement, IntoElement,
+    KeyDownEvent, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
     assets::IconName,
     component::tab::{Tab, TabBar},
-    div, px,
+    div, px, relative,
 };
 
 use crate::i18n::t;
@@ -27,6 +31,7 @@ enum DiagnosticsTab {
     Sockets,
     FileLocks,
     Cleaner,
+    DiskRadar,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +52,7 @@ pub struct DiagnosticsView {
     cleaner_selected: HashSet<String>,
     cleaner_seeded: bool,
     cleaner_expanded_preview: HashSet<String>,
+    radar_focus_path: Option<PathBuf>,
 }
 
 impl DiagnosticsView {
@@ -62,6 +68,7 @@ impl DiagnosticsView {
             cleaner_selected: HashSet::new(),
             cleaner_seeded: false,
             cleaner_expanded_preview: HashSet::new(),
+            radar_focus_path: None,
         }
     }
 
@@ -2727,6 +2734,711 @@ impl DiagnosticsView {
                     .child(list_body),
             )
     }
+    fn activate_disk_radar_tab(&mut self, cx: &mut Context<Self>) {
+        self.active_tab = DiagnosticsTab::DiskRadar;
+        let (needs_scan, root) = {
+            let s = self.telemetry.read(cx);
+            (
+                s.disk_radar_scan.is_none() && !s.disk_radar_scanning,
+                s.disk_radar_root.clone(),
+            )
+        };
+        if needs_scan {
+            self.telemetry
+                .update(cx, |s, cx| s.scan_disk_radar(root, cx));
+        }
+        cx.notify();
+    }
+
+    fn open_in_file_manager(path: &Path) {
+        let target = if path.is_dir() {
+            path
+        } else {
+            path.parent().unwrap_or(path)
+        };
+        #[cfg(target_os = "macos")]
+        let _ = std::process::Command::new("open").arg(target).spawn();
+        #[cfg(not(target_os = "macos"))]
+        let _ = std::process::Command::new("xdg-open").arg(target).spawn();
+    }
+
+    /// Recursive binary-partitioning treemap layout returning normalized `(x, y, w, h)` rects in `[0..1]`.
+    fn layout_treemap_rects(sizes: &[u64]) -> Vec<(f32, f32, f32, f32)> {
+        fn split(
+            items: &[(usize, u64)],
+            x: f32,
+            y: f32,
+            w: f32,
+            h: f32,
+            out: &mut [(f32, f32, f32, f32)],
+        ) {
+            if items.is_empty() || w <= 0.0 || h <= 0.0 {
+                return;
+            }
+            if items.len() == 1 {
+                out[items[0].0] = (x, y, w, h);
+                return;
+            }
+            let total: u64 = items.iter().map(|(_, s)| *s).sum();
+            if total == 0 {
+                return;
+            }
+            let half = total / 2;
+            let mut acc = 0_u64;
+            let mut split_idx = 1;
+            for (i, (_, sz)) in items.iter().enumerate() {
+                acc = acc.saturating_add(*sz);
+                if acc >= half {
+                    split_idx = (i + 1).min(items.len() - 1);
+                    break;
+                }
+            }
+            let left_sum: u64 = items[..split_idx].iter().map(|(_, s)| *s).sum();
+            let ratio = (left_sum as f32 / total as f32).clamp(0.05, 0.95);
+            if w >= h {
+                let lw = w * ratio;
+                split(&items[..split_idx], x, y, lw, h, out);
+                split(&items[split_idx..], x + lw, y, w - lw, h, out);
+            } else {
+                let lh = h * ratio;
+                split(&items[..split_idx], x, y, w, lh, out);
+                split(&items[split_idx..], x, y + lh, w, h - lh, out);
+            }
+        }
+
+        let mut rects = vec![(0.0, 0.0, 0.0, 0.0); sizes.len()];
+        let indexed: Vec<(usize, u64)> = sizes
+            .iter()
+            .copied()
+            .enumerate()
+            .filter(|(_, s)| *s > 0)
+            .collect();
+        split(&indexed, 0.0, 0.0, 1.0, 1.0, &mut rects);
+        rects
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_disk_radar_pane(
+        &self,
+        scan: Option<&DiskRadarScan>,
+        scanning: bool,
+        active_root: &Path,
+        root_options: &[DiskRadarRootOption],
+        density: UiDensity,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let mono_font = mono_font_family();
+        let accent_fill = theme
+            .accent
+            .opacity(if theme.is_dark { 0.16 } else { 0.11 });
+        let hover_bg = theme.surface_high;
+        let hover_border = theme.border_strong;
+
+        let mut root_pills = div()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(5.0));
+        for (idx, opt) in root_options.iter().take(6).enumerate() {
+            let is_active = opt.path == active_root;
+            let path_click = opt.path.clone();
+            root_pills = root_pills.child(
+                div()
+                    .id(("radar-root-opt", idx))
+                    .h(px(26.0))
+                    .px(px(8.5))
+                    .rounded(px(SHAPE_SM))
+                    .bg(if is_active {
+                        accent_fill
+                    } else {
+                        theme.stage_bg
+                    })
+                    .border_1()
+                    .border_color(if is_active {
+                        theme.accent.opacity(0.32)
+                    } else {
+                        theme.border_subtle
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| {
+                        if is_active {
+                            s.opacity(0.92)
+                        } else {
+                            s.bg(hover_bg).border_color(hover_border)
+                        }
+                    })
+                    .flex()
+                    .items_center()
+                    .font_family(mono_font)
+                    .text_size(px(11.0))
+                    .font_weight(if is_active {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if is_active {
+                        theme.accent
+                    } else {
+                        theme.text_secondary
+                    })
+                    .whitespace_nowrap()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let p = path_click.clone();
+                        this.radar_focus_path = None;
+                        this.telemetry.update(cx, |s, cx| s.scan_disk_radar(p, cx));
+                    }))
+                    .child(SharedString::from(opt.label.clone())),
+            );
+        }
+
+        let root_for_action = active_root.to_path_buf();
+        let action_btn = if scanning {
+            div()
+                .id("radar-cancel-btn")
+                .h(px(30.0))
+                .px(px(11.0))
+                .rounded(px(SHAPE_SM))
+                .bg(theme.err_container)
+                .border_1()
+                .border_color(theme.danger.opacity(0.28))
+                .cursor_pointer()
+                .hover(|s| s.opacity(0.88))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.0))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.danger)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.telemetry.update(cx, |s, cx| s.cancel_disk_radar(cx));
+                }))
+                .child(t(lang, "取消扫描", "Cancel"))
+        } else {
+            div()
+                .id("radar-rescan-btn")
+                .h(px(30.0))
+                .px(px(11.0))
+                .rounded(px(SHAPE_SM))
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .cursor_pointer()
+                .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(5.5))
+                .text_size(px(12.0))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let p = root_for_action.clone();
+                    this.radar_focus_path = None;
+                    this.telemetry.update(cx, |s, cx| s.scan_disk_radar(p, cx));
+                }))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(12.5))
+                        .child(IconName::RefreshCw),
+                )
+                .child(t(lang, "重新扫描", "Rescan"))
+        };
+
+        let mut header_card = div()
+            .flex_shrink_0()
+            .p(px(density.card_pad()))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(9.0))
+            .child(
+                div()
+                    .w_full()
+                    .flex()
+                    .flex_row()
+                    .flex_wrap()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(10.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.5))
+                            .child(Self::render_header_badge(
+                                IconName::HardDrive,
+                                theme.accent,
+                                accent_fill,
+                            ))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(1.5))
+                                    .child(
+                                        div()
+                                            .text_size(px(13.0))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text_primary)
+                                            .child(t(lang, "磁盘空间雷达", "Disk Space Radar")),
+                                    )
+                                    .child(
+                                        div()
+                                            .font_family(mono_font)
+                                            .text_size(px(11.0))
+                                            .text_color(theme.text_muted)
+                                            .child(match scan {
+                                                Some(sc) if !scanning => format!(
+                                                    "{} · {} {} · {}ms",
+                                                    format_bytes(sc.root.size_bytes),
+                                                    sc.scanned_files,
+                                                    t(lang, "个文件", "files"),
+                                                    sc.elapsed_ms
+                                                ),
+                                                _ if scanning => t(
+                                                    lang,
+                                                    "正在多线程安全扫描（不跨挂载点 / 不跟踪软链）…",
+                                                    "Scanning in parallel (single-fs, symlink-safe)…",
+                                                )
+                                                .to_string(),
+                                                _ => active_root.display().to_string(),
+                                            }),
+                                    ),
+                            ),
+                    )
+                    .child(action_btn),
+            )
+            .child(root_pills);
+        if !theme.is_dark {
+            header_card = header_card.shadow_xs();
+        }
+
+        let Some(scan) = scan else {
+            return div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .gap(px(12.0))
+                .child(header_card)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_h_0()
+                        .rounded(px(SHAPE_LG))
+                        .bg(theme.surface_container)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .justify_center()
+                        .gap(px(8.0))
+                        .child(
+                            div()
+                                .text_size(px(13.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .child(if scanning {
+                                    t(
+                                        lang,
+                                        "正在扫描目录空间占用…",
+                                        "Scanning directory space usage…",
+                                    )
+                                } else {
+                                    t(
+                                        lang,
+                                        "选择一个目录或挂载点开始空间透视",
+                                        "Pick a root directory to analyze space",
+                                    )
+                                }),
+                        ),
+                )
+                .into_any_element();
+        };
+
+        let focused = self
+            .radar_focus_path
+            .as_deref()
+            .and_then(|p| find_node_by_path(&scan.root, p))
+            .unwrap_or(&scan.root);
+
+        // Breadcrumb trail from scan.root -> focused
+        let mut crumbs: Vec<(String, PathBuf)> =
+            vec![(scan.root.name.clone(), scan.root.path.clone())];
+        if focused.path != scan.root.path
+            && let Ok(rel) = focused.path.strip_prefix(&scan.root.path)
+        {
+            let mut acc = scan.root.path.clone();
+            for comp in rel.components() {
+                acc.push(comp.as_os_str());
+                crumbs.push((comp.as_os_str().to_string_lossy().to_string(), acc.clone()));
+            }
+        }
+
+        let mut breadcrumb_row = div()
+            .flex_shrink_0()
+            .w_full()
+            .flex()
+            .flex_row()
+            .flex_wrap()
+            .items_center()
+            .gap(px(4.0));
+        for (idx, (name, path)) in crumbs.iter().enumerate() {
+            let is_last = idx + 1 == crumbs.len();
+            let target_path = path.clone();
+            if idx > 0 {
+                breadcrumb_row = breadcrumb_row.child(
+                    div()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .child("/"),
+                );
+            }
+            breadcrumb_row = breadcrumb_row.child(
+                div()
+                    .id(("radar-crumb", idx))
+                    .px(px(6.5))
+                    .py(px(2.5))
+                    .rounded(px(SHAPE_XS))
+                    .bg(if is_last { accent_fill } else { theme.stage_bg })
+                    .border_1()
+                    .border_color(if is_last {
+                        theme.accent.opacity(0.28)
+                    } else {
+                        theme.border_subtle
+                    })
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg))
+                    .font_family(mono_font)
+                    .text_size(px(11.0))
+                    .font_weight(if is_last {
+                        FontWeight::SEMIBOLD
+                    } else {
+                        FontWeight::MEDIUM
+                    })
+                    .text_color(if is_last {
+                        theme.accent
+                    } else {
+                        theme.text_secondary
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.radar_focus_path = Some(target_path.clone());
+                        cx.notify();
+                    }))
+                    .child(SharedString::from(name.clone())),
+            );
+        }
+
+        // Interactive Squarified Binary Treemap for top 14 children
+        let treemap_items = &focused.children[..focused.children.len().min(14)];
+        let sizes: Vec<u64> = treemap_items.iter().map(|n| n.size_bytes).collect();
+        let rects = Self::layout_treemap_rects(&sizes);
+        let palette = [
+            theme.cpu_blue,
+            theme.mem_violet,
+            theme.gpu_emerald,
+            theme.disk_amber,
+            theme.net_cyan,
+            theme.status_critical,
+        ];
+        let parent_bytes = focused.size_bytes.max(1);
+
+        let mut treemap_stage = div()
+            .relative()
+            .flex_shrink_0()
+            .w_full()
+            .h(px(184.0))
+            .rounded(px(SHAPE_MD))
+            .bg(theme.stage_bg)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .overflow_hidden();
+
+        for (idx, (node, &(rx, ry, rw, rh))) in treemap_items.iter().zip(rects.iter()).enumerate() {
+            if rw <= 0.004 || rh <= 0.004 {
+                continue;
+            }
+            let base_color = palette[idx % palette.len()];
+            let tile_bg = base_color.opacity(if theme.is_dark { 0.24 } else { 0.16 });
+            let tile_hover = base_color.opacity(if theme.is_dark { 0.36 } else { 0.26 });
+            let tile_border = base_color.opacity(if theme.is_dark { 0.50 } else { 0.38 });
+            let pct = (node.size_bytes as f32 / parent_bytes as f32) * 100.0;
+            let show_label = rw >= 0.09 && rh >= 0.16;
+            let show_size = rw >= 0.11 && rh >= 0.28;
+            let can_drill = node.is_dir && !node.path.as_os_str().is_empty();
+            let drill_path = node.path.clone();
+
+            let mut tile = div()
+                .id(("radar-treemap-tile", idx))
+                .absolute()
+                .left(relative(rx))
+                .top(relative(ry))
+                .w(relative(rw))
+                .h(relative(rh))
+                .p(px(2.0))
+                .child(
+                    div()
+                        .size_full()
+                        .px(px(6.0))
+                        .py(px(4.0))
+                        .rounded(px(SHAPE_XS))
+                        .bg(tile_bg)
+                        .border_1()
+                        .border_color(tile_border)
+                        .hover(move |s| s.bg(tile_hover))
+                        .overflow_hidden()
+                        .flex()
+                        .flex_col()
+                        .justify_between()
+                        .children(show_label.then(|| {
+                            div()
+                                .w_full()
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_primary)
+                                .truncate()
+                                .child(SharedString::from(node.name.clone()))
+                        }))
+                        .children(show_size.then(|| {
+                            div()
+                                .w_full()
+                                .font_family(mono_font)
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(base_color)
+                                .truncate()
+                                .child(format!(
+                                    "{} · {}",
+                                    format_bytes(node.size_bytes),
+                                    format_pct(pct)
+                                ))
+                        })),
+                );
+            if can_drill {
+                tile = tile
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.radar_focus_path = Some(drill_path.clone());
+                        cx.notify();
+                    }));
+            }
+            treemap_stage = treemap_stage.child(tile);
+        }
+
+        // Top Children List
+        let mut child_rows = div().w_full().flex().flex_col().gap(px(5.0));
+        for (idx, node) in focused.children.iter().enumerate() {
+            let ratio = (node.size_bytes as f32 / parent_bytes as f32).clamp(0.01, 1.0);
+            let pct = ratio * 100.0;
+            let bar_color = palette[idx % palette.len()];
+            let can_drill = node.is_dir && !node.path.as_os_str().is_empty();
+            let has_path = !node.path.as_os_str().is_empty();
+            let drill_path = node.path.clone();
+            let open_path = node.path.clone();
+            let copy_path = node.path.display().to_string();
+            let row_hover = theme.row_hover;
+
+            let mut name_block = div()
+                .id(("radar-row-name", idx))
+                .w(px(230.0))
+                .flex_shrink_0()
+                .min_w_0()
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.5))
+                .child(
+                    div()
+                        .flex_shrink_0()
+                        .text_size(px(13.0))
+                        .text_color(if node.is_dir {
+                            bar_color
+                        } else {
+                            theme.text_muted
+                        })
+                        .child(if node.is_dir {
+                            IconName::FolderOpen
+                        } else {
+                            IconName::Box
+                        }),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(mono_font)
+                        .text_size(px(12.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(theme.text_primary)
+                        .truncate()
+                        .child(SharedString::from(node.name.clone())),
+                );
+            if can_drill {
+                name_block =
+                    name_block
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.radar_focus_path = Some(drill_path.clone());
+                            cx.notify();
+                        }));
+            }
+
+            child_rows = child_rows.child(
+                div()
+                    .w_full()
+                    .px(px(10.0))
+                    .py(px(6.5))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.stage_bg)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .hover(move |s| s.bg(row_hover))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(name_block)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(60.0))
+                            .h(px(7.0))
+                            .rounded(px(SHAPE_XS))
+                            .bg(theme.surface_highest)
+                            .overflow_hidden()
+                            .flex()
+                            .flex_row()
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex_grow(ratio)
+                                    .flex_basis(px(0.0))
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(bar_color),
+                            )
+                            .child(
+                                div()
+                                    .h_full()
+                                    .flex_grow((1.0 - ratio).max(0.0))
+                                    .flex_basis(px(0.0)),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .w(px(116.0))
+                            .flex_shrink_0()
+                            .text_right()
+                            .font_family(mono_font)
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(theme.text_primary)
+                            .whitespace_nowrap()
+                            .child(format!(
+                                "{} ({})",
+                                format_bytes(node.size_bytes),
+                                format_pct(pct)
+                            )),
+                    )
+                    .children(has_path.then(|| {
+                        div()
+                            .flex_shrink_0()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(4.5))
+                            .child(
+                                div()
+                                    .id(("radar-open-btn", idx))
+                                    .h(px(23.0))
+                                    .px(px(7.0))
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(theme.surface_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_secondary)
+                                    .on_click(move |_, _, _| {
+                                        Self::open_in_file_manager(&open_path);
+                                    })
+                                    .child(t(lang, "打开", "Open")),
+                            )
+                            .child(
+                                div()
+                                    .id(("radar-copy-btn", idx))
+                                    .h(px(23.0))
+                                    .px(px(7.0))
+                                    .rounded(px(SHAPE_XS))
+                                    .bg(theme.surface_container)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                                    .flex()
+                                    .items_center()
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_secondary)
+                                    .on_click(move |_, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            copy_path.clone(),
+                                        ));
+                                    })
+                                    .child(t(lang, "复制路径", "Copy")),
+                            )
+                    })),
+            );
+        }
+
+        let mut explorer_card = div()
+            .flex_1()
+            .min_h_0()
+            .p(px(density.card_pad()))
+            .rounded(px(SHAPE_LG))
+            .bg(theme.surface_container)
+            .border_1()
+            .border_color(theme.border_subtle)
+            .flex()
+            .flex_col()
+            .gap(px(10.0))
+            .child(breadcrumb_row)
+            .child(treemap_stage)
+            .child(
+                div()
+                    .id("diag-radar-list-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .child(child_rows),
+            );
+        if !theme.is_dark {
+            explorer_card = explorer_card.shadow_xs();
+        }
+
+        div()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap(px(12.0))
+            .child(header_card)
+            .child(explorer_card)
+            .into_any_element()
+    }
 }
 
 impl Render for DiagnosticsView {
@@ -2744,6 +3456,10 @@ impl Render for DiagnosticsView {
         let cleaner_scanning = state.cleaner_scanning;
         let cleaner_running = state.cleaner_running;
         let cleaner_last_summary = state.cleaner_last_summary.clone();
+        let disk_radar_scan = state.disk_radar_scan.clone();
+        let disk_radar_scanning = state.disk_radar_scanning;
+        let disk_radar_root = state.disk_radar_root.clone();
+        let radar_root_options = list_radar_roots(&state.latest.disks);
         let active_tab = self.active_tab;
 
         let total_sockets = state.sockets_cache.len();
@@ -2908,6 +3624,27 @@ impl Render for DiagnosticsView {
                                     },
                                 )),
                             )
+                            .child(
+                                sidebar_nav_row(
+                                    "diag-nav-disk-radar",
+                                    IconName::HardDrive,
+                                    t(lang, "空间透视", "Disk Radar"),
+                                    disk_radar_scan.as_ref().map(|sc| {
+                                        (
+                                            format_bytes(sc.root.size_bytes),
+                                            neutral_badge.0,
+                                            neutral_badge.1,
+                                        )
+                                    }),
+                                    active_tab == DiagnosticsTab::DiskRadar,
+                                    &theme,
+                                )
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.activate_disk_radar_tab(cx);
+                                    },
+                                )),
+                            )
                             .child(div().h(px(6.0)))
                             .child(sidebar_section_title(
                                 t(lang, "传输协议", "Protocol"),
@@ -3013,11 +3750,17 @@ impl Render for DiagnosticsView {
                     format!("{} ({})", t(lang, "文件锁定位", "File Locks"), locks_count),
                 ),
                 (DiagnosticsTab::Cleaner, IconName::Trash, cleaner_tab_label),
+                (
+                    DiagnosticsTab::DiskRadar,
+                    IconName::HardDrive,
+                    t(lang, "空间透视", "Disk Radar").to_string(),
+                ),
             ];
             let tab_ids = [
                 DiagnosticsTab::Sockets,
                 DiagnosticsTab::FileLocks,
                 DiagnosticsTab::Cleaner,
+                DiagnosticsTab::DiskRadar,
             ];
             let selected_tab_idx = tab_ids
                 .iter()
@@ -3039,6 +3782,8 @@ impl Render for DiagnosticsView {
                         let _ = weak_tab.update(cx, |this, cx| {
                             if tab == DiagnosticsTab::Cleaner {
                                 this.activate_cleaner_tab(cx);
+                            } else if tab == DiagnosticsTab::DiskRadar {
+                                this.activate_disk_radar_tab(cx);
                             } else {
                                 this.active_tab = tab;
                                 cx.notify();
@@ -3152,6 +3897,22 @@ impl Render for DiagnosticsView {
                         cleaner_scanning,
                         cleaner_running,
                         cleaner_last_summary.as_ref(),
+                        density,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+            DiagnosticsTab::DiskRadar => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_disk_radar_pane(
+                        disk_radar_scan.as_ref(),
+                        disk_radar_scanning,
+                        &disk_radar_root,
+                        &radar_root_options,
                         density,
                         lang,
                         &theme,

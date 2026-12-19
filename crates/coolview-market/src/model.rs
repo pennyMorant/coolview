@@ -273,13 +273,23 @@ pub enum TaskPhase {
     Cancelled,
 }
 
-/// Distinguishes App Market installs from Environment Setup tasks in history.
+/// Distinguishes App Market installs, Environment Setup, and Third-Party Updates in history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TaskKind {
     #[default]
     AppInstall,
     EnvSetup,
+    ThirdPartyUpdate,
+}
+
+/// GitHub REST API rate-limit status parsed from `X-RateLimit-*` response headers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitHubRateLimit {
+    pub remaining: u32,
+    pub limit: u32,
+    pub reset_unix: u64,
+    pub authenticated: bool,
 }
 
 /// A single cleaned streaming log update from a background installer subprocess.
