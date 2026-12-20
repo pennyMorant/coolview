@@ -7,6 +7,8 @@ use thiserror::Error;
 
 pub mod apps;
 pub mod cleaner;
+pub mod containers;
+pub mod desktop_tweaker;
 pub mod disk_radar;
 pub mod history_storage;
 pub mod hub;
@@ -43,6 +45,14 @@ pub use cleaner::{
     CleanupCategory, CleanupRisk, CleanupRuleScan, CleanupRunItemResult, CleanupRunSummary,
     audit_log_path, load_whitelist, run_cleanup_rules, safe_clear_dir_contents, save_whitelist,
     scan_all_rules, toggle_whitelist_entry, validate_safe_delete_path, whitelist_path,
+};
+pub use containers::{
+    ContainerAction, ContainerInfo, ContainerInventory, ContainerRuntime, fetch_container_logs,
+    open_container_shell, probe_containers, prune_container_cache, run_container_action,
+};
+pub use desktop_tweaker::{
+    DesktopLaunchTweaks, DesktopTweakStatus, apply_desktop_tweaks, build_tweaked_exec,
+    load_desktop_tweaks, reset_desktop_tweaks,
 };
 pub use disk_radar::{
     DiskRadarNode, DiskRadarRootOption, DiskRadarScan, find_node_by_path, list_radar_roots,

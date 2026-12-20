@@ -47,6 +47,8 @@ pub enum ThirdPartySource {
     LocalCliBinary,
     CargoTool,
     ManualTracked,
+    OfficialDirectory,
+    VendorPackage,
 }
 
 impl ThirdPartySource {
@@ -68,6 +70,10 @@ impl ThirdPartySource {
             (Self::CargoTool, false) => "Cargo",
             (Self::ManualTracked, true) => "手动追踪",
             (Self::ManualTracked, false) => "Manual Tracked",
+            (Self::OfficialDirectory, true) => "官方目录包",
+            (Self::OfficialDirectory, false) => "Official Dir",
+            (Self::VendorPackage, true) => "官方安装包",
+            (Self::VendorPackage, false) => "Vendor Pkg",
         }
     }
 }
@@ -155,6 +161,10 @@ pub struct ThirdPartySoftwareItem {
     pub include_prerelease: bool,
     #[serde(default)]
     pub asset_pattern: Option<String>,
+    #[serde(default)]
+    pub rule_id: Option<String>,
+    #[serde(default)]
+    pub provider_badge: Option<String>,
 }
 
 /// Full report returned by [`scan_and_check_third_party_updates`].
@@ -1560,8 +1570,185 @@ fn determine_can_auto_update(
             matches!(caps.pkg_manager, PkgManager::Dnf | PkgManager::Zypper)
         }
         (TrackedTargetKind::Binary, "tar.gz" | "tar.xz" | "tar.zst" | "zip") => true,
-        (TrackedTargetKind::Directory, "AppImage") => true,
+        (TrackedTargetKind::Directory, "AppImage" | "tar.gz" | "tar.xz" | "tar.zst" | "zip") => {
+            true
+        }
         _ => false,
+    }
+}
+
+fn append_rule_discovered_items(
+    items: &mut Vec<ThirdPartySoftwareItem>,
+    known_paths: &mut HashSet<PathBuf>,
+    known_pkgs: &mut HashSet<String>,
+    caps: &HostCapabilities,
+) {
+    let registry = coolview_rules::RuleRegistry::load_default();
+    for rule in registry.all() {
+        // GitHub Release and crates.io rules are already covered by the 3-tier scanner above.
+        if matches!(
+            rule.provider.kind,
+            coolview_rules::ProviderKind::GitHubRelease | coolview_rules::ProviderKind::CratesIo
+        ) {
+            continue;
+        }
+        let Some(detected) = coolview_rules::probe_rule_local_install(rule) else {
+            continue;
+        };
+        let canon = fs::canonicalize(&detected.install_path)
+            .unwrap_or_else(|_| detected.install_path.clone());
+        if known_paths.contains(&canon) {
+            continue;
+        }
+        let pkg_hit = rule
+            .detect
+            .package_names
+            .iter()
+            .any(|p| known_pkgs.contains(&p.to_ascii_lowercase()));
+        if pkg_hit {
+            continue;
+        }
+        known_paths.insert(canon);
+        for p in &rule.detect.package_names {
+            known_pkgs.insert(p.to_ascii_lowercase());
+        }
+
+        let (source, target_kind) = match rule.target_kind {
+            coolview_rules::RuleTargetKind::Directory => (
+                ThirdPartySource::OfficialDirectory,
+                TrackedTargetKind::Directory,
+            ),
+            coolview_rules::RuleTargetKind::AppImage => {
+                (ThirdPartySource::VendorPackage, TrackedTargetKind::AppImage)
+            }
+            coolview_rules::RuleTargetKind::Binary => (
+                ThirdPartySource::OfficialDirectory,
+                TrackedTargetKind::Binary,
+            ),
+            coolview_rules::RuleTargetKind::Deb => (
+                ThirdPartySource::VendorPackage,
+                TrackedTargetKind::DebPackage,
+            ),
+            coolview_rules::RuleTargetKind::Rpm => (
+                ThirdPartySource::VendorPackage,
+                TrackedTargetKind::RpmPackage,
+            ),
+            coolview_rules::RuleTargetKind::Cargo => {
+                (ThirdPartySource::CargoTool, TrackedTargetKind::CargoCrate)
+            }
+        };
+
+        let provider_badge = Some(rule.provider.kind.badge(false).to_string());
+        let current_ver = detected.detected_version.clone();
+        let has_bak = has_rollback_backup(Some(&detected.install_path));
+        let pkg_name = rule.detect.package_names.first().cloned();
+
+        match crate::rule_providers::resolve_rule_update(rule, caps.arch) {
+            Ok(resolved) => {
+                let is_newer = if resolved.version.is_empty() {
+                    false
+                } else if let Some(ref cur) = current_ver {
+                    coolview_rules::is_newer_version(cur, &resolved.version)
+                } else {
+                    !resolved.is_manual_only
+                };
+
+                let fmt = resolved.asset_format.as_deref();
+                let can_auto = if resolved.is_manual_only || resolved.download_url.is_none() {
+                    false
+                } else {
+                    match (target_kind, fmt) {
+                        (TrackedTargetKind::AppImage, Some("AppImage")) => true,
+                        (TrackedTargetKind::DebPackage, Some("deb")) => {
+                            caps.pkg_manager == PkgManager::Apt
+                        }
+                        (TrackedTargetKind::RpmPackage, Some("rpm")) => {
+                            matches!(caps.pkg_manager, PkgManager::Dnf | PkgManager::Zypper)
+                        }
+                        (
+                            TrackedTargetKind::Binary | TrackedTargetKind::Directory,
+                            Some("tar.gz" | "tar.xz" | "tar.zst" | "zip"),
+                        ) => true,
+                        _ => false,
+                    }
+                };
+
+                let status = if resolved.is_manual_only {
+                    ThirdPartyUpdateStatus::NoCompatibleAsset
+                } else if is_newer {
+                    ThirdPartyUpdateStatus::UpdateAvailable
+                } else {
+                    ThirdPartyUpdateStatus::UpToDate
+                };
+
+                items.push(ThirdPartySoftwareItem {
+                    id: format!("rule-{}", sanitize_id(&rule.id)),
+                    name: rule.name.clone(),
+                    source,
+                    target_kind,
+                    github_repo: None,
+                    current_version: current_ver,
+                    latest_version: if resolved.version.is_empty() {
+                        None
+                    } else {
+                        Some(resolved.version)
+                    },
+                    has_rollback_backup: has_bak,
+                    local_path: Some(detected.install_path),
+                    package_name: pkg_name,
+                    desktop_file: None,
+                    status,
+                    asset_name: resolved.asset_name,
+                    asset_format: resolved.asset_format,
+                    asset_size_bytes: None,
+                    download_url: resolved.download_url,
+                    sha256_url: resolved.sha256,
+                    release_url: resolved.release_url,
+                    release_notes_summary: resolved.notes.or_else(|| rule.notes.clone()),
+                    from_cache: false,
+                    can_auto_update: can_auto,
+                    managed_app_id: None,
+                    tracked_id: None,
+                    ignored_version: None,
+                    include_prerelease: false,
+                    asset_pattern: None,
+                    rule_id: Some(rule.id.clone()),
+                    provider_badge,
+                });
+            }
+            Err(err) => {
+                items.push(ThirdPartySoftwareItem {
+                    id: format!("rule-{}", sanitize_id(&rule.id)),
+                    name: rule.name.clone(),
+                    source,
+                    target_kind,
+                    github_repo: None,
+                    current_version: current_ver,
+                    latest_version: None,
+                    has_rollback_backup: has_bak,
+                    local_path: Some(detected.install_path),
+                    package_name: pkg_name,
+                    desktop_file: None,
+                    status: ThirdPartyUpdateStatus::CheckFailed(err),
+                    asset_name: None,
+                    asset_format: None,
+                    asset_size_bytes: None,
+                    download_url: None,
+                    sha256_url: None,
+                    release_url: rule.provider.resolved_url(),
+                    release_notes_summary: rule.notes.clone(),
+                    from_cache: false,
+                    can_auto_update: false,
+                    managed_app_id: None,
+                    tracked_id: None,
+                    ignored_version: None,
+                    include_prerelease: false,
+                    asset_pattern: None,
+                    rule_id: Some(rule.id.clone()),
+                    provider_badge,
+                });
+            }
+        }
     }
 }
 
@@ -1836,6 +2023,8 @@ pub fn scan_and_check_third_party_updates(
                         ignored_version: cand.ignored_version,
                         include_prerelease: cand.include_prerelease,
                         asset_pattern: cand.asset_pattern,
+                        rule_id: None,
+                        provider_badge: None,
                     });
                 }
                 Err(err) => {
@@ -1866,6 +2055,8 @@ pub fn scan_and_check_third_party_updates(
                         ignored_version: cand.ignored_version,
                         include_prerelease: cand.include_prerelease,
                         asset_pattern: cand.asset_pattern,
+                        rule_id: None,
+                        provider_badge: None,
                     });
                 }
             }
@@ -1900,6 +2091,8 @@ pub fn scan_and_check_third_party_updates(
                 ignored_version: cand.ignored_version,
                 include_prerelease: cand.include_prerelease,
                 asset_pattern: cand.asset_pattern,
+                rule_id: None,
+                provider_badge: None,
             });
             continue;
         };
@@ -1932,6 +2125,8 @@ pub fn scan_and_check_third_party_updates(
                 ignored_version: cand.ignored_version,
                 include_prerelease: cand.include_prerelease,
                 asset_pattern: cand.asset_pattern,
+                rule_id: None,
+                provider_badge: None,
             });
             continue;
         };
@@ -2016,6 +2211,8 @@ pub fn scan_and_check_third_party_updates(
                     ignored_version: cand.ignored_version,
                     include_prerelease: cand.include_prerelease,
                     asset_pattern: cand.asset_pattern,
+                    rule_id: None,
+                    provider_badge: None,
                 });
             }
             Err(err) => {
@@ -2046,10 +2243,14 @@ pub fn scan_and_check_third_party_updates(
                     ignored_version: cand.ignored_version,
                     include_prerelease: cand.include_prerelease,
                     asset_pattern: cand.asset_pattern,
+                    rule_id: None,
+                    provider_badge: None,
                 });
             }
         }
     }
+
+    append_rule_discovered_items(&mut items, &mut known_paths, &mut known_pkgs, caps);
 
     items.sort_by(|a, b| {
         let rank = |s: &ThirdPartyUpdateStatus| match s {
@@ -2602,6 +2803,54 @@ where
             res
         }
 
+        (TrackedTargetKind::Directory, "tar.gz" | "tar.xz" | "tar.zst" | "zip") => {
+            let target_dir = item
+                .local_path
+                .clone()
+                .ok_or_else(|| format!("No local directory path recorded for {}", item.name))?;
+            let work_dir = std::env::temp_dir().join(format!(
+                "coolview_dir_upd_{}_{}",
+                sanitize_id(&item.id),
+                std::process::id()
+            ));
+            let _ = fs::remove_dir_all(&work_dir);
+            fs::create_dir_all(&work_dir)
+                .map_err(|e| format!("Failed to create temp directory: {e}"))?;
+            let archive_path = work_dir.join(asset_name);
+            let res = (|| -> Result<String, String> {
+                download_file_streaming(download_url, &archive_path, cancel, &mut on_log)?;
+                verify_sha256_if_available(
+                    &archive_path,
+                    item.sha256_url.as_deref(),
+                    asset_name,
+                    cancel,
+                    &mut on_log,
+                )?;
+                let registry = coolview_rules::RuleRegistry::load_default();
+                let rule = item.rule_id.as_deref().and_then(|id| registry.get(id));
+                let install_rule = rule.map(|r| r.install.clone()).unwrap_or_default();
+                let verify_entries = rule
+                    .map(|r| r.detect.verify_entries.clone())
+                    .unwrap_or_default();
+                crate::rule_providers::install_local_archive_to_directory(
+                    &archive_path,
+                    &target_dir,
+                    &install_rule,
+                    &verify_entries,
+                    &mut |line| on_log(line.to_string()),
+                )?;
+                update_manifests_after_success(
+                    item,
+                    new_version,
+                    Some(&target_dir),
+                    Some(asset_name),
+                );
+                Ok(format!("Updated {} -> {new_version}", item.name))
+            })();
+            let _ = fs::remove_dir_all(&work_dir);
+            res
+        }
+
         _ => Err(format!(
             "Unsupported auto-update combination for {} ({:?} / {asset_format}).",
             item.name, item.target_kind
@@ -2841,14 +3090,21 @@ pub fn rollback_backup_path_for(local_path: &Path) -> PathBuf {
     PathBuf::from(format!("{}.bak", local_path.display()))
 }
 
-/// Returns `true` if a regular `.bak` rollback backup file exists next to `local_path`.
+/// Returns `true` if a `.bak` file or `.coolview.bak` directory rollback backup exists next to `local_path`.
 pub fn has_rollback_backup(local_path: Option<&Path>) -> bool {
     let Some(path) = local_path else {
         return false;
     };
     let bak = rollback_backup_path_for(path);
-    fs::symlink_metadata(&bak)
+    let file_bak = fs::symlink_metadata(&bak)
         .map(|m| m.file_type().is_file())
+        .unwrap_or(false);
+    if file_bak {
+        return true;
+    }
+    let dir_bak = crate::rule_providers::backup_path_for(path);
+    fs::symlink_metadata(&dir_bak)
+        .map(|m| m.file_type().is_dir() || m.file_type().is_file())
         .unwrap_or(false)
 }
 
@@ -2860,7 +3116,7 @@ pub fn version_tags_match(a: &str, b: &str) -> bool {
     !na.is_empty() && na == nb
 }
 
-/// Atomically rolls back a third-party AppImage or CLI binary to its saved `.bak` backup.
+/// Atomically rolls back a third-party AppImage, CLI binary, or directory install to its saved backup.
 pub fn rollback_third_party_update(item: &ThirdPartySoftwareItem) -> Result<String, String> {
     let Some(target_path) = item.local_path.as_deref() else {
         return Err(format!(
@@ -2868,6 +3124,10 @@ pub fn rollback_third_party_update(item: &ThirdPartySoftwareItem) -> Result<Stri
             item.name
         ));
     };
+    let dir_bak = crate::rule_providers::backup_path_for(target_path);
+    if item.target_kind == TrackedTargetKind::Directory || dir_bak.is_dir() {
+        return crate::rule_providers::rollback_directory_backup(target_path);
+    }
     let bak_path = rollback_backup_path_for(target_path);
     let meta = fs::symlink_metadata(&bak_path)
         .map_err(|_| format!("No rollback backup found at {}", bak_path.display()))?;
@@ -3345,6 +3605,8 @@ bat v0.24.0:
             ignored_version: None,
             include_prerelease: false,
             asset_pattern: None,
+            rule_id: None,
+            provider_badge: None,
         };
 
         assert!(has_rollback_backup(Some(&target)));

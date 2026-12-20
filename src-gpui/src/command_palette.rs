@@ -1,9 +1,10 @@
 use std::time::Duration;
 
 use coolview_app::{ActivePage, AppLanguage};
+use coolview_core::{NetworkSocketEntry, SocketProtocol};
 use gpui_kit::{
     Animation, AnimationExt, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement,
-    StatefulInteractiveElement, Styled,
+    SharedString, StatefulInteractiveElement, Styled,
     assets::IconName,
     component::input::{Input, InputState},
     div, px,
@@ -14,16 +15,36 @@ use crate::theme::{SHAPE_SHEET, SHAPE_SM, SHAPE_XS, TYPE_MICRO, ThemePalette, mo
 use crate::widgets::anim::cubic_ease_out;
 use crate::widgets::macos_chrome::empty_state_card;
 
+/// Open `127.0.0.1:<port>` in the user's default browser without blocking the UI thread.
+pub fn open_local_port_in_browser(port: u16) {
+    let target = format!("{}://127.0.0.1:{port}", "http");
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(&target).spawn();
+    #[cfg(not(target_os = "macos"))]
+    let _ = std::process::Command::new("xdg-open").arg(&target).spawn();
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
     Navigate(ActivePage),
     OpenThirdPartyUpdates,
     OpenTrackGitHubModal,
+    OpenProfileSnapshot,
     OpenDiskRadar,
+    OpenCleaner,
     OpenBootTiming,
+    OpenContainers,
     ToggleFreeze,
     FilterContainers,
     JumpPortDiagnostics,
+    KillListeningPort {
+        pid: u32,
+        port: u16,
+        process_name: String,
+    },
+    OpenListeningPortInBrowser {
+        port: u16,
+    },
     ToggleTheme,
     CheckForUpdates,
     OpenSettings,
@@ -36,6 +57,16 @@ pub struct PaletteActionItem {
     pub title: &'static str,
     pub subtitle: &'static str,
     pub shortcut: &'static str,
+    pub command: PaletteCommand,
+}
+
+#[derive(Debug, Clone)]
+pub struct PaletteEntry {
+    pub id: SharedString,
+    pub icon: IconName,
+    pub title: SharedString,
+    pub subtitle: SharedString,
+    pub shortcut: SharedString,
     pub command: PaletteCommand,
 }
 
@@ -257,13 +288,164 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
             shortcut: "Ctrl+,",
             command: PaletteCommand::OpenSettings,
         },
+        PaletteActionItem {
+            id: "cmd-open-profile-snapshot",
+            icon: IconName::Download,
+            title: t(
+                lang,
+                "整机装机配置快照 (导出 / 导入一键复原)",
+                "Machine Profile Snapshot (Export / Restore)",
+            ),
+            subtitle: t(
+                lang,
+                "导出 coolview-profile.toml 或在新机器跨发行版一键复原应用与启动器微调",
+                "Export coolview-profile.toml or restore apps & launcher tweaks across distros",
+            ),
+            shortcut: "P",
+            command: PaletteCommand::OpenProfileSnapshot,
+        },
+        PaletteActionItem {
+            id: "cmd-open-containers",
+            icon: IconName::Layers,
+            title: t(
+                lang,
+                "打开：轻量容器面板 (Docker / Podman / Distrobox)",
+                "Open: Containers (Docker / Podman / Distrobox)",
+            ),
+            subtitle: t(
+                lang,
+                "一键启停容器、查看日志、进入终端并回收悬空镜像与构建缓存",
+                "Start/stop containers, inspect logs, open shell, and prune dangling cache",
+            ),
+            shortcut: "D",
+            command: PaletteCommand::OpenContainers,
+        },
+        PaletteActionItem {
+            id: "cmd-open-cleaner",
+            icon: IconName::Delete,
+            title: t(lang, "打开：系统清理与缓存回收", "Open: System Cleaner"),
+            subtitle: t(
+                lang,
+                "扫描包管理缓存、构建产物、日志与容器悬空缓存",
+                "Scan package caches, build artifacts, logs, and container caches",
+            ),
+            shortcut: "C",
+            command: PaletteCommand::OpenCleaner,
+        },
     ]
+}
+
+/// Builds static + live dynamic command palette entries (e.g. `:3000` listening port actions).
+pub fn build_palette_items(
+    query: &str,
+    sockets: &[NetworkSocketEntry],
+    lang: AppLanguage,
+) -> Vec<PaletteEntry> {
+    let q = query.trim().to_lowercase();
+    let mut items: Vec<PaletteEntry> = Vec::new();
+
+    let port_needle = q.strip_prefix(':').unwrap_or(&q);
+    let wants_ports = !q.is_empty()
+        && (q.starts_with(':')
+            || port_needle.chars().all(|c| c.is_ascii_digit())
+            || q.contains("port")
+            || q.contains("端口")
+            || q.contains("kill")
+            || q.contains("释放"));
+    if wants_ports {
+        let mut seen = std::collections::HashSet::new();
+        for sock in sockets {
+            if !sock.state.eq_ignore_ascii_case("LISTEN") || sock.local_port == 0 {
+                continue;
+            }
+            let Some(pid) = sock.pid else {
+                continue;
+            };
+            let port_str = sock.local_port.to_string();
+            let proc_name = sock
+                .process_name
+                .clone()
+                .unwrap_or_else(|| format!("PID {pid}"));
+            let matches_port = port_needle.is_empty()
+                || port_str.contains(port_needle)
+                || proc_name.to_lowercase().contains(port_needle)
+                || q.contains("port")
+                || q.contains("端口");
+            if !matches_port || !seen.insert((sock.local_port, pid)) {
+                continue;
+            }
+            let exposed = matches!(sock.local_addr.as_str(), "0.0.0.0" | "::" | "*" | "[::]");
+            let scope_tag = if exposed {
+                t(lang, " · 对外暴露", " · LAN Exposed")
+            } else {
+                ""
+            };
+            items.push(PaletteEntry {
+                id: SharedString::from(format!("cmd-kill-port-{}-{pid}", sock.local_port)),
+                icon: IconName::X,
+                title: SharedString::from(format!(
+                    "{} :{} ({proc_name})",
+                    t(lang, "释放端口", "Release Port"),
+                    sock.local_port
+                )),
+                subtitle: SharedString::from(format!(
+                    "PID {pid} · {}:{}{scope_tag}",
+                    sock.local_addr, sock.local_port
+                )),
+                shortcut: "KILL".into(),
+                command: PaletteCommand::KillListeningPort {
+                    pid,
+                    port: sock.local_port,
+                    process_name: proc_name.clone(),
+                },
+            });
+            if matches!(sock.protocol, SocketProtocol::Tcp | SocketProtocol::Tcp6) {
+                items.push(PaletteEntry {
+                    id: SharedString::from(format!("cmd-open-port-{}-{pid}", sock.local_port)),
+                    icon: IconName::ExternalLink,
+                    title: SharedString::from(format!(
+                        "{} :{} ({proc_name})",
+                        t(lang, "浏览器打开", "Open in Browser"),
+                        sock.local_port
+                    )),
+                    subtitle: SharedString::from(format!("127.0.0.1:{}", sock.local_port)),
+                    shortcut: "OPEN".into(),
+                    command: PaletteCommand::OpenListeningPortInBrowser {
+                        port: sock.local_port,
+                    },
+                });
+            }
+            if items.len() >= 8 {
+                break;
+            }
+        }
+    }
+
+    items.extend(
+        default_palette_items(lang)
+            .into_iter()
+            .filter(|item| {
+                q.is_empty()
+                    || item.title.to_lowercase().contains(&q)
+                    || item.subtitle.to_lowercase().contains(&q)
+            })
+            .map(|item| PaletteEntry {
+                id: SharedString::from(item.id),
+                icon: item.icon,
+                title: SharedString::from(item.title),
+                subtitle: SharedString::from(item.subtitle),
+                shortcut: SharedString::from(item.shortcut),
+                command: item.command,
+            }),
+    );
+    items
 }
 
 /// Renders the Ctrl+K Command Palette floating dialog overlay with dynamic viewport clamping.
 #[allow(clippy::too_many_arguments)]
 pub fn render_command_palette<FClose, FSelect>(
     query: &str,
+    sockets: &[NetworkSocketEntry],
     palette_input: &Entity<InputState>,
     lang: AppLanguage,
     viewport_w: f32,
@@ -276,15 +458,7 @@ where
     FClose: Fn(&mut gpui_kit::Window, &mut gpui_kit::App) + 'static,
     FSelect: Fn(PaletteCommand, &mut gpui_kit::Window, &mut gpui_kit::App) + Clone + 'static,
 {
-    let q = query.trim().to_lowercase();
-    let items: Vec<PaletteActionItem> = default_palette_items(lang)
-        .into_iter()
-        .filter(|item| {
-            q.is_empty()
-                || item.title.to_lowercase().contains(&q)
-                || item.subtitle.to_lowercase().contains(&q)
-        })
-        .collect();
+    let items = build_palette_items(query, sockets, lang);
 
     let modal_w = (viewport_w - 48.0).clamp(380.0, 560.0);
     let modal_max_h = (viewport_h - 96.0).max(280.0);
@@ -292,7 +466,7 @@ where
     let accent_focus_border = theme.focus_ring;
     let is_empty = items.is_empty();
 
-    let render_kbd = |label: &'static str, bg: gpui_kit::Hsla| {
+    let render_kbd = |label: SharedString, bg: gpui_kit::Hsla| {
         div()
             .flex_shrink_0()
             .h(px(20.0))
@@ -399,7 +573,7 @@ where
                                 .min_w_0()
                                 .child(Input::new(palette_input).appearance(false)),
                         )
-                        .child(render_kbd("ESC", theme.surface_container)),
+                        .child(render_kbd("ESC".into(), theme.surface_container)),
                 )
                 // Scrollable Command list
                 .child(
@@ -457,9 +631,10 @@ where
                             let badge_hover_border = accent_focus_border;
                             let accent = theme.accent;
                             let transparent = theme.transparent;
+                            let row_id = item.id.clone();
                             div()
-                                .id(item.id)
-                                .group(item.id)
+                                .id(row_id.clone())
+                                .group(row_id.clone())
                                 .relative()
                                 .pl(px(13.0))
                                 .pr(px(10.0))
@@ -499,7 +674,7 @@ where
                                         } else {
                                             transparent
                                         })
-                                        .group_hover(item.id, move |s| s.bg(accent)),
+                                        .group_hover(row_id.clone(), move |s| s.bg(accent)),
                                 )
                                 .child(
                                     div()
@@ -518,7 +693,7 @@ where
                                         } else {
                                             theme.border_subtle
                                         })
-                                        .group_hover(item.id, move |s| {
+                                        .group_hover(row_id, move |s| {
                                             s.bg(badge_hover_bg)
                                                 .border_color(badge_hover_border)
                                                 .text_color(badge_hover_fg)
@@ -604,7 +779,7 @@ where
                                         .flex_row()
                                         .items_center()
                                         .gap(px(5.0))
-                                        .child(render_kbd("Enter", theme.surface_container))
+                                        .child(render_kbd("Enter".into(), theme.surface_container))
                                         .child(t(lang, "执行", "Select")),
                                 )
                                 .child(
@@ -613,11 +788,11 @@ where
                                         .flex_row()
                                         .items_center()
                                         .gap(px(5.0))
-                                        .child(render_kbd("ESC", theme.surface_container))
+                                        .child(render_kbd("ESC".into(), theme.surface_container))
                                         .child(t(lang, "关闭", "Close")),
                                 ),
                         )
-                        .child(render_kbd("Ctrl K", theme.surface_container)),
+                        .child(render_kbd("Ctrl K".into(), theme.surface_container)),
                 )
                 .with_animation(
                     "command-palette-entrance",

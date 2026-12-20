@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/coolview-core",
     "crates/coolview-view-logic",
+    "crates/coolview-rules",
     "crates/coolview-app",
     "crates/coolview-market",
     "src-gpui",
@@ -21,6 +22,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 sha2 = "0.10"
 toml = "0.8"
+regex = "1.13"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1.44", features = ["rt-multi-thread", "sync", "time", "net", "io-util", "macros"] }
@@ -32,6 +34,7 @@ gpui-kit = "1.0.0"
 
 coolview-core = { path = "crates/coolview-core" }
 coolview-view-logic = { path = "crates/coolview-view-logic" }
+coolview-rules = { path = "crates/coolview-rules" }
 coolview-app = { path = "crates/coolview-app" }
 coolview-market = { path = "crates/coolview-market" }
 

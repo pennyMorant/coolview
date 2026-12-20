@@ -1,6 +1,6 @@
 //! Mole-inspired Linux Safe Cleaner Engine.
 //!
-//! Provides a declarative set of 15 curated Linux cleanup rules across user caches,
+//! Provides a declarative set of 17 curated Linux cleanup rules across user caches,
 //! system package caches, and developer tool caches, paired with strict path-guard
 //! validation, symlink-safe recursive deletion, persistent whitelisting, and audit logging.
 
@@ -299,6 +299,34 @@ const RULES: &[RuleSpec] = &[
         desc_en: "Run docker builder prune -f to reclaim unused BuildKit build cache.",
         protected_zh: "不删除运行中的容器、数据卷 (Volumes) 或已标记镜像。",
         protected_en: "Never removes running containers, volumes, or tagged images.",
+        kind: RuleKind::Command,
+    },
+    RuleSpec {
+        id: "dev-docker-dangling",
+        category: CleanupCategory::DevCaches,
+        risk: CleanupRisk::Safe,
+        requires_root: false,
+        default_selected: false,
+        title_zh: "Docker 悬空镜像",
+        title_en: "Docker Dangling Images",
+        desc_zh: "执行 docker image prune -f 回收未标记的悬空 (<none>) 镜像层。",
+        desc_en: "Run docker image prune -f to reclaim untagged dangling (<none>) image layers.",
+        protected_zh: "不删除任何已标记镜像、容器或数据卷 (Volumes)。",
+        protected_en: "Never removes tagged images, containers, or data volumes.",
+        kind: RuleKind::Command,
+    },
+    RuleSpec {
+        id: "dev-podman-prune",
+        category: CleanupCategory::DevCaches,
+        risk: CleanupRisk::Safe,
+        requires_root: false,
+        default_selected: false,
+        title_zh: "Podman 悬空镜像",
+        title_en: "Podman Dangling Images",
+        desc_zh: "执行 podman image prune -f 清理无根容器未标记的悬空镜像层。",
+        desc_en: "Run podman image prune -f to reclaim untagged rootless container image layers.",
+        protected_zh: "不删除 Distrobox、运行中容器、已标记镜像或数据卷。",
+        protected_en: "Never removes Distrobox environments, running containers, tagged images, or volumes.",
         kind: RuleKind::Command,
     },
 ];
@@ -892,6 +920,26 @@ fn resolve_command_plan(rule_id: &str) -> CommandPlan {
                 available,
             }
         }
+        "dev-docker-dangling" => {
+            let available = binary_exists("docker");
+            CommandPlan {
+                program: "docker",
+                args: vec!["image", "prune", "-f"],
+                preview: "docker image prune -f".to_string(),
+                measure_dir: None,
+                available,
+            }
+        }
+        "dev-podman-prune" => {
+            let available = binary_exists("podman");
+            CommandPlan {
+                program: "podman",
+                args: vec!["image", "prune", "-f"],
+                preview: "podman image prune -f".to_string(),
+                measure_dir: None,
+                available,
+            }
+        }
         _ => CommandPlan {
             program: "",
             args: Vec::new(),
@@ -1284,7 +1332,7 @@ mod tests {
     #[test]
     fn curated_rules_have_unique_ids_and_non_empty_metadata() {
         let mut seen = HashSet::new();
-        assert_eq!(RULES.len(), 15);
+        assert_eq!(RULES.len(), 17);
         for rule in RULES {
             assert!(seen.insert(rule.id), "duplicate rule id: {}", rule.id);
             assert!(!rule.title_zh.is_empty());

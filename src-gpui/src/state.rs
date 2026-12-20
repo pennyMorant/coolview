@@ -19,17 +19,20 @@ use coolview_core::model::{
     SystemSnapshot, SystemdUnit,
 };
 use coolview_market::{
-    CancelHandle, EnvItemStatus, HostCapabilities, InstallMethod, LogChunk, ManagedAppRecord,
-    MarketApp, MarketCategory, MarketOrigin, MarketTask, TaskKind, TaskPhase,
-    ThirdPartySoftwareItem, ThirdPartyUpdateReport, TrackedAppRecord, TrackedTargetKind,
-    add_manual_tracked_repo_with_options, augmented_user_path, binary_in_path, bind_repo_to_item,
-    clear_completed_task_history, curated_catalog, detect_host_capabilities,
-    export_tracked_apps_json, import_tracked_apps_json, load_managed_apps, load_task_history,
-    parse_github_repo_input, preview_install_command, probe_all_environments, remove_tracked_app,
-    resolve_github_latest_release, rollback_third_party_update,
-    run_batch_third_party_updates_streaming, run_env_setup_streaming, run_market_install_streaming,
-    run_third_party_update_streaming, save_task_history, scan_and_check_third_party_updates,
-    search_flathub, search_github_apps, set_ignored_third_party_version, strip_ansi_codes,
+    CancelHandle, EnvItemStatus, HostCapabilities, InstallMethod, LogChunk, MachineProfileSnapshot,
+    ManagedAppRecord, MarketApp, MarketCategory, MarketOrigin, MarketTask, ProfileDiffPlan,
+    RuleRegistry, TaskKind, TaskPhase, ThirdPartySoftwareItem, ThirdPartyUpdateReport,
+    TrackedAppRecord, TrackedTargetKind, add_manual_tracked_repo_with_options,
+    apply_local_package_upgrade, augmented_user_path, binary_in_path, bind_repo_to_item,
+    cleanup_rollback_backup, clear_completed_task_history, curated_catalog,
+    detect_host_capabilities, diff_machine_profile, export_machine_profile,
+    export_tracked_apps_json, format_size_human, import_tracked_apps_json, load_managed_apps,
+    load_task_history, parse_github_repo_input, parse_profile_toml, preview_install_command,
+    probe_all_environments, remove_tracked_app, resolve_github_latest_release,
+    rollback_third_party_update, run_batch_third_party_updates_streaming, run_env_setup_streaming,
+    run_market_install_streaming, run_profile_restore_streaming, run_third_party_update_streaming,
+    save_task_history, scan_and_check_third_party_updates, search_flathub, search_github_apps,
+    set_ignored_third_party_version, strip_ansi_codes, write_profile_to_file,
 };
 use coolview_view_logic::MetricKind;
 use gpui_kit::{Context, Entity};
@@ -71,6 +74,11 @@ pub struct TelemetryState {
     pub startup_cache: Vec<StartupEntry>,
     pub boot_timing_cache: Option<BootTimingReport>,
     pub boot_timing_loading: bool,
+    pub containers_inventory: Option<coolview_app::ContainerInventory>,
+    pub containers_loading: bool,
+    pub container_action_busy: Option<String>,
+    pub container_log_target: Option<String>,
+    pub container_log_text: String,
     pub sockets_cache: Vec<NetworkSocketEntry>,
     pub file_locks_cache: Vec<FileLockMatch>,
     pub apps_cache: Vec<InstalledApp>,
@@ -156,6 +164,11 @@ impl TelemetryState {
             startup_cache: Vec::new(),
             boot_timing_cache: None,
             boot_timing_loading: false,
+            containers_inventory: None,
+            containers_loading: false,
+            container_action_busy: None,
+            container_log_target: None,
+            container_log_text: String::new(),
             sockets_cache: Vec::new(),
             file_locks_cache: Vec::new(),
             apps_cache: Vec::new(),
@@ -1288,6 +1301,373 @@ impl TelemetryState {
         }
     }
 
+    pub fn cleanup_third_party_backup(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(target_path) = item.local_path.as_deref() else {
+            let msg = format!("No local path recorded for {}", item.name);
+            self.show_toast(msg, true, cx);
+            return;
+        };
+        match cleanup_rollback_backup(target_path) {
+            Ok(freed) => {
+                self.third_party_error = None;
+                let msg = format!(
+                    "Cleaned backup for {} ({})",
+                    item.name,
+                    format_size_human(freed)
+                );
+                self.show_toast(msg, false, cx);
+                self.scan_third_party_updates_async(false, cx);
+            }
+            Err(err) => {
+                let msg = format!("Cleanup failed for {}: {err}", item.name);
+                self.third_party_error = Some(msg.clone());
+                self.show_toast(msg, true, cx);
+            }
+        }
+    }
+
+    pub fn start_local_package_upgrade(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        local_pkg_input: String,
+        cx: &mut Context<Self>,
+    ) -> Result<(), String> {
+        let trimmed = local_pkg_input.trim();
+        if trimmed.is_empty() {
+            return Err(
+                "Please enter the path to a downloaded local package or archive.".to_string(),
+            );
+        }
+        let pkg_path = if let Some(rest) = trimmed.strip_prefix("~/") {
+            dirs::home_dir()
+                .map(|h| h.join(rest))
+                .unwrap_or_else(|| std::path::PathBuf::from(trimmed))
+        } else {
+            std::path::PathBuf::from(trimmed)
+        };
+        if !pkg_path.is_file() {
+            return Err(format!(
+                "Local package file not found: {}",
+                pkg_path.display()
+            ));
+        }
+
+        let task_id = self.next_market_task_id;
+        self.next_market_task_id += 1;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cancel = CancelHandle::new();
+        self.market_cancels.insert(task_id, cancel.clone());
+        self.market_task_last_was_cr.insert(task_id, false);
+
+        let title = format!("{} (Local Pkg)", item.name);
+        let command_preview = pkg_path.display().to_string();
+        self.market_tasks.insert(
+            0,
+            MarketTask {
+                task_id,
+                title,
+                kind: TaskKind::ThirdPartyUpdate,
+                command_preview,
+                phase: TaskPhase::Running,
+                log_lines: vec![format!(
+                    "▶ Applying local package upgrade for {} from {}...",
+                    item.name,
+                    pkg_path.display()
+                )],
+                started_at_unix: now,
+                finished_at_unix: None,
+            },
+        );
+        self.third_party_error = None;
+        cx.notify();
+
+        let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let this_for_logs = this.clone();
+            let log_forwarder = cx.spawn(async move |cx| {
+                while let Some(line) = log_rx.recv().await {
+                    let updated = this_for_logs.update(cx, |state, cx| {
+                        let last_was_cr = state
+                            .market_task_last_was_cr
+                            .entry(task_id)
+                            .or_insert(false);
+                        if let Some(task) =
+                            state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
+                        {
+                            Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
+                        }
+                        cx.notify();
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+            });
+
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let registry = RuleRegistry::load_default();
+                    let rule = item.rule_id.as_deref().and_then(|id| registry.get(id));
+                    let res = apply_local_package_upgrade(
+                        &pkg_path,
+                        item.local_path.as_deref(),
+                        item.target_kind,
+                        rule,
+                        &mut |line| {
+                            let _ = log_tx.send(line.to_string());
+                        },
+                    );
+                    drop(log_tx);
+                    res
+                })
+                .await;
+
+            log_forwarder.await;
+
+            let end_ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let _ = this.update(cx, |state, cx| {
+                state.market_cancels.remove(&task_id);
+                state.market_task_last_was_cr.remove(&task_id);
+                let succeeded = result.is_ok();
+                if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                    task.finished_at_unix = Some(end_ts);
+                    match result {
+                        Ok(summary) => {
+                            task.phase = TaskPhase::Succeeded;
+                            task.log_lines.push(format!("✓ {summary}"));
+                        }
+                        Err(err) if cancel.is_cancelled() => {
+                            task.phase = TaskPhase::Cancelled;
+                            task.log_lines.push(format!("⏹ {err}"));
+                        }
+                        Err(err) => {
+                            task.phase = TaskPhase::Failed;
+                            task.log_lines.push(format!("✗ {err}"));
+                        }
+                    }
+                }
+                save_task_history(&state.market_tasks);
+                if succeeded {
+                    state.market_managed_apps = load_managed_apps();
+                    state.scan_third_party_updates_async(false, cx);
+                    state.refresh_apps_async(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+
+        Ok(())
+    }
+
+    fn expand_user_path(raw: &str) -> std::path::PathBuf {
+        let trimmed = raw.trim();
+        if let Some(rest) = trimmed.strip_prefix("~/")
+            && let Some(home) = dirs::home_dir()
+        {
+            return home.join(rest);
+        }
+        std::path::PathBuf::from(trimmed)
+    }
+
+    fn collect_host_package_lists(&self) -> (Vec<String>, Vec<String>) {
+        let mut sys_pkgs = Vec::new();
+        let mut flatpaks = Vec::new();
+        for app in &self.apps_cache {
+            match app.source {
+                coolview_app::AppSource::Flatpak => flatpaks.push(app.package_name.clone()),
+                coolview_app::AppSource::Apt
+                | coolview_app::AppSource::Dnf
+                | coolview_app::AppSource::Pacman => sys_pkgs.push(app.package_name.clone()),
+                _ => {}
+            }
+        }
+        if let Some(ref rep) = self.system_packages_report {
+            for p in &rep.packages {
+                if p.is_manual {
+                    sys_pkgs.push(p.name.clone());
+                }
+            }
+        }
+        sys_pkgs.sort();
+        sys_pkgs.dedup();
+        flatpaks.sort();
+        flatpaks.dedup();
+        (sys_pkgs, flatpaks)
+    }
+
+    pub fn export_machine_profile_to_path(
+        &mut self,
+        dest_input: String,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        if dest_input.trim().is_empty() {
+            return Err("Please provide a destination path for coolview-profile.toml".to_string());
+        }
+        let dest = Self::expand_user_path(&dest_input);
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let (sys_pkgs, flatpaks) = self.collect_host_package_lists();
+        let profile = export_machine_profile(&caps, &sys_pkgs, &flatpaks);
+        let bytes = write_profile_to_file(&profile, &dest)?;
+        let msg = format!("Exported profile ({} B) → {}", bytes, dest.display());
+        self.show_toast(msg.clone(), false, cx);
+        Ok(msg)
+    }
+
+    pub fn preview_machine_profile_from_path(
+        &self,
+        src_input: &str,
+    ) -> Result<(MachineProfileSnapshot, ProfileDiffPlan), String> {
+        if src_input.trim().is_empty() {
+            return Err("Please enter the path to coolview-profile.toml".to_string());
+        }
+        let src = Self::expand_user_path(src_input);
+        let raw = std::fs::read_to_string(&src)
+            .map_err(|e| format!("Failed to read {}: {e}", src.display()))?;
+        let snap = parse_profile_toml(&raw)?;
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let (sys_pkgs, flatpaks) = self.collect_host_package_lists();
+        let plan = diff_machine_profile(&snap, &caps, &sys_pkgs, &flatpaks);
+        Ok((snap, plan))
+    }
+
+    pub fn start_profile_restore(
+        &mut self,
+        profile: MachineProfileSnapshot,
+        selected_ids: std::collections::HashSet<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let caps = self
+            .market_caps
+            .clone()
+            .unwrap_or_else(detect_host_capabilities);
+        let task_id = self.next_market_task_id;
+        self.next_market_task_id += 1;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cancel = CancelHandle::new();
+        self.market_cancels.insert(task_id, cancel.clone());
+        self.market_task_last_was_cr.insert(task_id, false);
+
+        let count = selected_ids.len();
+        self.market_tasks.insert(
+            0,
+            MarketTask {
+                task_id,
+                title: format!("Machine Profile Restore ({count} items)"),
+                kind: TaskKind::ThirdPartyUpdate,
+                command_preview: format!("From {} ({count} selected)", profile.source_distro),
+                phase: TaskPhase::Running,
+                log_lines: vec![format!(
+                    "▶ Starting profile restore ({count} items from {})...",
+                    profile.source_distro
+                )],
+                started_at_unix: now,
+                finished_at_unix: None,
+            },
+        );
+        cx.notify();
+
+        let (log_tx, mut log_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let this_for_logs = this.clone();
+            let log_forwarder = cx.spawn(async move |cx| {
+                while let Some(line) = log_rx.recv().await {
+                    let updated = this_for_logs.update(cx, |state, cx| {
+                        let last_was_cr = state
+                            .market_task_last_was_cr
+                            .entry(task_id)
+                            .or_insert(false);
+                        if let Some(task) =
+                            state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
+                        {
+                            Self::push_cleaned_log(&mut task.log_lines, last_was_cr, line);
+                        }
+                        cx.notify();
+                    });
+                    if updated.is_err() {
+                        break;
+                    }
+                }
+            });
+
+            let cancel_for_bg = cancel.clone();
+            let result = cx
+                .background_executor()
+                .spawn(async move {
+                    let res = run_profile_restore_streaming(
+                        &profile,
+                        &selected_ids,
+                        &caps,
+                        &cancel_for_bg,
+                        |line| {
+                            let _ = log_tx.send(line);
+                        },
+                    );
+                    drop(log_tx);
+                    res
+                })
+                .await;
+
+            log_forwarder.await;
+            let end_ts = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+
+            let _ = this.update(cx, |state, cx| {
+                state.market_cancels.remove(&task_id);
+                state.market_task_last_was_cr.remove(&task_id);
+                let succeeded = result.is_ok();
+                if let Some(task) = state.market_tasks.iter_mut().find(|t| t.task_id == task_id) {
+                    task.finished_at_unix = Some(end_ts);
+                    match result {
+                        Ok(summary) => {
+                            task.phase = TaskPhase::Succeeded;
+                            task.log_lines.push(format!("✓ {summary}"));
+                        }
+                        Err(err) if cancel.is_cancelled() => {
+                            task.phase = TaskPhase::Cancelled;
+                            task.log_lines.push(format!("⏹ {err}"));
+                        }
+                        Err(err) => {
+                            task.phase = TaskPhase::Failed;
+                            task.log_lines.push(format!("✗ {err}"));
+                        }
+                    }
+                }
+                save_task_history(&state.market_tasks);
+                if succeeded {
+                    state.market_managed_apps = load_managed_apps();
+                    state.scan_third_party_updates_async(false, cx);
+                    state.refresh_apps_async(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     pub fn skip_third_party_version(
         &mut self,
         item: ThirdPartySoftwareItem,
@@ -2095,6 +2475,136 @@ impl TelemetryState {
                     Err(err) => {
                         state.status_message = Some(format!("Boot timing check failed: {err}"));
                     }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn refresh_containers(&mut self, cx: &mut Context<Self>) {
+        if self.containers_loading {
+            return;
+        }
+        self.containers_loading = true;
+        cx.notify();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let inventory = cx
+                .background_executor()
+                .spawn(async move { coolview_app::probe_containers() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.containers_loading = false;
+                state.containers_inventory = Some(inventory);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn run_container_action(
+        &mut self,
+        runtime: coolview_app::ContainerRuntime,
+        id_or_name: String,
+        action: coolview_app::ContainerAction,
+        cx: &mut Context<Self>,
+    ) {
+        if self.container_action_busy.is_some() {
+            return;
+        }
+        self.container_action_busy = Some(id_or_name.clone());
+        cx.notify();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let r = coolview_app::run_container_action(runtime, &id_or_name, action);
+                    let inv = coolview_app::probe_containers();
+                    (r, inv)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.container_action_busy = None;
+                state.containers_inventory = Some(res.1);
+                match res.0 {
+                    Ok(msg) => state.status_message = Some(msg),
+                    Err(err) => state.status_message = Some(err),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn fetch_container_logs_async(
+        &mut self,
+        runtime: coolview_app::ContainerRuntime,
+        id_or_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.container_log_target = Some(format!("{} · {id_or_name}", runtime.label()));
+        self.container_log_text = "Loading logs...".to_string();
+        cx.notify();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move { coolview_app::fetch_container_logs(runtime, &id_or_name, 120) })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                match res {
+                    Ok(text) => state.container_log_text = text,
+                    Err(err) => state.container_log_text = format!("Failed to fetch logs: {err}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn clear_container_logs(&mut self, cx: &mut Context<Self>) {
+        self.container_log_target = None;
+        self.container_log_text.clear();
+        cx.notify();
+    }
+
+    pub fn open_container_shell_action(
+        &mut self,
+        runtime: coolview_app::ContainerRuntime,
+        id_or_name: String,
+        cx: &mut Context<Self>,
+    ) {
+        match coolview_app::open_container_shell(runtime, &id_or_name) {
+            Ok(msg) => self.status_message = Some(msg),
+            Err(err) => self.status_message = Some(err),
+        }
+        cx.notify();
+    }
+
+    pub fn prune_container_cache_async(
+        &mut self,
+        runtime: coolview_app::ContainerRuntime,
+        cx: &mut Context<Self>,
+    ) {
+        if self.container_action_busy.is_some() {
+            return;
+        }
+        self.container_action_busy = Some("prune".to_string());
+        cx.notify();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let res = cx
+                .background_executor()
+                .spawn(async move {
+                    let r = coolview_app::prune_container_cache(runtime);
+                    let inv = coolview_app::probe_containers();
+                    (r, inv)
+                })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.container_action_busy = None;
+                state.containers_inventory = Some(res.1);
+                match res.0 {
+                    Ok(msg) => state.status_message = Some(msg),
+                    Err(err) => state.status_message = Some(err),
                 }
                 cx.notify();
             });

@@ -6,8 +6,11 @@ license.workspace = true
 description = "Cross-distro Linux App Market, GitHub/Flathub resolver, managed AppImage host, and developer environment provisioner"
 
 [dependencies]
+coolview-rules.workspace = true
 dirs.workspace = true
 libc.workspace = true
+regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
+toml.workspace = true

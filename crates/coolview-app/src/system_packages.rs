@@ -145,21 +145,7 @@ const WARNING_PREFIXES: &[&str] = &[
 
 /// Returns `true` if upgrading this package typically benefits from a system reboot.
 pub fn is_kernel_or_driver_package(pkg: &str) -> bool {
-    let lower = pkg.trim().to_ascii_lowercase();
-    lower.starts_with("linux-image")
-        || lower.starts_with("linux-headers")
-        || lower.starts_with("linux-modules")
-        || lower == "linux"
-        || lower == "linux-lts"
-        || lower == "linux-zen"
-        || lower == "kernel"
-        || lower == "kernel-core"
-        || lower.starts_with("nvidia-")
-        || lower.starts_with("mesa-")
-        || lower.starts_with("amdgpu")
-        || lower.starts_with("systemd")
-        || lower.starts_with("libc6")
-        || lower == "glibc"
+    coolview_rules::is_kernel_or_driver_pkg(pkg)
 }
 
 /// Classify a system package into `Normal`, `Warning`, or `CriticalLocked`.
@@ -172,41 +158,33 @@ pub fn classify_package_risk(
         return PackageRiskLevel::Normal;
     }
 
-    if let Some(krel) = running_kernel_release {
-        let krel_lower = krel.trim().to_ascii_lowercase();
-        if !krel_lower.is_empty()
-            && (lower == format!("linux-image-{krel_lower}")
-                || lower == format!("linux-modules-{krel_lower}")
-                || lower == format!("kernel-core-{krel_lower}"))
-        {
-            return PackageRiskLevel::CriticalLocked;
+    match coolview_rules::classify_system_package_risk(&lower, running_kernel_release, 1).0 {
+        coolview_rules::PackageRiskTier::CriticalLocked => {
+            let is_downgradable_warning = matches!(
+                lower.as_str(),
+                "network-manager" | "networkmanager" | "flatpak" | "snapd" | "openssh"
+            ) || lower.starts_with("plasma-desktop")
+                || lower.starts_with("gnome-shell")
+                || lower.starts_with("gnome-session")
+                || lower.starts_with("kwin");
+            if is_downgradable_warning {
+                return PackageRiskLevel::Warning;
+            }
+            PackageRiskLevel::CriticalLocked
+        }
+        coolview_rules::PackageRiskTier::Warning => PackageRiskLevel::Warning,
+        coolview_rules::PackageRiskTier::Normal => {
+            if is_protected_package(&lower) {
+                PackageRiskLevel::CriticalLocked
+            } else if WARNING_EXACT.contains(&lower.as_str())
+                || WARNING_PREFIXES.iter().any(|p| lower.starts_with(p))
+            {
+                PackageRiskLevel::Warning
+            } else {
+                PackageRiskLevel::Normal
+            }
         }
     }
-
-    // Core unbreakable packages (glibc, systemd, package managers, bootloader, coolview).
-    if is_protected_package(&lower) {
-        // Desktop shells & network manager can be downgraded from CriticalLocked to Warning
-        // only when they aren't core init/libc/pkgmgr, keeping init/pkgmgr strictly locked.
-        let is_downgradable_warning = matches!(
-            lower.as_str(),
-            "network-manager" | "networkmanager" | "flatpak" | "snapd" | "openssh"
-        ) || lower.starts_with("plasma-desktop")
-            || lower.starts_with("gnome-shell")
-            || lower.starts_with("gnome-session")
-            || lower.starts_with("kwin");
-        if is_downgradable_warning {
-            return PackageRiskLevel::Warning;
-        }
-        return PackageRiskLevel::CriticalLocked;
-    }
-
-    if WARNING_EXACT.contains(&lower.as_str())
-        || WARNING_PREFIXES.iter().any(|p| lower.starts_with(p))
-    {
-        return PackageRiskLevel::Warning;
-    }
-
-    PackageRiskLevel::Normal
 }
 
 /// Build the `(program, args)` command pair for one-click full system upgrade.

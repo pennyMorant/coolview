@@ -21,11 +21,15 @@ use crate::widgets::macos_chrome::{
     sidebar_section_title, subpage_transition,
 };
 
+#[path = "services_containers.rs"]
+mod containers;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ServicesTab {
     SystemdUnits,
     Autostart,
     BootTime,
+    Containers,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,6 +49,7 @@ pub struct ServicesView {
     search_query: String,
     selected_log_unit: Option<(String, ServiceScope)>,
     service_log_text: String,
+    confirm_container_prune: bool,
 }
 
 impl ServicesView {
@@ -58,6 +63,7 @@ impl ServicesView {
             search_query: String::new(),
             selected_log_unit: None,
             service_log_text: String::new(),
+            confirm_container_prune: false,
         }
     }
 
@@ -2335,6 +2341,11 @@ impl Render for ServicesView {
         let enabled_startups = state.startup_cache.iter().filter(|e| e.enabled).count();
         let boot_timing_report = state.boot_timing_cache.clone();
         let boot_timing_loading = state.boot_timing_loading;
+        let containers_inventory = state.containers_inventory.clone();
+        let containers_loading = state.containers_loading;
+        let container_action_busy = state.container_action_busy.clone();
+        let container_log_target = state.container_log_target.clone();
+        let container_log_text = state.container_log_text.clone();
 
         let failed_units: Vec<String> = state
             .services_cache
@@ -2487,6 +2498,26 @@ impl Render for ServicesView {
                             cx.notify();
                         })),
                     )
+                    .child(
+                        sidebar_nav_row(
+                            "svc-nav-containers",
+                            IconName::Layers,
+                            t(lang, "容器与开发盒", "Containers"),
+                            containers_inventory.as_ref().map(|inv| {
+                                let running = inv.containers.iter().filter(|c| c.running).count();
+                                (
+                                    format!("{running}/{}", inv.containers.len()),
+                                    neutral_badge.0,
+                                    neutral_badge.1,
+                                )
+                            }),
+                            active_tab == ServicesTab::Containers,
+                            &theme,
+                        )
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.open_containers(cx);
+                        })),
+                    )
                     .child(div().h(px(6.0)))
                     .child(sidebar_section_title(
                         t(lang, "单元状态筛选", "Unit Filter"),
@@ -2596,11 +2627,17 @@ impl Render for ServicesView {
                     IconName::Clock,
                     t(lang, "启动耗时", "Boot Time").to_string(),
                 ),
+                (
+                    ServicesTab::Containers,
+                    IconName::Layers,
+                    t(lang, "容器", "Containers").to_string(),
+                ),
             ];
             let tab_ids = [
                 ServicesTab::SystemdUnits,
                 ServicesTab::Autostart,
                 ServicesTab::BootTime,
+                ServicesTab::Containers,
             ];
             let selected_tab_idx = tab_ids
                 .iter()
@@ -2625,6 +2662,11 @@ impl Render for ServicesView {
                                 && this.telemetry.read(cx).boot_timing_cache.is_none()
                             {
                                 this.telemetry.update(cx, |s, cx| s.refresh_boot_timing(cx));
+                            }
+                            if tab == ServicesTab::Containers
+                                && this.telemetry.read(cx).containers_inventory.is_none()
+                            {
+                                this.telemetry.update(cx, |s, cx| s.refresh_containers(cx));
                             }
                             cx.notify();
                         });
@@ -2730,6 +2772,22 @@ impl Render for ServicesView {
                         boot_timing_report.as_ref(),
                         boot_timing_loading,
                         density,
+                        lang,
+                        &theme,
+                        cx,
+                    ))
+            }
+            ServicesTab::Containers => {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(self.render_containers_pane(
+                        containers_inventory.as_ref(),
+                        containers_loading,
+                        container_action_busy.as_deref(),
+                        container_log_target.as_deref(),
+                        &container_log_text,
                         lang,
                         &theme,
                         cx,

@@ -350,7 +350,7 @@ impl DiagnosticsView {
             )
             .child(
                 div()
-                    .w(px(64.0))
+                    .w(px(96.0))
                     .flex_shrink_0()
                     .flex()
                     .justify_end()
@@ -494,13 +494,19 @@ impl DiagnosticsView {
                                         .child(Self::protocol_label(sock.protocol)),
                                 ),
                         )
-                        .child(
-                            div()
+                        .child({
+                            let is_lan_exposed = sock.state.eq_ignore_ascii_case("LISTEN")
+                                && matches!(
+                                    sock.local_addr.as_str(),
+                                    "0.0.0.0" | "::" | "*" | "[::]"
+                                );
+                            let mut addr_row = div()
                                 .flex_1()
                                 .min_w_0()
                                 .flex()
                                 .flex_row()
                                 .items_center()
+                                .gap(px(4.0))
                                 .font_family(mono_font)
                                 .text_size(px(12.0))
                                 .child(
@@ -508,7 +514,7 @@ impl DiagnosticsView {
                                         .min_w_0()
                                         .text_color(theme.text_secondary)
                                         .truncate()
-                                        .child(SharedString::from(sock.local_addr)),
+                                        .child(SharedString::from(sock.local_addr.clone())),
                                 )
                                 .child(
                                     div()
@@ -517,8 +523,25 @@ impl DiagnosticsView {
                                         .text_color(theme.text_primary)
                                         .whitespace_nowrap()
                                         .child(format!(":{}", sock.local_port)),
-                                ),
-                        );
+                                );
+                            if is_lan_exposed {
+                                addr_row = addr_row.child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px(px(5.0))
+                                        .py(px(1.0))
+                                        .rounded(px(SHAPE_XS))
+                                        .bg(theme.status_warning.opacity(0.14))
+                                        .border_1()
+                                        .border_color(theme.status_warning.opacity(0.35))
+                                        .text_size(px(9.5))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(theme.status_warning)
+                                        .child(t(lang, "对外", "LAN")),
+                                );
+                            }
+                            addr_row
+                        });
 
                     if show_remote_col {
                         row = row.child(
@@ -584,7 +607,7 @@ impl DiagnosticsView {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .text_color(st_fg)
                                             .truncate()
-                                            .child(SharedString::from(sock.state)),
+                                            .child(SharedString::from(sock.state.clone())),
                                     ),
                             ),
                     )
@@ -629,14 +652,51 @@ impl DiagnosticsView {
                         Some(pid) => {
                             let inspect_telemetry = telemetry.clone();
                             let kill_telemetry = telemetry.clone();
-                            div()
-                                .w(px(64.0))
+                            let can_open_http = sock.state.eq_ignore_ascii_case("LISTEN")
+                                && matches!(
+                                    sock.protocol,
+                                    SocketProtocol::Tcp | SocketProtocol::Tcp6
+                                )
+                                && sock.local_port > 0;
+                            let open_port = sock.local_port;
+                            let mut act_row = div()
+                                .w(px(96.0))
                                 .flex_shrink_0()
                                 .flex()
                                 .flex_row()
                                 .items_center()
                                 .justify_end()
-                                .gap(px(5.0))
+                                .gap(px(5.0));
+                            if can_open_http {
+                                act_row = act_row.child(
+                                    div()
+                                        .id(("sock-open", row_idx))
+                                        .w(px(26.0))
+                                        .h(px(26.0))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(theme.surface_container)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .cursor_pointer()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_size(px(12.0))
+                                        .text_color(theme.text_secondary)
+                                        .hover(move |s| {
+                                            s.bg(inspect_hover_bg)
+                                                .border_color(inspect_hover_border)
+                                                .text_color(inspect_hover_fg)
+                                        })
+                                        .on_click(move |_, _, _| {
+                                            crate::command_palette::open_local_port_in_browser(
+                                                open_port,
+                                            );
+                                        })
+                                        .child(IconName::ExternalLink),
+                                );
+                            }
+                            act_row
                                 .child(
                                     div()
                                         .id(("sock-inspect", row_idx))
@@ -2746,6 +2806,11 @@ impl DiagnosticsView {
     }
     pub fn open_disk_radar(&mut self, cx: &mut Context<Self>) {
         self.activate_disk_radar_tab(cx);
+    }
+
+    pub fn open_cleaner(&mut self, cx: &mut Context<Self>) {
+        self.active_tab = DiagnosticsTab::Cleaner;
+        cx.notify();
     }
 
     fn activate_disk_radar_tab(&mut self, cx: &mut Context<Self>) {

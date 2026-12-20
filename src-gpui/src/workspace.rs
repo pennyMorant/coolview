@@ -15,7 +15,9 @@ use gpui_kit::{
     div, linear_color_stop, linear_gradient, px,
 };
 
-use crate::command_palette::{PaletteCommand, default_palette_items, render_command_palette};
+use crate::command_palette::{
+    PaletteCommand, build_palette_items, open_local_port_in_browser, render_command_palette,
+};
 use crate::i18n::t;
 use crate::state::{TelemetryEntity, TelemetryState};
 use crate::theme::{
@@ -148,13 +150,14 @@ impl WorkspaceView {
                     cx.notify();
                 }
                 InputEvent::PressEnter { .. } => {
-                    let lang = this.telemetry.read(cx).resolved_language;
-                    let q = this.palette_query.trim().to_lowercase();
-                    if let Some(first) = default_palette_items(lang).into_iter().find(|item| {
-                        q.is_empty()
-                            || item.title.to_lowercase().contains(&q)
-                            || item.subtitle.to_lowercase().contains(&q)
-                    }) {
+                    let (lang, sockets) = {
+                        let s = this.telemetry.read(cx);
+                        (s.resolved_language, s.sockets_cache.clone())
+                    };
+                    if let Some(first) = build_palette_items(&this.palette_query, &sockets, lang)
+                        .into_iter()
+                        .next()
+                    {
                         this.execute_palette_command(first.command, window, cx);
                     }
                 }
@@ -259,17 +262,33 @@ impl WorkspaceView {
                 self.apps_view
                     .update(cx, |v, cx| v.open_track_repo_modal(window, cx));
             }
+            PaletteCommand::OpenProfileSnapshot => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Apps, cx));
+                self.apps_view
+                    .update(cx, |v, cx| v.open_profile_snapshot_modal(window, cx));
+            }
             PaletteCommand::OpenDiskRadar => {
                 self.telemetry
                     .update(cx, |s, cx| s.set_active_page(ActivePage::Diagnostics, cx));
                 self.diagnostics_view
                     .update(cx, |v, cx| v.open_disk_radar(cx));
             }
+            PaletteCommand::OpenCleaner => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Diagnostics, cx));
+                self.diagnostics_view.update(cx, |v, cx| v.open_cleaner(cx));
+            }
             PaletteCommand::OpenBootTiming => {
                 self.telemetry
                     .update(cx, |s, cx| s.set_active_page(ActivePage::Services, cx));
                 self.services_view
                     .update(cx, |v, cx| v.open_boot_timing(cx));
+            }
+            PaletteCommand::OpenContainers => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Services, cx));
+                self.services_view.update(cx, |v, cx| v.open_containers(cx));
             }
             PaletteCommand::ToggleFreeze => {
                 self.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
@@ -284,6 +303,23 @@ impl WorkspaceView {
             PaletteCommand::JumpPortDiagnostics => {
                 self.telemetry
                     .update(cx, |s, cx| s.set_active_page(ActivePage::Diagnostics, cx));
+            }
+            PaletteCommand::KillListeningPort {
+                pid,
+                port,
+                process_name,
+            } => {
+                self.telemetry.update(cx, |s, cx| {
+                    s.terminate_process_by_pid(pid, cx);
+                    s.show_toast(
+                        format!("Sent SIGTERM to {process_name} (PID {pid}) on :{port}"),
+                        false,
+                        cx,
+                    );
+                });
+            }
+            PaletteCommand::OpenListeningPortInBrowser { port } => {
+                open_local_port_in_browser(port);
             }
             PaletteCommand::ToggleTheme => {
                 self.telemetry.update(cx, |s, cx| s.toggle_theme(cx));
@@ -1429,10 +1465,12 @@ impl Render for WorkspaceView {
         }
 
         if self.palette_open {
+            let sockets_for_palette = self.telemetry.read(cx).sockets_cache.clone();
             let entity_close = cx.entity().downgrade();
             let entity_select = cx.entity().downgrade();
             root = root.child(render_command_palette(
                 &self.palette_query,
+                &sockets_for_palette,
                 &self.palette_input,
                 lang,
                 vw,

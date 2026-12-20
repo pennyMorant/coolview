@@ -46,6 +46,51 @@ impl CancelHandle {
     }
 }
 
+/// Best-effort RAII sleep inhibitor for long-running Linux package operations.
+/// Uses `systemd-inhibit` on Linux when available and releases automatically on drop.
+pub struct SleepInhibitGuard {
+    #[cfg(target_os = "linux")]
+    child: Option<std::process::Child>,
+}
+
+impl SleepInhibitGuard {
+    pub fn acquire(reason: &str) -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let child = Command::new("systemd-inhibit")
+                .args([
+                    "--what=idle:sleep",
+                    "--who=Coolview",
+                    &format!("--why={reason}"),
+                    "--mode=block",
+                    "sleep",
+                    "infinity",
+                ])
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok();
+            Self { child }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = reason;
+            Self {}
+        }
+    }
+}
+
+impl Drop for SleepInhibitGuard {
+    fn drop(&mut self) {
+        #[cfg(target_os = "linux")]
+        if let Some(mut child) = self.child.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Managed AppImage directory & manifest persistence
 // ---------------------------------------------------------------------------
@@ -1086,6 +1131,7 @@ pub fn run_market_install_streaming<F>(
 where
     F: FnMut(String),
 {
+    let _inhibit = SleepInhibitGuard::acquire("Coolview application install");
     if cancel.is_cancelled() {
         return Err("Installation cancelled.".to_string());
     }

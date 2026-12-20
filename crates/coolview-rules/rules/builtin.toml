@@ -1,0 +1,1217 @@
+# Coolview Built-in Software Source & Update Rules
+# Covers all 5 non-system-repo software categories:
+#   1. Official Directory Archive Clients (Android Studio, JetBrains IDEs, Blender, Firefox, Thunderbird, Telegram, Postman, Zed, Sublime)
+#   2. Official Web DEB/RPM & 302 Redirect Clients (Discord, Zoom, VS Code, Cursor, WeChat, QQ, WPS, Clash Verge Rev, v2rayN)
+#   3. Portable AppImage Desktop Clients (Obsidian, Cherry Studio, LM Studio, LocalSend, OrcaSlicer, Bambu Studio, FreeCAD)
+#   4. Standalone CLI / TUI Binaries (lazygit, lazydocker, yazi, helix, neovim, ripgrep, fd, bat, eza, fzf, starship, zoxide, delta, gh, k9s, rclone, yt-dlp, sing-box, mihomo, frp, caddy, cloudflared)
+#
+# Users can override or add rules by dropping TOML files into:
+#   ~/.config/coolview/update_rules.d/*.toml
+
+# =============================================================================
+# 1. Official Directory Archive Clients
+# =============================================================================
+
+[[rules]]
+id = "android-studio"
+name = "Android Studio"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-studio.desktop", "android-studio.desktop"]
+search_dirs = ["/opt/android-studio", "~/android-studio", "~/.local/opt/android-studio", "~/Applications/android-studio"]
+version_source = "product_info_json"
+verify_entries = ["bin/studio", "bin/studio.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "android_studio"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/studio64.vmoptions", "bin/idea.properties"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-idea-ultimate"
+name = "IntelliJ IDEA Ultimate"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-idea.desktop"]
+search_dirs = ["/opt/idea-IU*", "~/Applications/idea-IU*", "~/.local/opt/idea-IU*", "/opt/intellij-idea-ultimate"]
+version_source = "product_info_json"
+verify_entries = ["bin/idea", "bin/idea.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "IIU"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/idea64.vmoptions", "bin/idea.properties"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-idea-community"
+name = "IntelliJ IDEA Community"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-idea-ce.desktop"]
+search_dirs = ["/opt/idea-IC*", "~/Applications/idea-IC*", "~/.local/opt/idea-IC*"]
+version_source = "product_info_json"
+verify_entries = ["bin/idea", "bin/idea.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "IIC"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/idea64.vmoptions", "bin/idea.properties"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-clion"
+name = "CLion"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-clion.desktop"]
+search_dirs = ["/opt/clion*", "/opt/CLion*", "~/Applications/clion*", "~/.local/opt/clion*"]
+version_source = "product_info_json"
+verify_entries = ["bin/clion", "bin/clion.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "CL"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/clion64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-rustrover"
+name = "RustRover"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-rustrover.desktop"]
+search_dirs = ["/opt/RustRover*", "/opt/rustrover*", "~/Applications/RustRover*", "~/.local/opt/RustRover*"]
+version_source = "product_info_json"
+verify_entries = ["bin/rustrover", "bin/rustrover.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "RR"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/rustrover64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-pycharm"
+name = "PyCharm Professional"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-pycharm.desktop"]
+search_dirs = ["/opt/pycharm-*", "/opt/PyCharm*", "~/Applications/pycharm*", "~/.local/opt/pycharm*"]
+version_source = "product_info_json"
+verify_entries = ["bin/pycharm", "bin/pycharm.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "PCP"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/pycharm64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-goland"
+name = "GoLand"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-goland.desktop"]
+search_dirs = ["/opt/GoLand*", "/opt/goland*", "~/Applications/GoLand*", "~/.local/opt/GoLand*"]
+version_source = "product_info_json"
+verify_entries = ["bin/goland", "bin/goland.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "GO"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/goland64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-webstorm"
+name = "WebStorm"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-webstorm.desktop"]
+search_dirs = ["/opt/WebStorm*", "/opt/webstorm*", "~/Applications/WebStorm*", "~/.local/opt/WebStorm*"]
+version_source = "product_info_json"
+verify_entries = ["bin/webstorm", "bin/webstorm.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "WS"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/webstorm64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-datagrip"
+name = "DataGrip"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-datagrip.desktop"]
+search_dirs = ["/opt/DataGrip*", "/opt/datagrip*", "~/Applications/DataGrip*", "~/.local/opt/DataGrip*"]
+version_source = "product_info_json"
+verify_entries = ["bin/datagrip", "bin/datagrip.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "DG"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/datagrip64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-rider"
+name = "Rider"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-rider.desktop"]
+search_dirs = ["/opt/JetBrains Rider*", "/opt/rider*", "~/Applications/rider*", "~/.local/opt/rider*"]
+version_source = "product_info_json"
+verify_entries = ["bin/rider", "bin/rider.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "RD"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/rider64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "jetbrains-phpstorm"
+name = "PhpStorm"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["jetbrains-phpstorm.desktop"]
+search_dirs = ["/opt/PhpStorm*", "/opt/phpstorm*", "~/Applications/PhpStorm*", "~/.local/opt/PhpStorm*"]
+version_source = "product_info_json"
+verify_entries = ["bin/phpstorm", "bin/phpstorm.sh"]
+
+[rules.provider]
+kind = "vendor_feed"
+adapter = "jetbrains"
+product_code = "PS"
+channel = "release"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+preserve_files = ["bin/phpstorm64.vmoptions"]
+require_sha256 = true
+backup_for_rollback = true
+
+[[rules]]
+id = "telegram-desktop"
+name = "Telegram Desktop"
+category = "social"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["org.telegram.desktop.desktop", "telegramdesktop.desktop"]
+search_dirs = ["/opt/Telegram", "~/Applications/Telegram", "~/.local/opt/Telegram"]
+version_source = "cli"
+version_args = ["--version"]
+verify_entries = ["Telegram"]
+
+[rules.provider]
+kind = "github_release"
+repo = "telegramdesktop/tdesktop"
+asset_pattern = "tsetup"
+
+[rules.install]
+archive_format = "tar.xz"
+strip_top_dir = true
+backup_for_rollback = true
+
+[[rules]]
+id = "blender-official"
+name = "Blender"
+category = "media_creative"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["blender.desktop"]
+search_dirs = ["/opt/blender*", "~/Applications/blender*", "~/.local/opt/blender*"]
+version_source = "cli"
+version_args = ["--version"]
+verify_entries = ["blender"]
+
+[rules.provider]
+kind = "manual_download"
+host = "www.blender.org"
+endpoint_path = "/download/"
+
+[rules.install]
+archive_format = "tar.xz"
+strip_top_dir = true
+backup_for_rollback = true
+
+[[rules]]
+id = "firefox-official"
+name = "Firefox (Official Tarball)"
+category = "browsers_net"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["firefox-official.desktop"]
+search_dirs = ["/opt/firefox", "~/Applications/firefox", "~/.local/opt/firefox"]
+version_source = "version_file"
+version_file = "application.ini"
+version_regex = "(?m)^Version=([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+verify_entries = ["firefox"]
+
+[rules.provider]
+kind = "redirect_url"
+host = "download.mozilla.org"
+endpoint_path = "/?product=firefox-latest-ssl&os=linux64&lang=en-US"
+version_regex = "firefox-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar"
+
+[rules.install]
+archive_format = "tar.xz"
+strip_top_dir = true
+backup_for_rollback = true
+
+[[rules]]
+id = "thunderbird-official"
+name = "Thunderbird (Official Tarball)"
+category = "social"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["thunderbird-official.desktop"]
+search_dirs = ["/opt/thunderbird", "~/Applications/thunderbird", "~/.local/opt/thunderbird"]
+version_source = "version_file"
+version_file = "application.ini"
+version_regex = "(?m)^Version=([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)"
+verify_entries = ["thunderbird"]
+
+[rules.provider]
+kind = "redirect_url"
+host = "download.mozilla.org"
+endpoint_path = "/?product=thunderbird-latest-ssl&os=linux64&lang=en-US"
+version_regex = "thunderbird-([0-9]+\\.[0-9]+(?:\\.[0-9]+)?)\\.tar"
+
+[rules.install]
+archive_format = "tar.xz"
+strip_top_dir = true
+backup_for_rollback = true
+
+[[rules]]
+id = "postman"
+name = "Postman"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["postman.desktop", "Postman.desktop"]
+search_dirs = ["/opt/Postman", "~/Applications/Postman", "~/.local/opt/Postman"]
+version_source = "package_json"
+verify_entries = ["Postman", "app/Postman"]
+
+[rules.provider]
+kind = "redirect_url"
+host = "dl.pstmn.io"
+endpoint_path = "/download/latest/linux_64"
+version_regex = "postman-linux-x64-([0-9]+\\.[0-9]+\\.[0-9]+)\\.tar\\.gz"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+backup_for_rollback = true
+
+[[rules]]
+id = "zed-editor"
+name = "Zed"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["dev.zed.Zed.desktop"]
+search_dirs = ["~/.local/zed.app", "/opt/zed.app"]
+version_source = "cli"
+version_args = ["--version"]
+verify_entries = ["bin/zed"]
+
+[rules.provider]
+kind = "github_release"
+repo = "zed-industries/zed"
+asset_pattern = "zed-linux-"
+
+[rules.install]
+archive_format = "tar.gz"
+strip_top_dir = true
+backup_for_rollback = true
+
+[[rules]]
+id = "sublime-text"
+name = "Sublime Text"
+category = "dev_tools"
+target_kind = "directory"
+
+[rules.detect]
+desktop_ids = ["sublime_text.desktop"]
+search_dirs = ["/opt/sublime_text", "~/Applications/sublime_text", "~/.local/opt/sublime_text"]
+version_source = "cli"
+version_args = ["--version"]
+verify_entries = ["sublime_text"]
+
+[rules.provider]
+kind = "manual_download"
+host = "www.sublimetext.com"
+endpoint_path = "/download"
+
+[rules.install]
+archive_format = "tar.xz"
+strip_top_dir = true
+backup_for_rollback = true
+
+# =============================================================================
+# 2. Official Web DEB/RPM & 302 Redirect Desktop Clients
+# =============================================================================
+
+[[rules]]
+id = "discord"
+name = "Discord"
+category = "social"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["discord.desktop"]
+package_names = ["discord"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "redirect_url"
+host = "discord.com"
+endpoint_path = "/api/download?platform=linux&format=deb"
+version_regex = "discord-([0-9]+\\.[0-9]+\\.[0-9]+)\\.deb"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+[[rules]]
+id = "zoom"
+name = "Zoom Workplace"
+category = "social"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["Zoom.desktop"]
+package_names = ["zoom"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "redirect_url"
+host = "zoom.us"
+endpoint_path = "/client/latest/zoom_amd64.deb"
+version_regex = "/([0-9]+\\.[0-9]+\\.[0-9]+(?:\\.[0-9]+)?)/zoom"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+[[rules]]
+id = "vscode-official"
+name = "Visual Studio Code"
+category = "dev_tools"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["code.desktop"]
+package_names = ["code"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "redirect_url"
+host = "code.visualstudio.com"
+endpoint_path = "/sha/download?build=stable&os=linux-deb-x64"
+version_regex = "code_([0-9]+\\.[0-9]+\\.[0-9]+)"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+[[rules]]
+id = "cursor"
+name = "Cursor"
+category = "ai_agents"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["cursor.desktop"]
+package_names = ["cursor"]
+version_source = "auto"
+
+[rules.provider]
+kind = "manual_download"
+host = "www.cursor.com"
+endpoint_path = "/downloads"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+[[rules]]
+id = "wechat-linux"
+name = "WeChat (Linux)"
+category = "social"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["wechat.desktop"]
+package_names = ["wechat", "wechat-universal"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "manual_download"
+host = "linux.weixin.qq.com"
+endpoint_path = "/"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+[[rules]]
+id = "linuxqq"
+name = "QQ (Linux)"
+category = "social"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["qq.desktop", "linuxqq.desktop"]
+package_names = ["linuxqq"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "manual_download"
+host = "im.qq.com"
+endpoint_path = "/linuxqq/index.shtml"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+[[rules]]
+id = "wps-office"
+name = "WPS Office"
+category = "productivity"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["wps-office-prometheus.desktop", "wps-office-wps.desktop"]
+package_names = ["wps-office"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "manual_download"
+host = "linux.wps.cn"
+endpoint_path = "/"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+[[rules]]
+id = "clash-verge-rev"
+name = "Clash Verge Rev"
+category = "browsers_net"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["clash-verge.desktop"]
+package_names = ["clash-verge"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "github_release"
+repo = "clash-verge-rev/clash-verge-rev"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+[[rules]]
+id = "v2rayn"
+name = "v2rayN"
+category = "browsers_net"
+target_kind = "deb"
+
+[rules.detect]
+desktop_ids = ["v2rayN.desktop", "v2rayn.desktop"]
+package_names = ["v2rayn"]
+version_source = "dpkg"
+
+[rules.provider]
+kind = "github_release"
+repo = "2dust/v2rayN"
+
+[rules.install]
+archive_format = "deb"
+backup_for_rollback = false
+
+# =============================================================================
+# 3. Portable AppImage Desktop Clients
+# =============================================================================
+
+[[rules]]
+id = "obsidian"
+name = "Obsidian"
+category = "productivity"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["obsidian.desktop"]
+package_names = ["obsidian"]
+version_source = "auto"
+
+[rules.provider]
+kind = "github_release"
+repo = "obsidianmd/obsidian-releases"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+[[rules]]
+id = "cherry-studio"
+name = "Cherry Studio"
+category = "ai_agents"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["cherrystudio.desktop", "cherry-studio.desktop"]
+version_source = "auto"
+
+[rules.provider]
+kind = "github_release"
+repo = "CherryHQ/cherry-studio"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+[[rules]]
+id = "lm-studio"
+name = "LM Studio"
+category = "ai_agents"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["lm-studio.desktop"]
+version_source = "filename"
+
+[rules.provider]
+kind = "manual_download"
+host = "lmstudio.ai"
+endpoint_path = "/"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+[[rules]]
+id = "localsend"
+name = "LocalSend"
+category = "browsers_net"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["localsend_app.desktop", "org.localsend.localsend_app.desktop"]
+package_names = ["localsend"]
+version_source = "auto"
+
+[rules.provider]
+kind = "github_release"
+repo = "localsend/localsend"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+[[rules]]
+id = "orcaslicer"
+name = "OrcaSlicer"
+category = "media_creative"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["OrcaSlicer.desktop"]
+version_source = "filename"
+
+[rules.provider]
+kind = "github_release"
+repo = "SoftFever/OrcaSlicer"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+[[rules]]
+id = "bambu-studio"
+name = "Bambu Studio"
+category = "media_creative"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["BambuStudio.desktop"]
+version_source = "filename"
+
+[rules.provider]
+kind = "github_release"
+repo = "bambulab/BambuStudio"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+[[rules]]
+id = "freecad"
+name = "FreeCAD"
+category = "media_creative"
+target_kind = "appimage"
+
+[rules.detect]
+desktop_ids = ["org.freecad.FreeCAD.desktop"]
+version_source = "filename"
+
+[rules.provider]
+kind = "github_release"
+repo = "FreeCAD/FreeCAD"
+
+[rules.install]
+archive_format = "AppImage"
+backup_for_rollback = true
+
+# =============================================================================
+# 4. Standalone CLI / TUI Binaries
+# =============================================================================
+
+[[rules]]
+id = "lazygit"
+name = "lazygit"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["lazygit"]
+version_source = "cli"
+version_args = ["--version"]
+version_regex = "version=([0-9]+\\.[0-9]+\\.[0-9]+)"
+
+[rules.provider]
+kind = "github_release"
+repo = "jesseduffield/lazygit"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "lazygit"
+backup_for_rollback = true
+
+[[rules]]
+id = "lazydocker"
+name = "lazydocker"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["lazydocker"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "jesseduffield/lazydocker"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "lazydocker"
+backup_for_rollback = true
+
+[[rules]]
+id = "yazi"
+name = "Yazi"
+category = "system_utils"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["yazi"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "sxyazi/yazi"
+
+[rules.install]
+archive_format = "zip"
+binary_name = "yazi"
+backup_for_rollback = true
+
+[[rules]]
+id = "helix"
+name = "Helix Editor"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["hx"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "helix-editor/helix"
+
+[rules.install]
+archive_format = "tar.xz"
+binary_name = "hx"
+backup_for_rollback = true
+
+[[rules]]
+id = "neovim"
+name = "Neovim"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["nvim"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "neovim/neovim"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "nvim"
+backup_for_rollback = true
+
+[[rules]]
+id = "ripgrep"
+name = "ripgrep"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["rg"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "BurntSushi/ripgrep"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "rg"
+backup_for_rollback = true
+
+[[rules]]
+id = "fd"
+name = "fd"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["fd"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "sharkdp/fd"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "fd"
+backup_for_rollback = true
+
+[[rules]]
+id = "bat"
+name = "bat"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["bat"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "sharkdp/bat"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "bat"
+backup_for_rollback = true
+
+[[rules]]
+id = "eza"
+name = "eza"
+category = "system_utils"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["eza"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "eza-community/eza"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "eza"
+backup_for_rollback = true
+
+[[rules]]
+id = "fzf"
+name = "fzf"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["fzf"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "junegunn/fzf"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "fzf"
+backup_for_rollback = true
+
+[[rules]]
+id = "starship"
+name = "Starship"
+category = "system_utils"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["starship"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "starship/starship"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "starship"
+backup_for_rollback = true
+
+[[rules]]
+id = "zoxide"
+name = "zoxide"
+category = "system_utils"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["zoxide"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "ajeetdsouza/zoxide"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "zoxide"
+backup_for_rollback = true
+
+[[rules]]
+id = "git-delta"
+name = "delta"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["delta"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "dandavison/delta"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "delta"
+backup_for_rollback = true
+
+[[rules]]
+id = "github-cli"
+name = "GitHub CLI"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["gh"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "cli/cli"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "gh"
+backup_for_rollback = true
+
+[[rules]]
+id = "k9s"
+name = "k9s"
+category = "dev_tools"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["k9s"]
+version_source = "cli"
+version_args = ["version", "--short"]
+
+[rules.provider]
+kind = "github_release"
+repo = "derailed/k9s"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "k9s"
+backup_for_rollback = true
+
+[[rules]]
+id = "rclone"
+name = "rclone"
+category = "system_utils"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["rclone"]
+version_source = "cli"
+version_args = ["version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "rclone/rclone"
+
+[rules.install]
+archive_format = "zip"
+binary_name = "rclone"
+backup_for_rollback = true
+
+[[rules]]
+id = "yt-dlp"
+name = "yt-dlp"
+category = "media_creative"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["yt-dlp"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "yt-dlp/yt-dlp"
+asset_pattern = "yt-dlp_linux"
+
+[rules.install]
+archive_format = "binary"
+binary_name = "yt-dlp"
+backup_for_rollback = true
+
+[[rules]]
+id = "sing-box"
+name = "sing-box"
+category = "browsers_net"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["sing-box"]
+version_source = "cli"
+version_args = ["version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "SagerNet/sing-box"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "sing-box"
+backup_for_rollback = true
+
+[[rules]]
+id = "mihomo"
+name = "mihomo"
+category = "browsers_net"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["mihomo"]
+version_source = "cli"
+version_args = ["-v"]
+
+[rules.provider]
+kind = "github_release"
+repo = "MetaCubeX/mihomo"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "mihomo"
+backup_for_rollback = true
+
+[[rules]]
+id = "frp"
+name = "frp"
+category = "browsers_net"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["frpc", "frps"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "fatedier/frp"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "frpc"
+backup_for_rollback = true
+
+[[rules]]
+id = "caddy"
+name = "Caddy"
+category = "browsers_net"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["caddy"]
+version_source = "cli"
+version_args = ["version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "caddyserver/caddy"
+
+[rules.install]
+archive_format = "tar.gz"
+binary_name = "caddy"
+backup_for_rollback = true
+
+[[rules]]
+id = "cloudflared"
+name = "cloudflared"
+category = "browsers_net"
+target_kind = "binary"
+
+[rules.detect]
+binary_names = ["cloudflared"]
+version_source = "cli"
+version_args = ["--version"]
+
+[rules.provider]
+kind = "github_release"
+repo = "cloudflare/cloudflared"
+asset_pattern = "cloudflared-linux-"
+
+[rules.install]
+archive_format = "binary"
+binary_name = "cloudflared"
+backup_for_rollback = true

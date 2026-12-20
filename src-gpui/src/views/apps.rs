@@ -30,6 +30,8 @@ use crate::widgets::macos_chrome::{
     subpage_transition,
 };
 
+#[path = "apps_profile.rs"]
+mod profile;
 #[path = "apps_system_packages.rs"]
 mod system_packages;
 #[path = "apps_updates.rs"]
@@ -106,6 +108,7 @@ impl TaskFilter {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ThirdPartySourceFilter {
     All,
+    OfficialPkg,
     AppImage,
     Sideloaded,
     Toolchains,
@@ -171,6 +174,28 @@ pub struct AppsView {
     bind_target: Option<ThirdPartySoftwareItem>,
     bind_repo_input: Entity<InputState>,
     bind_modal_error: Option<String>,
+    local_pkg_target: Option<ThirdPartySoftwareItem>,
+    local_pkg_path_input: Entity<InputState>,
+    local_pkg_modal_error: Option<String>,
+
+    // Machine Profile Snapshot state
+    profile_modal_open: bool,
+    profile_path_input: Entity<InputState>,
+    profile_snapshot: Option<coolview_market::MachineProfileSnapshot>,
+    profile_diff_plan: Option<coolview_market::ProfileDiffPlan>,
+    profile_selected_ids: HashSet<String>,
+    profile_modal_error: Option<String>,
+
+    // .desktop Launcher & Env Tweaker state
+    tweaker_target: Option<InstalledApp>,
+    tweaker_status: Option<coolview_app::DesktopTweakStatus>,
+    tweaker_fcitx5: bool,
+    tweaker_dgpu: bool,
+    tweaker_proxy_input: Entity<InputState>,
+    tweaker_scale_input: Entity<InputState>,
+    tweaker_extra_env_input: Entity<InputState>,
+    tweaker_extra_args_input: Entity<InputState>,
+    tweaker_error: Option<String>,
 
     // Transient clipboard feedback key
     copied_key: Option<String>,
@@ -189,7 +214,23 @@ impl AppsView {
             InputState::new(window, cx).placeholder("~/Applications/App.AppImage (optional)")
         });
         let bind_repo_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("owner/repo or https://github.com/owner/repo")
+            InputState::new(window, cx).placeholder("owner/repo or github.com/owner/repo")
+        });
+        let local_pkg_path_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("~/Downloads/android-studio-*.tar.gz / .deb / .rpm / .AppImage")
+        });
+        let profile_path_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("~/coolview-profile.toml"));
+        let tweaker_proxy_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Proxy URL (e.g. socks5://127.0.0.1:7890)")
+        });
+        let tweaker_scale_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("HiDPI Scale (e.g. 1.5 or 2)"));
+        let tweaker_extra_env_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Extra env (KEY=VALUE ...)"));
+        let tweaker_extra_args_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Extra CLI flags (e.g. --disable-gpu-sandbox)")
         });
         Self {
             telemetry,
@@ -233,6 +274,24 @@ impl AppsView {
             bind_target: None,
             bind_repo_input,
             bind_modal_error: None,
+            local_pkg_target: None,
+            local_pkg_path_input,
+            local_pkg_modal_error: None,
+            profile_modal_open: false,
+            profile_path_input,
+            profile_snapshot: None,
+            profile_diff_plan: None,
+            profile_selected_ids: HashSet::new(),
+            profile_modal_error: None,
+            tweaker_target: None,
+            tweaker_status: None,
+            tweaker_fcitx5: false,
+            tweaker_dgpu: false,
+            tweaker_proxy_input,
+            tweaker_scale_input,
+            tweaker_extra_env_input,
+            tweaker_extra_args_input,
+            tweaker_error: None,
             copied_key: None,
             icon_poll_active: false,
             last_icon_rev: crate::market_icons::icon_revision(),
@@ -5961,7 +6020,45 @@ impl AppsView {
                 .into_any_element()
         };
 
-        panel.child(scroll_body).child(cta)
+        let mut footer = div().flex_shrink_0().flex().flex_col().gap(px(8.0));
+        if app.desktop_file.is_some() {
+            let app_for_tweak = app.clone();
+            let hover_bg = theme.surface_highest;
+            let hover_border = theme.border_strong;
+            footer = footer.child(
+                div()
+                    .id("apps-desktop-tweak-cta")
+                    .w_full()
+                    .h(px(34.0))
+                    .px(px(14.0))
+                    .rounded(px(SHAPE_SM))
+                    .bg(theme.surface_high)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover_bg).border_color(hover_border))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(6.0))
+                    .text_size(px(12.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_primary)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_desktop_tweaker_modal(app_for_tweak.clone(), window, cx);
+                    }))
+                    .child(Self::render_icon(IconName::Settings, 13.0, theme.accent))
+                    .child(t(
+                        lang,
+                        "启动参数与环境变量微调 (.desktop)",
+                        "Launcher & Env Tweaks (.desktop)",
+                    )),
+            );
+        }
+        footer = footer.child(cta);
+
+        panel.child(scroll_body).child(footer)
     }
 
     fn render_confirm_modal(
@@ -6404,6 +6501,20 @@ impl AppsView {
         });
         cx.notify();
     }
+
+    pub(super) fn open_local_pkg_modal(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.local_pkg_target = Some(item);
+        self.local_pkg_modal_error = None;
+        self.local_pkg_path_input.update(cx, |input, cx| {
+            input.set_value("", window, cx);
+        });
+        cx.notify();
+    }
 }
 
 impl Render for AppsView {
@@ -6710,6 +6821,24 @@ impl Render for AppsView {
                                         this.installed_submode = InstalledSubMode::UpdatesCenter;
                                         cx.notify();
                                     })),
+                            )
+                            .child(
+                                div()
+                                    .id("installed-profile-snapshot-btn")
+                                    .px(px(10.0))
+                                    .py(px(4.5))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.surface_high)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .text_size(px(11.5))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .child(t(lang, "装机配方 (导出/复原)", "Profile Snapshot"))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_profile_snapshot_modal(window, cx);
+                                    })),
                             ),
                     );
                 let inner_body = match self.installed_submode {
@@ -6812,6 +6941,18 @@ impl Render for AppsView {
             .bind_target
             .clone()
             .map(|target| self.render_bind_repo_modal(&target, vw, lang, &theme, cx));
+        let local_pkg_modal = self
+            .local_pkg_target
+            .clone()
+            .map(|target| self.render_local_pkg_modal(&target, vw, lang, &theme, cx));
+        let profile_modal = self
+            .profile_modal_open
+            .then(|| self.render_profile_snapshot_modal(vw, vh, lang, &theme, cx));
+        let tweaker_modal = self
+            .tweaker_target
+            .clone()
+            .zip(self.tweaker_status.clone())
+            .map(|(app, st)| self.render_desktop_tweaker_modal(&app, &st, vw, lang, &theme, cx));
         let sys_pkg_modal = self.sys_pkg_remove_preview.as_ref().map(|preview| {
             let mgr = system_packages_report
                 .as_ref()
@@ -6844,6 +6985,15 @@ impl Render for AppsView {
             root = root.child(modal);
         }
         if let Some(modal) = bind_modal {
+            root = root.child(modal);
+        }
+        if let Some(modal) = local_pkg_modal {
+            root = root.child(modal);
+        }
+        if let Some(modal) = profile_modal {
+            root = root.child(modal);
+        }
+        if let Some(modal) = tweaker_modal {
             root = root.child(modal);
         }
         if let Some(modal) = sys_pkg_modal {

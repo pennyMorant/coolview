@@ -87,8 +87,12 @@ impl AppsView {
         theme: &ThemePalette,
     ) -> (Hsla, Hsla) {
         match source {
-            ThirdPartySource::ManagedAppImage => (theme.gpu_emerald_fill, theme.gpu_emerald),
-            ThirdPartySource::LocalAppImage => (theme.cpu_blue_fill, theme.cpu_blue),
+            ThirdPartySource::ManagedAppImage | ThirdPartySource::OfficialDirectory => {
+                (theme.gpu_emerald_fill, theme.gpu_emerald)
+            }
+            ThirdPartySource::LocalAppImage | ThirdPartySource::VendorPackage => {
+                (theme.cpu_blue_fill, theme.cpu_blue)
+            }
             ThirdPartySource::SideloadedDeb
             | ThirdPartySource::SideloadedRpm
             | ThirdPartySource::ArchForeign => (theme.mem_violet_fill, theme.mem_violet),
@@ -126,6 +130,10 @@ impl AppsView {
                 .badge(is_zh)
                 .to_ascii_lowercase()
                 .contains(query_lower)
+            || item
+                .provider_badge
+                .as_deref()
+                .is_some_and(|b| b.to_ascii_lowercase().contains(query_lower))
     }
 
     fn third_party_matches_source_filter(
@@ -134,6 +142,10 @@ impl AppsView {
     ) -> bool {
         match filter {
             ThirdPartySourceFilter::All => true,
+            ThirdPartySourceFilter::OfficialPkg => matches!(
+                source,
+                ThirdPartySource::OfficialDirectory | ThirdPartySource::VendorPackage
+            ),
             ThirdPartySourceFilter::AppImage => matches!(
                 source,
                 ThirdPartySource::ManagedAppImage | ThirdPartySource::LocalAppImage
@@ -293,6 +305,24 @@ impl AppsView {
         cx.notify();
     }
 
+    fn submit_local_pkg_modal(&mut self, target: ThirdPartySoftwareItem, cx: &mut Context<Self>) {
+        let raw = self.local_pkg_path_input.read(cx).value().to_string();
+        let res = self
+            .telemetry
+            .update(cx, |s, cx| s.start_local_package_upgrade(target, raw, cx));
+        match res {
+            Ok(()) => {
+                self.local_pkg_target = None;
+                self.local_pkg_modal_error = None;
+                self.active_tab = AppCenterTab::Tasks;
+            }
+            Err(err) => {
+                self.local_pkg_modal_error = Some(err);
+            }
+        }
+        cx.notify();
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_updates_tab(
         &self,
@@ -386,6 +416,10 @@ impl AppsView {
 
         let filter_pills = [
             (ThirdPartySourceFilter::All, t(lang, "全部", "All")),
+            (
+                ThirdPartySourceFilter::OfficialPkg,
+                t(lang, "官方包/目录", "Official Pkg"),
+            ),
             (ThirdPartySourceFilter::AppImage, "AppImage"),
             (
                 ThirdPartySourceFilter::Sideloaded,
@@ -1385,6 +1419,21 @@ impl AppsView {
                                     .text_color(src_fg)
                                     .child(source_badge),
                             )
+                            .when_some(item_for_update.provider_badge.clone(), |el, pbadge| {
+                                el.child(
+                                    div()
+                                        .px(px(6.0))
+                                        .py(px(1.5))
+                                        .rounded(px(SHAPE_SM))
+                                        .bg(theme.surface_high)
+                                        .border_1()
+                                        .border_color(theme.border_subtle)
+                                        .text_size(px(10.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(theme.text_secondary)
+                                        .child(SharedString::from(pbadge)),
+                                )
+                            })
                             .when_some(github_repo, |el, repo| {
                                 el.child(
                                     div()
@@ -1523,9 +1572,64 @@ impl AppsView {
 
                     if has_backup {
                         let item_for_rb = item_for_update.clone();
+                        let item_for_clean = item_for_update.clone();
+                        actions = actions
+                            .child(
+                                div()
+                                    .id(("upd-rollback-1", idx))
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.surface_high)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        s.bg(warn_hover_bg)
+                                            .border_color(theme.status_warning.opacity(0.45))
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(theme.status_warning)
+                                    .child(t(lang, "回滚", "Rollback"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let it = item_for_rb.clone();
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.rollback_third_party_item(it, cx);
+                                        });
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id(("upd-cleanbak-1", idx))
+                                    .px(px(8.0))
+                                    .py(px(5.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.surface_high)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        s.bg(btn_hover_bg)
+                                            .border_color(btn_hover_border)
+                                            .text_color(btn_hover_fg)
+                                    })
+                                    .text_size(px(11.0))
+                                    .text_color(theme.text_secondary)
+                                    .child(t(lang, "清理备份", "Clean Bak"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        let it = item_for_clean.clone();
+                                        this.telemetry.update(cx, |s, cx| {
+                                            s.cleanup_third_party_backup(it, cx);
+                                        });
+                                    })),
+                            );
+                    }
+
+                    if item_for_update.target_kind != TrackedTargetKind::CargoCrate {
+                        let item_for_local = item_for_update.clone();
                         actions = actions.child(
                             div()
-                                .id(("upd-rollback-1", idx))
+                                .id(("upd-localpkg-1", idx))
                                 .px(px(8.0))
                                 .py(px(5.0))
                                 .rounded(px(SHAPE_SM))
@@ -1534,17 +1638,15 @@ impl AppsView {
                                 .border_color(theme.border_subtle)
                                 .cursor_pointer()
                                 .hover(move |s| {
-                                    s.bg(warn_hover_bg)
-                                        .border_color(theme.status_warning.opacity(0.45))
+                                    s.bg(btn_hover_bg)
+                                        .border_color(btn_hover_border)
+                                        .text_color(btn_hover_fg)
                                 })
                                 .text_size(px(11.0))
-                                .text_color(theme.status_warning)
-                                .child(t(lang, "回滚", "Rollback"))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    let it = item_for_rb.clone();
-                                    this.telemetry.update(cx, |s, cx| {
-                                        s.rollback_third_party_item(it, cx);
-                                    });
+                                .text_color(theme.text_secondary)
+                                .child(t(lang, "本地包升级", "Local Pkg"))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.open_local_pkg_modal(item_for_local.clone(), window, cx);
                                 })),
                         );
                     }
@@ -1916,30 +2018,70 @@ impl AppsView {
                                             }),
                                     ),
                             )
-                            .child(
+                            .child({
+                                let item_for_local2 = item_for_bind.clone();
                                 div()
-                                    .id(("upd-bind-btn", idx))
-                                    .flex_shrink_0()
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(SHAPE_SM))
-                                    .bg(theme.surface_high)
-                                    .border_1()
-                                    .border_color(theme.border_subtle)
-                                    .cursor_pointer()
-                                    .hover(move |s| {
-                                        s.bg(theme.accent.opacity(0.14))
-                                            .border_color(theme.accent.opacity(0.5))
-                                            .text_color(theme.accent)
-                                    })
-                                    .text_size(px(11.5))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(theme.text_primary)
-                                    .child(t(lang, "绑定仓库", "Bind Repo"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_bind_modal(item_for_bind.clone(), window, cx);
-                                    })),
-                            ),
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(
+                                        div()
+                                            .id(("upd-localpkg-2", idx))
+                                            .flex_shrink_0()
+                                            .px(px(9.0))
+                                            .py(px(5.0))
+                                            .rounded(px(SHAPE_SM))
+                                            .bg(theme.surface_high)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .cursor_pointer()
+                                            .hover(move |s| {
+                                                s.bg(btn_hover_bg)
+                                                    .border_color(btn_hover_border)
+                                                    .text_color(btn_hover_fg)
+                                            })
+                                            .text_size(px(11.0))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.text_secondary)
+                                            .child(t(lang, "本地包升级", "Local Pkg"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_local_pkg_modal(
+                                                    item_for_local2.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(("upd-bind-btn", idx))
+                                            .flex_shrink_0()
+                                            .px(px(10.0))
+                                            .py(px(5.0))
+                                            .rounded(px(SHAPE_SM))
+                                            .bg(theme.surface_high)
+                                            .border_1()
+                                            .border_color(theme.border_subtle)
+                                            .cursor_pointer()
+                                            .hover(move |s| {
+                                                s.bg(theme.accent.opacity(0.14))
+                                                    .border_color(theme.accent.opacity(0.5))
+                                                    .text_color(theme.accent)
+                                            })
+                                            .text_size(px(11.5))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(theme.text_primary)
+                                            .child(t(lang, "绑定仓库", "Bind Repo"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.open_bind_modal(
+                                                    item_for_bind.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    )
+                            }),
                     );
                 }
 
@@ -2173,6 +2315,7 @@ impl AppsView {
                                         })
                                         .when(has_backup, |el| {
                                             let it = item_for_actions.clone();
+                                            let it_clean = item_for_actions.clone();
                                             el.child(
                                                 div()
                                                     .id(("upd-rollback-3", idx))
@@ -2196,6 +2339,35 @@ impl AppsView {
                                                             let item_c = it.clone();
                                                             this.telemetry.update(cx, |s, cx| {
                                                                 s.rollback_third_party_item(
+                                                                    item_c, cx,
+                                                                );
+                                                            });
+                                                        },
+                                                    )),
+                                            )
+                                            .child(
+                                                div()
+                                                    .id(("upd-cleanbak-3", idx))
+                                                    .px(px(7.0))
+                                                    .py(px(3.0))
+                                                    .rounded(px(SHAPE_SM))
+                                                    .bg(theme.surface_high)
+                                                    .border_1()
+                                                    .border_color(theme.border_subtle)
+                                                    .cursor_pointer()
+                                                    .hover(move |s| {
+                                                        s.bg(btn_hover_bg)
+                                                            .border_color(btn_hover_border)
+                                                            .text_color(btn_hover_fg)
+                                                    })
+                                                    .text_size(px(10.5))
+                                                    .text_color(theme.text_secondary)
+                                                    .child(t(lang, "清理备份", "Clean Bak"))
+                                                    .on_click(cx.listener(
+                                                        move |this, _, _, cx| {
+                                                            let item_c = it_clean.clone();
+                                                            this.telemetry.update(cx, |s, cx| {
+                                                                s.cleanup_third_party_backup(
                                                                     item_c, cx,
                                                                 );
                                                             });
@@ -2852,6 +3024,203 @@ impl AppsView {
                                     .child(t(lang, "保存并检查更新", "Bind & Check"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         this.submit_bind_modal(target_for_btn.clone(), cx);
+                                    })),
+                            ),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    pub(super) fn render_local_pkg_modal(
+        &self,
+        target: &ThirdPartySoftwareItem,
+        vw: f32,
+        lang: AppLanguage,
+        theme: &ThemePalette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let max_modal_w = (vw - 32.0).max(260.0);
+        let modal_w = (vw - 48.0).clamp(320.0_f32.min(max_modal_w), 480.0_f32.min(max_modal_w));
+        let is_dark = theme.is_dark;
+        let btn_hover_bg = theme.surface_highest;
+        let btn_hover_border = theme.border_strong;
+        let btn_hover_fg = theme.text_primary;
+        let accent_hover_bg = theme.accent.opacity(0.88);
+        let target_for_key = target.clone();
+        let target_for_btn = target.clone();
+        let icon_el = Self::render_third_party_icon(target, 28.0, theme);
+        let install_dest = target.local_path.as_ref().map(|p| p.display().to_string());
+
+        div()
+            .id("upd-localpkg-modal-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(theme.scrim)
+            .flex()
+            .items_center()
+            .justify_center()
+            .p(px(16.0))
+            .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
+                match ev.keystroke.key.as_str() {
+                    "escape" => {
+                        this.local_pkg_target = None;
+                        this.local_pkg_modal_error = None;
+                        cx.notify();
+                    }
+                    "enter" => {
+                        this.submit_local_pkg_modal(target_for_key.clone(), cx);
+                    }
+                    _ => {}
+                }
+            }))
+            .child(
+                div()
+                    .id("upd-localpkg-modal-card")
+                    .w(px(modal_w))
+                    .p(px(18.0))
+                    .rounded(px(SHAPE_LG))
+                    .bg(theme.surface_low)
+                    .border_1()
+                    .border_color(theme.border_strong)
+                    .shadow_lg()
+                    .flex()
+                    .flex_col()
+                    .gap(px(12.0))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(icon_el)
+                                    .child(
+                                        div()
+                                            .text_size(px(14.5))
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(theme.text_primary)
+                                            .child(SharedString::from(format!(
+                                                "{} — {}",
+                                                t(lang, "本地包升级", "Local Package Upgrade"),
+                                                target.name
+                                            ))),
+                                    ),
+                            )
+                            .child(
+                                div()
+                                    .id("upd-localpkg-close")
+                                    .p(px(4.0))
+                                    .rounded(px(SHAPE_SM))
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(btn_hover_bg))
+                                    .child(Self::render_icon(
+                                        IconName::Close,
+                                        14.0,
+                                        theme.text_muted,
+                                    ))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.local_pkg_target = None;
+                                        this.local_pkg_modal_error = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_secondary)
+                            .child(t(
+                                lang,
+                                "输入已从官网下载的 .tar.gz / .tar.xz / .zip / .deb / .rpm / .AppImage 本地路径，将自动校验格式并原子替换（保留原有配置与回滚备份）。",
+                                "Enter the local path to a downloaded .tar.gz / .tar.xz / .zip / .deb / .rpm / .AppImage package. Coolview verifies magic bytes and performs an atomic upgrade with rollback backup.",
+                            )),
+                    )
+                    .when_some(install_dest, |el, dest| {
+                        el.child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(6.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_high)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .text_size(px(11.0))
+                                .text_color(theme.text_muted)
+                                .child(SharedString::from(format!(
+                                    "{}: {dest}",
+                                    t(lang, "目标安装位置", "Install Target")
+                                ))),
+                        )
+                    })
+                    .child(Input::new(&self.local_pkg_path_input))
+                    .when_some(self.local_pkg_modal_error.clone(), |el, err| {
+                        el.child(
+                            div()
+                                .px(px(10.0))
+                                .py(px(7.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.status_critical.opacity(0.12))
+                                .border_1()
+                                .border_color(theme.status_critical.opacity(0.35))
+                                .text_size(px(11.5))
+                                .text_color(theme.status_critical)
+                                .child(SharedString::from(err)),
+                        )
+                    })
+                    .child(
+                        div()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .justify_end()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("upd-localpkg-cancel")
+                                    .px(px(13.0))
+                                    .py(px(6.5))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.surface_high)
+                                    .border_1()
+                                    .border_color(theme.border_subtle)
+                                    .cursor_pointer()
+                                    .hover(move |s| {
+                                        s.bg(btn_hover_bg)
+                                            .border_color(btn_hover_border)
+                                            .text_color(btn_hover_fg)
+                                    })
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_secondary)
+                                    .child(t(lang, "取消", "Cancel"))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.local_pkg_target = None;
+                                        this.local_pkg_modal_error = None;
+                                        cx.notify();
+                                    })),
+                            )
+                            .child(
+                                div()
+                                    .id("upd-localpkg-submit")
+                                    .px(px(14.0))
+                                    .py(px(6.5))
+                                    .rounded(px(SHAPE_SM))
+                                    .bg(theme.accent)
+                                    .when(!is_dark, |s| s.shadow_xs())
+                                    .cursor_pointer()
+                                    .hover(move |s| s.bg(accent_hover_bg))
+                                    .text_size(px(12.0))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.on_accent)
+                                    .child(t(lang, "开始升级", "Apply Upgrade"))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.submit_local_pkg_modal(target_for_btn.clone(), cx);
                                     })),
                             ),
                     ),
