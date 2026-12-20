@@ -88,6 +88,16 @@ pub const SHAPE_SHEET: f32 = 13.0;
 #[allow(dead_code)]
 pub const SHAPE_XL: f32 = 16.0;
 
+/// macOS 27 semantic typography scale (harmonizes ad-hoc half-pixel sizes across views).
+pub const TYPE_MICRO: f32 = 10.5;
+pub const TYPE_CAPTION: f32 = 11.5;
+pub const TYPE_BODY: f32 = 12.5;
+pub const TYPE_SUBHEAD: f32 = 13.5;
+#[allow(dead_code)]
+pub const TYPE_TITLE: f32 = 15.0;
+#[allow(dead_code)]
+pub const TYPE_HERO: f32 = 17.0;
+
 /// Convert a 24-bit RGB hex value and alpha into GPUI `Hsla`.
 fn hex_rgba(hex: u32, alpha: f32) -> Hsla {
     let r = ((hex >> 16) & 0xFF) as f32 / 255.0;
@@ -379,6 +389,34 @@ impl ThemePalette {
 
     /// Deterministic pleasant studio avatar color derived from a process/app name.
     /// Uses a curated 12-tone palette tuned for WCAG AA (>= 4.5:1) legibility with white initials.
+    /// Semantic border stroke for filled destructive (`theme.danger`) buttons.
+    pub fn danger_border(&self) -> Hsla {
+        hsla(
+            self.danger.h,
+            self.danger.s,
+            if self.is_dark {
+                (self.danger.l + 0.08).min(0.95)
+            } else {
+                (self.danger.l - 0.08).max(0.10)
+            },
+            0.65,
+        )
+    }
+
+    /// Semantic hover background for filled destructive (`theme.danger`) buttons.
+    pub fn danger_hover(&self) -> Hsla {
+        hsla(
+            self.danger.h,
+            self.danger.s,
+            if self.is_dark {
+                (self.danger.l + 0.06).min(0.95)
+            } else {
+                (self.danger.l - 0.07).max(0.10)
+            },
+            self.danger.a,
+        )
+    }
+
     pub fn avatar_color(&self, seed: &str) -> Hsla {
         const DARK_TONES: [u32; 12] = [
             0x3B6FD8, // cobalt
@@ -690,7 +728,16 @@ mod tests {
                 "{name} on_accent on status_healthy contrast too low: {:.2}",
                 contrast_ratio(p.on_accent, p.status_healthy)
             );
-            let white = hex_rgba(0xFFFFFF, 1.0);
+            assert!(
+                contrast_ratio(p.on_accent, p.danger) >= 4.5,
+                "{name} on_accent on danger contrast too low: {:.2}",
+                contrast_ratio(p.on_accent, p.danger)
+            );
+            assert!(
+                contrast_ratio(p.on_accent, p.danger_hover()) >= 4.5,
+                "{name} on_accent on danger_hover contrast too low: {:.2}",
+                contrast_ratio(p.on_accent, p.danger_hover())
+            );
             for sample in [
                 "firefox",
                 "code",
@@ -706,10 +753,10 @@ mod tests {
                 "chrome",
             ] {
                 let av = p.avatar_color(sample);
-                let ratio = contrast_ratio(white, av);
+                let ratio = contrast_ratio(p.on_saturated, av);
                 assert!(
                     ratio >= 4.5,
-                    "{name} avatar_color({sample}) white-text contrast too low: {ratio:.2}"
+                    "{name} avatar_color({sample}) on_saturated contrast too low: {ratio:.2}"
                 );
             }
         }

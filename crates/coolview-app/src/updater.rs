@@ -299,8 +299,24 @@ fn host_command(program: &str) -> Command {
 }
 
 /// Production HTTP transport backed by system `curl` (with `wget` fallback).
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemHttpTransport;
+#[derive(Debug, Default, Clone)]
+pub struct SystemHttpTransport {
+    github_token: Option<String>,
+}
+
+impl SystemHttpTransport {
+    /// Construct a transport that attaches an optional GitHub Personal Access Token
+    /// (`Authorization: Bearer <token>`) on `api.github.com` requests to raise rate limits
+    /// from 60 to 5,000 requests/hour.
+    pub fn with_github_token(token: Option<String>) -> Self {
+        let cleaned = token
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty());
+        Self {
+            github_token: cleaned,
+        }
+    }
+}
 
 impl ReleaseTransport for SystemHttpTransport {
     fn get_text(&self, url: &str) -> Result<String, TransportError> {
@@ -322,6 +338,9 @@ impl ReleaseTransport for SystemHttpTransport {
         ]);
         if url.contains("api.github.com") {
             cmd.args(["-H", "Accept: application/vnd.github+json"]);
+            if let Some(ref token) = self.github_token {
+                cmd.args(["-H", &format!("Authorization: Bearer {token}")]);
+            }
         }
         cmd.arg(url);
         let curl_output = cmd.output();
@@ -353,7 +372,9 @@ impl ReleaseTransport for SystemHttpTransport {
                     format!("curl error requesting {url}: {stderr}")
                 }))
             }
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => wget_get_text(url),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                wget_get_text(url, self.github_token.as_deref())
+            }
             Err(err) => Err(TransportError::Failed(format!(
                 "failed to spawn curl: {err}"
             ))),
@@ -406,19 +427,23 @@ impl ReleaseTransport for SystemHttpTransport {
     }
 }
 
-fn wget_get_text(url: &str) -> Result<String, TransportError> {
-    let output = Command::new("wget")
-        .args([
-            "-SO-",
-            "--timeout=30",
-            "--header=Accept: application/vnd.github+json",
-            "--header=User-Agent: Coolview-Updater",
-            url,
-        ])
-        .output()
-        .map_err(|err| {
-            TransportError::Failed(format!("neither curl nor wget is available: {err}"))
-        })?;
+fn wget_get_text(url: &str, github_token: Option<&str>) -> Result<String, TransportError> {
+    let mut cmd = Command::new("wget");
+    cmd.args([
+        "-SO-",
+        "--timeout=30",
+        "--header=Accept: application/vnd.github+json",
+        "--header=User-Agent: Coolview-Updater",
+    ]);
+    if url.contains("api.github.com")
+        && let Some(token) = github_token.map(str::trim).filter(|t| !t.is_empty())
+    {
+        cmd.arg(format!("--header=Authorization: Bearer {token}"));
+    }
+    cmd.arg(url);
+    let output = cmd.output().map_err(|err| {
+        TransportError::Failed(format!("neither curl nor wget is available: {err}"))
+    })?;
 
     if output.status.success() {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
@@ -520,6 +545,13 @@ pub fn check_for_updates(
         Err(TransportError::NotFound(_)) => {
             return UpdateStatus::UpToDate {
                 checked_version: checked_label,
+            };
+        }
+        Err(TransportError::HttpStatus {
+            status: 403 | 429, ..
+        }) => {
+            return UpdateStatus::Failed {
+                message: "GitHub API rate limit reached (HTTP 403/429). Configure a GitHub Token in Settings to raise the limit to 5,000 req/hr.".to_string(),
             };
         }
         Err(err) => {
@@ -2586,5 +2618,44 @@ mod tests {
             select_asset_for_arch(&appimage_only, &standalone, "aarch64").map(|a| a.name.as_str()),
             Some("Coolview-0.2.0-aarch64.AppImage")
         );
+    }
+
+    #[test]
+    fn rate_limit_http_403_returns_actionable_token_hint() {
+        struct RateLimitedTransport;
+        impl ReleaseTransport for RateLimitedTransport {
+            fn get_text(&self, url: &str) -> Result<String, TransportError> {
+                Err(TransportError::HttpStatus {
+                    url: url.to_string(),
+                    status: 403,
+                })
+            }
+            fn download_to_file(&self, _url: &str, _dest: &Path) -> Result<(), TransportError> {
+                unreachable!()
+            }
+        }
+
+        let status = check_for_updates(
+            &RateLimitedTransport,
+            BuildInfo::current(),
+            UpdateChannel::Stable,
+            &InstallKind::AppImage {
+                path: PathBuf::from("/tmp/Coolview.AppImage"),
+            },
+        );
+        match status {
+            UpdateStatus::Failed { message } => {
+                assert!(
+                    message.contains("rate limit") && message.contains("GitHub Token"),
+                    "unexpected rate-limit error message: {message}"
+                );
+            }
+            other => panic!("expected Failed status on HTTP 403, got {other:?}"),
+        }
+
+        let tr = SystemHttpTransport::with_github_token(Some("  ghp_example  ".to_string()));
+        assert_eq!(tr.github_token.as_deref(), Some("ghp_example"));
+        let empty = SystemHttpTransport::with_github_token(Some("   ".to_string()));
+        assert_eq!(empty.github_token, None);
     }
 }

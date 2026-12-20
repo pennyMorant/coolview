@@ -281,6 +281,8 @@ pub enum TaskKind {
     AppInstall,
     EnvSetup,
     ThirdPartyUpdate,
+    SystemUpgrade,
+    SystemRemove,
 }
 
 /// GitHub REST API rate-limit status parsed from `X-RateLimit-*` response headers.

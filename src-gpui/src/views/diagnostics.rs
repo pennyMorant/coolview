@@ -366,7 +366,11 @@ impl DiagnosticsView {
                 .rounded(px(SHAPE_MD))
                 .bg(theme.surface_container)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(if theme.is_dark {
+                    theme.border_subtle.opacity(0.62)
+                } else {
+                    theme.border_subtle
+                })
                 .p(px(24.0))
                 .flex()
                 .flex_col()
@@ -2655,7 +2659,11 @@ impl DiagnosticsView {
                 .rounded(px(SHAPE_MD))
                 .bg(theme.surface_container)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(if theme.is_dark {
+                    theme.border_subtle.opacity(0.62)
+                } else {
+                    theme.border_subtle
+                })
                 .flex()
                 .flex_col()
                 .items_center()
@@ -2736,6 +2744,10 @@ impl DiagnosticsView {
                     .child(list_body),
             )
     }
+    pub fn open_disk_radar(&mut self, cx: &mut Context<Self>) {
+        self.activate_disk_radar_tab(cx);
+    }
+
     fn activate_disk_radar_tab(&mut self, cx: &mut Context<Self>) {
         self.active_tab = DiagnosticsTab::DiskRadar;
         let (needs_scan, root) = {

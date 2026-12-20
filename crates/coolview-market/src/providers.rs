@@ -573,6 +573,8 @@ struct GitHubReleaseResponse {
     #[serde(default)]
     prerelease: bool,
     #[serde(default)]
+    draft: bool,
+    #[serde(default)]
     assets: Vec<GitHubReleaseAsset>,
 }
 
@@ -606,13 +608,26 @@ fn match_release_asset(
     arch: CpuArch,
     pkg_manager: PkgManager,
     preferred_format: Option<&str>,
+    asset_pattern: Option<&str>,
 ) -> Option<ResolvedGitHubAsset> {
+    let pattern_lower = asset_pattern
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase());
     let (_, format, asset) = release
         .assets
         .iter()
         .filter_map(|asset| {
-            score_github_asset(&asset.name, arch, pkg_manager, preferred_format)
-                .map(|(score, format)| (score, format, asset))
+            score_github_asset(&asset.name, arch, pkg_manager, preferred_format).map(
+                |(mut score, format)| {
+                    if let Some(ref pat) = pattern_lower
+                        && asset.name.to_ascii_lowercase().contains(pat)
+                    {
+                        score += 60;
+                    }
+                    (score, format, asset)
+                },
+            )
         })
         .max_by(|(s1, _, a1), (s2, _, a2)| s1.cmp(s2).then_with(|| a1.name.cmp(&a2.name)))?;
 
@@ -657,11 +672,61 @@ pub fn fetch_github_latest_release_cached(
     github_token: Option<&str>,
     force_refresh: bool,
 ) -> Result<GitHubReleaseDetails, String> {
-    let cache_key = format!(
-        "gh_release:{}/{}",
-        owner.to_ascii_lowercase(),
-        repo.to_ascii_lowercase()
-    );
+    fetch_github_release_with_options(
+        owner,
+        repo,
+        arch,
+        pkg_manager,
+        preferred_format,
+        None,
+        false,
+        github_token,
+        force_refresh,
+    )
+}
+
+/// Fetches either the latest stable release (`include_prerelease == false`) or the newest
+/// non-draft release including pre-releases (`include_prerelease == true`), with optional
+/// case-insensitive `asset_pattern` preference and ETag 304 caching.
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_github_release_with_options(
+    owner: &str,
+    repo: &str,
+    arch: CpuArch,
+    pkg_manager: PkgManager,
+    preferred_format: Option<&str>,
+    asset_pattern: Option<&str>,
+    include_prerelease: bool,
+    github_token: Option<&str>,
+    force_refresh: bool,
+) -> Result<GitHubReleaseDetails, String> {
+    let parse_release = |raw: &str| -> Result<GitHubReleaseResponse, String> {
+        if include_prerelease {
+            let list: Vec<GitHubReleaseResponse> = serde_json::from_str(raw).map_err(|e| {
+                format!("Failed to parse GitHub releases list for {owner}/{repo}: {e}")
+            })?;
+            list.into_iter()
+                .find(|r| !r.draft)
+                .ok_or_else(|| format!("No published releases found for {owner}/{repo}"))
+        } else {
+            serde_json::from_str(raw)
+                .map_err(|e| format!("Failed to parse GitHub release JSON for {owner}/{repo}: {e}"))
+        }
+    };
+
+    let cache_key = if include_prerelease {
+        format!(
+            "gh_releases_pre:{}/{}",
+            owner.to_ascii_lowercase(),
+            repo.to_ascii_lowercase()
+        )
+    } else {
+        format!(
+            "gh_release:{}/{}",
+            owner.to_ascii_lowercase(),
+            repo.to_ascii_lowercase()
+        )
+    };
     let authenticated = github_token.map(str::trim).is_some_and(|t| !t.is_empty());
     let now = now_unix_secs();
     let existing = read_etag_cache(&cache_key);
@@ -671,11 +736,16 @@ pub fn fetch_github_latest_release_cached(
         && let Some(ref entry) = existing
         && now.saturating_sub(entry.cached_at_unix) <= CACHE_TTL.as_secs()
     {
-        let release: GitHubReleaseResponse = serde_json::from_str(&entry.body).map_err(|e| {
-            format!("Failed to parse cached GitHub release JSON for {owner}/{repo}: {e}")
-        })?;
-        let resolved_asset =
-            match_release_asset(owner, repo, &release, arch, pkg_manager, preferred_format);
+        let release = parse_release(&entry.body)?;
+        let resolved_asset = match_release_asset(
+            owner,
+            repo,
+            &release,
+            arch,
+            pkg_manager,
+            preferred_format,
+            asset_pattern,
+        );
         return Ok(GitHubReleaseDetails {
             owner: owner.to_string(),
             repo: repo.to_string(),
@@ -690,7 +760,11 @@ pub fn fetch_github_latest_release_cached(
     }
 
     // 2. Conditional GET with ETag (`If-None-Match`) when cached entry exists.
-    let url = format!("https://api.github.com/repos/{owner}/{repo}/releases/latest");
+    let url = if include_prerelease {
+        format!("https://api.github.com/repos/{owner}/{repo}/releases?per_page=8")
+    } else {
+        format!("https://api.github.com/repos/{owner}/{repo}/releases/latest")
+    };
     let headers = github_headers(github_token);
     let if_none_match = existing.as_ref().and_then(|e| e.etag.as_deref());
     let resp = curl_get_conditional(&url, &headers, if_none_match, authenticated)?;
@@ -730,10 +804,16 @@ pub fn fetch_github_latest_release_cached(
         return Err(format!("HTTP {} from {url}", resp.status_code));
     };
 
-    let release: GitHubReleaseResponse = serde_json::from_str(&body)
-        .map_err(|e| format!("Failed to parse GitHub release JSON for {owner}/{repo}: {e}"))?;
-    let resolved_asset =
-        match_release_asset(owner, repo, &release, arch, pkg_manager, preferred_format);
+    let release = parse_release(&body)?;
+    let resolved_asset = match_release_asset(
+        owner,
+        repo,
+        &release,
+        arch,
+        pkg_manager,
+        preferred_format,
+        asset_pattern,
+    );
 
     Ok(GitHubReleaseDetails {
         owner: owner.to_string(),
@@ -1258,5 +1338,39 @@ mod tests {
         assert_eq!(rl.limit, 60);
         assert_eq!(rl.reset_unix, 1_700_000_000);
         assert!(rl.authenticated);
+    }
+
+    #[test]
+    fn asset_pattern_prefers_matching_variant() {
+        let release = GitHubReleaseResponse {
+            tag_name: "v1.2.3".to_string(),
+            html_url: "/acme/tool/releases/tag/v1.2.3".to_string(),
+            body: None,
+            prerelease: false,
+            draft: false,
+            assets: vec![
+                GitHubReleaseAsset {
+                    name: "tool-1.2.3-x86_64-gnu.AppImage".to_string(),
+                    browser_download_url: "/dl/gnu.AppImage".to_string(),
+                    size: 10_000,
+                },
+                GitHubReleaseAsset {
+                    name: "tool-1.2.3-x86_64-wayland.AppImage".to_string(),
+                    browser_download_url: "/dl/wayland.AppImage".to_string(),
+                    size: 10_000,
+                },
+            ],
+        };
+        let picked = match_release_asset(
+            "acme",
+            "tool",
+            &release,
+            CpuArch::X86_64,
+            PkgManager::Apt,
+            Some("AppImage"),
+            Some("wayland"),
+        )
+        .expect("should resolve asset");
+        assert_eq!(picked.asset_name, "tool-1.2.3-x86_64-wayland.AppImage");
     }
 }

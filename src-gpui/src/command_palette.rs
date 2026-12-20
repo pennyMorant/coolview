@@ -10,12 +10,17 @@ use gpui_kit::{
 };
 
 use crate::i18n::t;
-use crate::theme::{SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family};
+use crate::theme::{SHAPE_SHEET, SHAPE_SM, SHAPE_XS, TYPE_MICRO, ThemePalette, mono_font_family};
 use crate::widgets::anim::cubic_ease_out;
+use crate::widgets::macos_chrome::empty_state_card;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaletteCommand {
     Navigate(ActivePage),
+    OpenThirdPartyUpdates,
+    OpenTrackGitHubModal,
+    OpenDiskRadar,
+    OpenBootTiming,
     ToggleFreeze,
     FilterContainers,
     JumpPortDiagnostics,
@@ -107,6 +112,58 @@ pub fn default_palette_items(lang: AppLanguage) -> Vec<PaletteActionItem> {
             ),
             shortcut: "6",
             command: PaletteCommand::Navigate(ActivePage::Diagnostics),
+        },
+        PaletteActionItem {
+            id: "cmd-third-party-updates",
+            icon: IconName::ArrowUp,
+            title: t(
+                lang,
+                "打开：第三方软件更新中心",
+                "Open: Third-Party Updates",
+            ),
+            subtitle: t(
+                lang,
+                "扫描并一键更新 GitHub Release / AppImage / 本地工具链",
+                "Scan and update GitHub Releases, AppImages, and local toolchains",
+            ),
+            shortcut: "U",
+            command: PaletteCommand::OpenThirdPartyUpdates,
+        },
+        PaletteActionItem {
+            id: "cmd-track-github-repo",
+            icon: IconName::Plus,
+            title: t(lang, "追踪新的 GitHub 仓库", "Track New GitHub Repository"),
+            subtitle: t(
+                lang,
+                "在应用中心绑定 owner/repo 以便自动追踪新版本",
+                "Bind an owner/repo to track releases automatically",
+            ),
+            shortcut: "G",
+            command: PaletteCommand::OpenTrackGitHubModal,
+        },
+        PaletteActionItem {
+            id: "cmd-disk-radar",
+            icon: IconName::HardDrive,
+            title: t(lang, "打开：磁盘空间雷达", "Open: Disk Space Radar"),
+            subtitle: t(
+                lang,
+                "跳转到连接与诊断并扫描目录占用热点",
+                "Jump to Diagnostics and scan directory disk usage",
+            ),
+            shortcut: "D",
+            command: PaletteCommand::OpenDiskRadar,
+        },
+        PaletteActionItem {
+            id: "cmd-boot-timing",
+            icon: IconName::Clock,
+            title: t(lang, "打开：开机耗时分析", "Open: Boot Timing Analysis"),
+            subtitle: t(
+                lang,
+                "跳转到系统服务查看 systemd-analyze 启动阶段耗时",
+                "Jump to Services to inspect systemd-analyze boot timing",
+            ),
+            shortcut: "B",
+            command: PaletteCommand::OpenBootTiming,
         },
         PaletteActionItem {
             id: "cmd-toggle-freeze",
@@ -356,48 +413,31 @@ where
                         .flex_col()
                         .gap(px(2.5))
                         .children(is_empty.then(|| {
+                            empty_state_card(
+                                IconName::Search,
+                                t(lang, "未找到匹配指令", "No matching commands"),
+                                t(
+                                    lang,
+                                    "尝试输入页面名、命令关键词或 :端口",
+                                    "Try a page name, command keyword, or :port",
+                                ),
+                                theme,
+                            )
+                            .id("command-palette-empty")
+                        }))
+                        .children((!is_empty && query.trim().is_empty()).then(|| {
                             div()
-                                .id("command-palette-empty")
-                                .w_full()
-                                .py(px(32.0))
-                                .px(px(20.0))
-                                .flex()
-                                .flex_col()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(8.0))
-                                .child(
-                                    div()
-                                        .w(px(38.0))
-                                        .h(px(38.0))
-                                        .rounded(px(SHAPE_MD))
-                                        .bg(theme.surface_container)
-                                        .border_1()
-                                        .border_color(theme.border_subtle)
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .text_size(px(17.0))
-                                        .text_color(theme.text_muted)
-                                        .child(IconName::Search),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(13.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(theme.text_primary)
-                                        .child(t(lang, "未找到匹配指令", "No matching commands")),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(theme.text_muted)
-                                        .child(t(
-                                            lang,
-                                            "尝试输入页面名、命令关键词或 :端口",
-                                            "Try a page name, command keyword, or :port",
-                                        )),
-                                )
+                                .px(px(10.0))
+                                .pt(px(2.0))
+                                .pb(px(3.0))
+                                .text_size(px(TYPE_MICRO))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(theme.text_muted)
+                                .child(t(
+                                    lang,
+                                    "页面导航 · 快捷深链 · 全局操作",
+                                    "NAVIGATION · DEEP LINKS · ACTIONS",
+                                ))
                         }))
                         .children(items.into_iter().enumerate().map(|(idx, item)| {
                             let is_primary_match = idx == 0;

@@ -436,7 +436,11 @@ impl SystemInfoView {
         .rounded(px(SHAPE_LG))
         .bg(theme.surface_container)
         .border_1()
-        .border_color(theme.border_subtle)
+        .border_color(if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
+        } else {
+            theme.border_subtle
+        })
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -699,7 +703,11 @@ impl SystemInfoView {
         .rounded(px(SHAPE_LG))
         .bg(theme.surface_container)
         .border_1()
-        .border_color(theme.border_subtle)
+        .border_color(if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
+        } else {
+            theme.border_subtle
+        })
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -981,7 +989,11 @@ impl SystemInfoView {
         .rounded(px(SHAPE_LG))
         .bg(theme.surface_container)
         .border_1()
-        .border_color(theme.border_subtle)
+        .border_color(if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
+        } else {
+            theme.border_subtle
+        })
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -1559,7 +1571,11 @@ impl SystemInfoView {
         .rounded(px(SHAPE_LG))
         .bg(theme.surface_container)
         .border_1()
-        .border_color(theme.border_subtle)
+        .border_color(if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
+        } else {
+            theme.border_subtle
+        })
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -1820,7 +1836,11 @@ impl SystemInfoView {
         .rounded(px(SHAPE_LG))
         .bg(theme.surface_container)
         .border_1()
-        .border_color(theme.border_subtle)
+        .border_color(if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
+        } else {
+            theme.border_subtle
+        })
         .flex()
         .flex_col()
         .gap(px(10.0))
@@ -2215,7 +2235,11 @@ impl Render for SystemInfoView {
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(if theme.is_dark {
+                theme.border_subtle.opacity(0.65)
+            } else {
+                theme.border_subtle
+            })
             .overflow_hidden()
             .flex()
             .gap(px(section_gap))

@@ -8,8 +8,10 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use coolview_app::{
     ActivePage, AppHub, AppLanguage, ChartRefreshMode, CleanupRuleScan, CleanupRunSummary,
-    DiskRadarScan, InstalledApp, ServiceAction, UninstallResult, UpdateChannel, UpdateStatus,
-    run_cleanup_rules, scan_all_rules, scan_directory, toggle_whitelist_entry,
+    DiskRadarScan, InstalledApp, ServiceAction, SystemPackageReport, SystemPkgManagerKind,
+    UninstallResult, UpdateChannel, UpdateStatus, build_system_remove_command,
+    build_system_upgrade_command, format_command_preview, run_cleanup_rules, scan_all_rules,
+    scan_directory, toggle_whitelist_entry,
 };
 use coolview_core::model::{
     BootTimingReport, FileLockMatch, HistoryPoint, IoPriorityClass, NetworkSocketEntry,
@@ -20,13 +22,14 @@ use coolview_market::{
     CancelHandle, EnvItemStatus, HostCapabilities, InstallMethod, LogChunk, ManagedAppRecord,
     MarketApp, MarketCategory, MarketOrigin, MarketTask, TaskKind, TaskPhase,
     ThirdPartySoftwareItem, ThirdPartyUpdateReport, TrackedAppRecord, TrackedTargetKind,
-    add_manual_tracked_repo, augmented_user_path, binary_in_path, bind_repo_to_item,
-    clear_completed_task_history, curated_catalog, detect_host_capabilities, load_managed_apps,
-    load_task_history, parse_github_repo_input, preview_install_command, probe_all_environments,
-    remove_tracked_app, resolve_github_latest_release, run_batch_third_party_updates_streaming,
-    run_env_setup_streaming, run_market_install_streaming, run_third_party_update_streaming,
-    save_task_history, scan_and_check_third_party_updates, search_flathub, search_github_apps,
-    strip_ansi_codes,
+    add_manual_tracked_repo_with_options, augmented_user_path, binary_in_path, bind_repo_to_item,
+    clear_completed_task_history, curated_catalog, detect_host_capabilities,
+    export_tracked_apps_json, import_tracked_apps_json, load_managed_apps, load_task_history,
+    parse_github_repo_input, preview_install_command, probe_all_environments, remove_tracked_app,
+    resolve_github_latest_release, rollback_third_party_update,
+    run_batch_third_party_updates_streaming, run_env_setup_streaming, run_market_install_streaming,
+    run_third_party_update_streaming, save_task_history, scan_and_check_third_party_updates,
+    search_flathub, search_github_apps, set_ignored_third_party_version, strip_ansi_codes,
 };
 use coolview_view_logic::MetricKind;
 use gpui_kit::{Context, Entity};
@@ -36,6 +39,14 @@ const MAX_HISTORY_CACHE: usize = 3600;
 
 /// Central reactive GPUI Entity holding live telemetry snapshots, rolling per-process
 /// sparkline history, on-demand inspector details, and adaptive refresh-rate state.
+/// Transient macOS 27 Liquid Glass toast notification displayed by the root workspace.
+#[derive(Debug, Clone)]
+pub struct UiToast {
+    pub message: String,
+    pub is_error: bool,
+    pub seq: u64,
+}
+
 pub struct TelemetryState {
     pub hub: Arc<AppHub>,
     pub latest: Arc<SystemSnapshot>,
@@ -65,6 +76,9 @@ pub struct TelemetryState {
     pub apps_cache: Vec<InstalledApp>,
     pub apps_loading: bool,
     pub last_uninstall_result: Option<UninstallResult>,
+    pub system_packages_report: Option<SystemPackageReport>,
+    pub system_packages_loading: bool,
+    pub system_upgrade_needs_reboot: bool,
 
     // Safe Cleaner Engine state
     pub cleaner_items: Vec<CleanupRuleScan>,
@@ -104,6 +118,8 @@ pub struct TelemetryState {
 
     pub update_status: UpdateStatus,
     pub status_message: Option<String>,
+    pub ui_toast: Option<UiToast>,
+    ui_toast_seq: u64,
 }
 
 impl TelemetryState {
@@ -145,6 +161,9 @@ impl TelemetryState {
             apps_cache: Vec::new(),
             apps_loading: false,
             last_uninstall_result: None,
+            system_packages_report: None,
+            system_packages_loading: false,
+            system_upgrade_needs_reboot: false,
             cleaner_items: Vec::new(),
             cleaner_scanning: false,
             cleaner_running: false,
@@ -175,6 +194,8 @@ impl TelemetryState {
             third_party_error: None,
             update_status: initial_update_status,
             status_message: None,
+            ui_toast: None,
+            ui_toast_seq: 0,
         };
 
         // Spawn async snapshot watcher subscribed to the lock-free watch channel.
@@ -206,6 +227,20 @@ impl TelemetryState {
                     break;
                 }
             }
+        })
+        .detach();
+
+        // Silent background third-party update scan (uses 30-min ETag 304 cache, zero quota waste)
+        // so the App Center Updates sidebar badge populates automatically.
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(2500))
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.third_party_report.is_none() && !state.third_party_scanning {
+                    state.scan_third_party_updates_async(false, cx);
+                }
+            });
         })
         .detach();
 
@@ -347,6 +382,240 @@ impl TelemetryState {
         })
         .detach();
         cx.notify();
+    }
+
+    pub fn refresh_system_packages_async(&mut self, cx: &mut Context<Self>) {
+        if self.system_packages_loading {
+            return;
+        }
+        self.system_packages_loading = true;
+        let hub = self.hub.clone();
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            let report = cx
+                .background_executor()
+                .spawn(async move { hub.list_system_packages() })
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                state.system_packages_report = Some(report);
+                state.system_packages_loading = false;
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn spawn_system_pkg_task(
+        &mut self,
+        title: String,
+        kind: TaskKind,
+        program: String,
+        args: Vec<String>,
+        sets_reboot_hint: bool,
+        cx: &mut Context<Self>,
+    ) -> u64 {
+        let task_id = self.next_market_task_id;
+        self.next_market_task_id += 1;
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let cancel = CancelHandle::new();
+        self.market_cancels.insert(task_id, cancel.clone());
+        self.market_task_last_was_cr.insert(task_id, false);
+
+        let command_preview = format_command_preview(&program, &args);
+        self.market_tasks.insert(
+            0,
+            MarketTask {
+                task_id,
+                title: title.clone(),
+                kind,
+                command_preview: command_preview.clone(),
+                phase: TaskPhase::Running,
+                log_lines: vec![format!("▶ {command_preview}")],
+                started_at_unix: now,
+                finished_at_unix: None,
+            },
+        );
+
+        let (tx, rx) = std::sync::mpsc::channel::<String>();
+        let (done_tx, done_rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        let force_mock = cfg!(not(target_os = "linux"));
+
+        std::thread::spawn(move || {
+            if force_mock {
+                let _ = tx.send("Reading package lists...".to_string());
+                std::thread::sleep(std::time::Duration::from_millis(250));
+                let _ = tx.send("Simulated execution on non-Linux host completed.".to_string());
+                let _ = done_tx.send(Ok(()));
+                return;
+            }
+            if program.is_empty() {
+                let _ = done_tx.send(Err("No supported system package manager detected.".into()));
+                return;
+            }
+            use std::io::{BufRead, BufReader};
+            use std::process::{Command, Stdio};
+            let mut child = match Command::new(&program)
+                .args(&args)
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+            {
+                Ok(c) => c,
+                Err(e) => {
+                    let _ = done_tx.send(Err(format!("Failed to launch {program}: {e}")));
+                    return;
+                }
+            };
+            let stdout = child.stdout.take();
+            let stderr = child.stderr.take();
+            let tx_err = tx.clone();
+            let err_handle = stderr.map(|se| {
+                std::thread::spawn(move || {
+                    for line in BufReader::new(se).lines().map_while(Result::ok) {
+                        let _ = tx_err.send(line);
+                    }
+                })
+            });
+            if let Some(so) = stdout {
+                for line in BufReader::new(so).lines().map_while(Result::ok) {
+                    if cancel.is_cancelled() {
+                        let _ = child.kill();
+                        break;
+                    }
+                    let _ = tx.send(line);
+                }
+            }
+            if let Some(h) = err_handle {
+                let _ = h.join();
+            }
+            match child.wait() {
+                Ok(_) if cancel.is_cancelled() => {
+                    let _ = done_tx.send(Err("Cancelled by user.".to_string()));
+                }
+                Ok(status) if status.success() => {
+                    let _ = done_tx.send(Ok(()));
+                }
+                Ok(status) => {
+                    let _ = done_tx.send(Err(format!("Exited with status {status}")));
+                }
+                Err(e) => {
+                    let _ = done_tx.send(Err(format!("Wait error: {e}")));
+                }
+            }
+        });
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            loop {
+                let mut batch = Vec::new();
+                while let Ok(line) = rx.try_recv() {
+                    batch.push(line);
+                }
+                let finished = done_rx.try_recv().ok();
+                let should_break = finished.is_some();
+                if !batch.is_empty() || finished.is_some() {
+                    let _ = this.update(cx, |state, cx| {
+                        if let Some(task) =
+                            state.market_tasks.iter_mut().find(|t| t.task_id == task_id)
+                        {
+                            for line in batch {
+                                task.log_lines.push(line);
+                            }
+                            if let Some(res) = finished {
+                                let fin_unix = SystemTime::now()
+                                    .duration_since(UNIX_EPOCH)
+                                    .map(|d| d.as_secs())
+                                    .unwrap_or(0);
+                                task.finished_at_unix = Some(fin_unix);
+                                match res {
+                                    Ok(()) => {
+                                        task.phase = TaskPhase::Succeeded;
+                                        task.log_lines
+                                            .push("✓ Completed successfully.".to_string());
+                                        if sets_reboot_hint {
+                                            state.system_upgrade_needs_reboot = true;
+                                        }
+                                        state.refresh_system_packages_async(cx);
+                                        state.refresh_apps_async(cx);
+                                    }
+                                    Err(err) => {
+                                        task.phase = if err.contains("Cancelled") {
+                                            TaskPhase::Cancelled
+                                        } else {
+                                            TaskPhase::Failed
+                                        };
+                                        task.log_lines.push(format!("✗ {err}"));
+                                    }
+                                }
+                                state.market_cancels.remove(&task_id);
+                                save_task_history(&state.market_tasks);
+                            }
+                        }
+                        cx.notify();
+                    });
+                }
+                if should_break {
+                    break;
+                }
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(80))
+                    .await;
+            }
+        })
+        .detach();
+        cx.notify();
+        task_id
+    }
+
+    pub fn start_system_upgrade(
+        &mut self,
+        full_upgrade: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let report = self.system_packages_report.as_ref()?;
+        let manager = report.manager;
+        let is_kde_neon = report.is_kde_neon;
+        let has_pkcon = report.upgrade_command_preview.contains("pkcon");
+        let has_kernel_or_driver = report.upgradable.iter().any(|u| u.is_kernel_or_driver);
+        let (program, args) =
+            build_system_upgrade_command(manager, is_kde_neon, full_upgrade, has_pkcon);
+        if program.is_empty() {
+            return None;
+        }
+        let title = if self.resolved_language == AppLanguage::ZhCn {
+            format!("系统源全部更新 ({})", manager.label())
+        } else {
+            format!("System Upgrade ({})", manager.label())
+        };
+        Some(self.spawn_system_pkg_task(
+            title,
+            TaskKind::SystemUpgrade,
+            program,
+            args,
+            has_kernel_or_driver,
+            cx,
+        ))
+    }
+
+    pub fn start_system_package_remove(
+        &mut self,
+        manager: SystemPkgManagerKind,
+        pkg_name: String,
+        purge: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<u64> {
+        let (program, args) = build_system_remove_command(manager, &pkg_name, purge);
+        if program.is_empty() {
+            return None;
+        }
+        let title = if self.resolved_language == AppLanguage::ZhCn {
+            format!("卸载系统包 {pkg_name}")
+        } else {
+            format!("Remove System Package {pkg_name}")
+        };
+        Some(self.spawn_system_pkg_task(title, TaskKind::SystemRemove, program, args, false, cx))
     }
 
     pub fn uninstall_app_async(
@@ -923,16 +1192,24 @@ impl TelemetryState {
         self.scan_third_party_updates_async(false, cx);
     }
 
-    pub fn add_tracked_github_repo(
+    pub fn add_tracked_github_repo_with_options(
         &mut self,
         repo_input: String,
         local_path: Option<PathBuf>,
         target_kind: Option<TrackedTargetKind>,
+        include_prerelease: bool,
+        asset_pattern: Option<String>,
         cx: &mut Context<Self>,
     ) -> Result<TrackedAppRecord, String> {
-        let record = add_manual_tracked_repo(&repo_input, local_path, target_kind)?;
+        let record = add_manual_tracked_repo_with_options(
+            &repo_input,
+            local_path,
+            target_kind,
+            include_prerelease,
+            asset_pattern,
+        )?;
         self.third_party_error = None;
-        cx.notify();
+        self.show_toast(format!("Tracked {}", record.github_repo), false, cx);
         self.scan_third_party_updates_async(false, cx);
         Ok(record)
     }
@@ -950,6 +1227,35 @@ impl TelemetryState {
         Ok(record)
     }
 
+    pub fn show_toast(
+        &mut self,
+        message: impl Into<String>,
+        is_error: bool,
+        cx: &mut Context<Self>,
+    ) {
+        self.ui_toast_seq = self.ui_toast_seq.wrapping_add(1);
+        let seq = self.ui_toast_seq;
+        self.ui_toast = Some(UiToast {
+            message: message.into(),
+            is_error,
+            seq,
+        });
+        cx.notify();
+
+        cx.spawn(async move |this: gpui_kit::WeakEntity<Self>, cx| {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(2600))
+                .await;
+            let _ = this.update(cx, |state, cx| {
+                if state.ui_toast.as_ref().is_some_and(|t| t.seq == seq) {
+                    state.ui_toast = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     pub fn remove_tracked_third_party_app(
         &mut self,
         id: String,
@@ -957,9 +1263,89 @@ impl TelemetryState {
     ) -> Result<(), String> {
         remove_tracked_app(&id)?;
         self.third_party_error = None;
-        cx.notify();
+        self.show_toast("Removed tracked repository", false, cx);
         self.scan_third_party_updates_async(false, cx);
         Ok(())
+    }
+
+    pub fn rollback_third_party_item(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        cx: &mut Context<Self>,
+    ) {
+        let name = item.name.clone();
+        match rollback_third_party_update(&item) {
+            Ok(msg) => {
+                self.third_party_error = None;
+                self.show_toast(msg, false, cx);
+                self.scan_third_party_updates_async(false, cx);
+            }
+            Err(err) => {
+                let msg = format!("Rollback failed for {name}: {err}");
+                self.third_party_error = Some(msg.clone());
+                self.show_toast(msg, true, cx);
+            }
+        }
+    }
+
+    pub fn skip_third_party_version(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        version: String,
+        cx: &mut Context<Self>,
+    ) {
+        let label = format!("Skipped {} {}", item.name, version);
+        match set_ignored_third_party_version(&item, Some(version)) {
+            Ok(()) => {
+                self.third_party_error = None;
+                self.show_toast(label, false, cx);
+                self.scan_third_party_updates_async(false, cx);
+            }
+            Err(err) => {
+                self.third_party_error = Some(err.clone());
+                self.show_toast(err, true, cx);
+            }
+        }
+    }
+
+    pub fn unskip_third_party_version(
+        &mut self,
+        item: ThirdPartySoftwareItem,
+        cx: &mut Context<Self>,
+    ) {
+        let label = format!("Restored update alerts for {}", item.name);
+        match set_ignored_third_party_version(&item, None) {
+            Ok(()) => {
+                self.third_party_error = None;
+                self.show_toast(label, false, cx);
+                self.scan_third_party_updates_async(false, cx);
+            }
+            Err(err) => {
+                self.third_party_error = Some(err.clone());
+                self.show_toast(err, true, cx);
+            }
+        }
+    }
+
+    pub fn export_tracked_third_party_json(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Result<String, String> {
+        let json = export_tracked_apps_json()?;
+        self.show_toast("Copied tracked apps JSON to clipboard", false, cx);
+        Ok(json)
+    }
+
+    pub fn import_tracked_third_party_json(
+        &mut self,
+        raw_json: String,
+        cx: &mut Context<Self>,
+    ) -> Result<usize, String> {
+        let count = import_tracked_apps_json(&raw_json)?;
+        self.third_party_error = None;
+        self.show_toast(format!("Imported {count} tracked repositories"), false, cx);
+        self.scan_third_party_updates_async(false, cx);
+        Ok(count)
     }
 
     pub fn start_third_party_update(
@@ -1318,6 +1704,7 @@ impl TelemetryState {
     pub fn set_update_channel(&mut self, channel: UpdateChannel, cx: &mut Context<Self>) {
         if let Err(err) = self.hub.update_settings(|s| {
             s.update_channel = channel;
+            s.skipped_update_version = None;
         }) {
             tracing::warn!("failed to persist update_channel setting: {err}");
         }
@@ -1333,6 +1720,16 @@ impl TelemetryState {
     pub fn trigger_update_install(&mut self, cx: &mut Context<Self>) {
         self.hub.trigger_update_install();
         cx.notify();
+    }
+
+    pub fn skip_self_update_version(&mut self, version: String, cx: &mut Context<Self>) {
+        let label = if self.resolved_language == AppLanguage::ZhCn {
+            format!("已跳过 Coolview {version}")
+        } else {
+            format!("Skipped Coolview {version}")
+        };
+        self.hub.skip_update_version(version);
+        self.show_toast(label, false, cx);
     }
 
     pub fn relaunch_into_update(&mut self, cx: &mut Context<Self>) {

@@ -27,6 +27,10 @@ use crate::history_storage::{
 };
 use crate::scheduler::{ActivePage, SchedulerContext, run_sampling_loop};
 use crate::settings::AppSettings;
+use crate::system_packages::{
+    RemovalImpactPreview, SystemPackageReport, SystemPkgManagerKind,
+    preview_system_package_removal, scan_system_packages_with_mode,
+};
 use crate::updater::{
     BuildInfo, InstallKind, SystemHttpTransport, UpdateCandidate, UpdateStatus, check_for_updates,
     download_and_install_update, relaunch_process,
@@ -229,17 +233,32 @@ impl AppHub {
 
         let hub = Arc::clone(self);
         spawn_blocking_job("coolview-update-check", move || {
-            let channel = hub.settings().update_channel;
-            let next_status = check_for_updates(
-                &SystemHttpTransport,
-                hub.build_info,
-                channel,
-                &hub.install_kind,
-            );
-            if let UpdateStatus::Available(ref candidate) = next_status
-                && let Ok(mut guard) = hub.last_update_candidate.lock()
-            {
-                *guard = Some(candidate.clone());
+            let settings = hub.settings();
+            let channel = settings.update_channel;
+            let transport = SystemHttpTransport::with_github_token(settings.github_token);
+            let mut next_status =
+                check_for_updates(&transport, hub.build_info, channel, &hub.install_kind);
+            if let UpdateStatus::Available(ref candidate) = next_status {
+                let is_skipped = settings
+                    .skipped_update_version
+                    .as_deref()
+                    .is_some_and(|sk| {
+                        sk.trim()
+                            .trim_start_matches(['v', 'V'])
+                            .eq_ignore_ascii_case(
+                                candidate
+                                    .version_label
+                                    .trim()
+                                    .trim_start_matches(['v', 'V']),
+                            )
+                    });
+                if is_skipped {
+                    next_status = UpdateStatus::UpToDate {
+                        checked_version: candidate.version_label.clone(),
+                    };
+                } else if let Ok(mut guard) = hub.last_update_candidate.lock() {
+                    *guard = Some(candidate.clone());
+                }
             }
             hub.update_tx.send_replace(next_status);
         });
@@ -303,14 +322,32 @@ impl AppHub {
 
         let hub = Arc::clone(self);
         spawn_blocking_job("coolview-update-install", move || {
+            let transport = SystemHttpTransport::with_github_token(hub.settings().github_token);
             let _final_status = download_and_install_update(
-                &SystemHttpTransport,
+                &transport,
                 &candidate,
                 &hub.install_kind,
                 |progress_status| {
                     hub.update_tx.send_replace(progress_status);
                 },
             );
+        });
+    }
+
+    /// Persist `version` as skipped for self-updates and transition status to `UpToDate`.
+    pub fn skip_update_version(&self, version: String) {
+        let trimmed = version.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let _ = self.update_settings(|s| {
+            s.skipped_update_version = Some(trimmed.clone());
+        });
+        if let Ok(mut guard) = self.last_update_candidate.lock() {
+            *guard = None;
+        }
+        self.update_tx.send_replace(UpdateStatus::UpToDate {
+            checked_version: trimmed,
         });
     }
 
@@ -421,6 +458,19 @@ impl AppHub {
 
     pub fn list_installed_apps(&self) -> Vec<InstalledApp> {
         scan_installed_apps_with_mode(self.force_mock)
+    }
+
+    pub fn list_system_packages(&self) -> SystemPackageReport {
+        scan_system_packages_with_mode(self.force_mock)
+    }
+
+    pub fn preview_system_package_removal(
+        &self,
+        manager: SystemPkgManagerKind,
+        pkg: &str,
+        purge: bool,
+    ) -> RemovalImpactPreview {
+        preview_system_package_removal(manager, pkg, purge, self.force_mock)
     }
 
     pub fn uninstall_app(&self, app: &InstalledApp, remove_residuals: bool) -> UninstallResult {

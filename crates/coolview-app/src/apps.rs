@@ -19,6 +19,7 @@ pub enum AppSource {
     Snap,
     AppImage,
     LocalDesktop,
+    LocalBinary,
 }
 
 impl AppSource {
@@ -31,6 +32,7 @@ impl AppSource {
             Self::Snap => "Snap",
             Self::AppImage => "AppImage",
             Self::LocalDesktop => "Local Desktop",
+            Self::LocalBinary => "Local Binary",
         }
     }
 }
@@ -373,16 +375,19 @@ pub fn preview_uninstall_command(app: &InstalledApp, purge_config: bool) -> Stri
         AppSource::Dnf => format!("pkexec dnf remove -y {}", app.package_name),
         AppSource::Pacman => format!("pkexec pacman -Rs --noconfirm {}", app.package_name),
         AppSource::Snap => format!("pkexec snap remove {}", app.package_name),
-        AppSource::AppImage | AppSource::LocalDesktop => {
-            let target = local_uninstall_targets(app)
-                .into_iter()
+        AppSource::AppImage | AppSource::LocalDesktop | AppSource::LocalBinary => {
+            let targets = local_uninstall_targets(app);
+            let target_str = targets
+                .iter()
                 .map(|p| p.display().to_string())
                 .collect::<Vec<_>>()
                 .join(" ");
-            if target.is_empty() {
+            if target_str.is_empty() {
                 format!("gio trash {}", app.package_name)
+            } else if requires_root_for_local_targets(&targets) {
+                format!("pkexec rm -f {target_str}")
             } else {
-                format!("gio trash {target}")
+                format!("gio trash {target_str}")
             }
         }
     }
@@ -428,7 +433,23 @@ pub fn uninstall_app(app: &InstalledApp, remove_residuals: bool) -> UninstallRes
             &["pacman", "-Rs", "--noconfirm", &app.package_name],
         ),
         AppSource::Snap => run_uninstall_command("pkexec", &["snap", "remove", &app.package_name]),
-        AppSource::AppImage | AppSource::LocalDesktop => trash_local_app(app),
+        AppSource::AppImage | AppSource::LocalDesktop | AppSource::LocalBinary => {
+            let targets = local_uninstall_targets(app);
+            if requires_root_for_local_targets(&targets) {
+                let mut args: Vec<String> = vec!["rm".to_string(), "-f".to_string()];
+                for t in &targets {
+                    args.push(t.display().to_string());
+                }
+                let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+                let res = run_uninstall_command("pkexec", &arg_refs);
+                if res.0 {
+                    remove_from_managed_apps_manifest(app);
+                }
+                res
+            } else {
+                trash_local_app(app)
+            }
+        }
     };
 
     let mut removed_residuals = 0usize;
@@ -477,7 +498,7 @@ fn run_uninstall_command(program: &str, args: &[&str]) -> (bool, String) {
 
 fn local_uninstall_targets(app: &InstalledApp) -> Vec<PathBuf> {
     let mut targets = Vec::new();
-    if app.source == AppSource::AppImage
+    if matches!(app.source, AppSource::AppImage | AppSource::LocalBinary)
         && let Some(ref exec) = app.exec_path
     {
         let exec_path = PathBuf::from(exec);
@@ -489,6 +510,24 @@ fn local_uninstall_targets(app: &InstalledApp) -> Vec<PathBuf> {
         targets.push(desktop.clone());
     }
     targets
+}
+
+fn requires_root_for_local_targets(targets: &[PathBuf]) -> bool {
+    if targets.is_empty() {
+        return false;
+    }
+    let home = dirs::home_dir();
+    targets.iter().any(|path| {
+        if let Some(ref h) = home
+            && path.starts_with(h)
+        {
+            return false;
+        }
+        if path.starts_with("/home/") || path.starts_with("/Users/") {
+            return false;
+        }
+        path.starts_with("/usr/") || path.starts_with("/opt/") || path.starts_with("/etc/")
+    })
 }
 
 fn trash_local_app(app: &InstalledApp) -> (bool, String) {
@@ -884,32 +923,270 @@ fn parse_human_size_bytes(raw: &str) -> u64 {
     (value.max(0.0) * multiplier) as u64
 }
 
-#[cfg(target_os = "linux")]
-fn scan_linux_installed_apps() -> Vec<InstalledApp> {
-    let mut desktop_dirs = vec![
-        PathBuf::from("/usr/share/applications"),
-        PathBuf::from("/usr/local/share/applications"),
-        PathBuf::from("/var/lib/flatpak/exports/share/applications"),
-        PathBuf::from("/var/lib/snapd/desktop/applications"),
-    ];
-    if let Some(home) = dirs::home_dir() {
-        desktop_dirs.push(home.join(".local/share/applications"));
-        desktop_dirs.push(home.join(".local/share/flatpak/exports/share/applications"));
+/// Build the deduplicated list of XDG desktop application directories to scan.
+#[allow(dead_code)]
+fn collect_desktop_directories(xdg_data_dirs: Option<&str>, home: Option<&Path>) -> Vec<PathBuf> {
+    let mut dirs_out = Vec::new();
+    let mut seen: HashSet<PathBuf> = HashSet::new();
+    let mut push_dir = |p: PathBuf| {
+        if seen.insert(p.clone()) {
+            dirs_out.push(p);
+        }
+    };
+
+    push_dir(PathBuf::from("/usr/share/applications"));
+    push_dir(PathBuf::from("/usr/local/share/applications"));
+    push_dir(PathBuf::from("/var/lib/flatpak/exports/share/applications"));
+    push_dir(PathBuf::from("/var/lib/snapd/desktop/applications"));
+
+    if let Some(raw) = xdg_data_dirs {
+        for part in raw.split(':') {
+            let trimmed = part.trim();
+            if !trimmed.is_empty() {
+                push_dir(PathBuf::from(trimmed).join("applications"));
+            }
+        }
     }
 
-    let mut desktop_entries = Vec::new();
-    for dir in desktop_dirs {
-        let Ok(read_dir) = std::fs::read_dir(&dir) else {
+    if let Some(h) = home {
+        push_dir(h.join(".local/share/applications"));
+        push_dir(h.join(".local/share/flatpak/exports/share/applications"));
+    }
+
+    dirs_out
+}
+
+#[allow(dead_code)]
+fn collect_desktop_files_recursive(
+    dir: &Path,
+    max_depth: usize,
+    seen_canonical: &mut HashSet<PathBuf>,
+    out: &mut Vec<DesktopEntryInfo>,
+) {
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in read_dir.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if max_depth > 0 {
+                collect_desktop_files_recursive(&path, max_depth - 1, seen_canonical, out);
+            }
+            continue;
+        }
+        if path.extension().and_then(|e| e.to_str()) == Some("desktop") {
+            let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if seen_canonical.insert(canon)
+                && let Some(parsed) = parse_desktop_file(&path)
+            {
+                out.push(parsed);
+            }
+        }
+    }
+}
+
+#[allow(dead_code)]
+fn is_executable_regular_file(path: &Path) -> bool {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
+    if !meta.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        meta.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
+}
+
+/// Scan standalone non-system binaries and AppImages from given `(dir, label, is_appimage_dir)` specs.
+#[allow(dead_code)]
+fn scan_non_system_binaries_in_dirs(
+    specs: &[(PathBuf, &'static str, bool)],
+    claimed_exec_canonicals: &HashSet<PathBuf>,
+    system_owned_paths: &HashSet<PathBuf>,
+    managed_records: &[ManagedManifestRecord],
+) -> Vec<InstalledApp> {
+    let mut out = Vec::new();
+    let mut seen_canon: HashSet<PathBuf> = claimed_exec_canonicals.clone();
+    let mut seen_names: HashSet<String> = HashSet::new();
+
+    for (dir, default_label, is_appimage_dir) in specs {
+        let Ok(read_dir) = std::fs::read_dir(dir) else {
             continue;
         };
         for entry in read_dir.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) == Some("desktop")
-                && let Some(parsed) = parse_desktop_file(&path)
+            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            if file_name.starts_with('.')
+                || file_name.ends_with(".bak")
+                || file_name.ends_with(".old")
+                || file_name.ends_with(".tmp")
+                || file_name.ends_with(".sha256")
+                || file_name.ends_with(".desktop")
             {
-                desktop_entries.push(parsed);
+                continue;
+            }
+            if !is_executable_regular_file(&path) {
+                continue;
+            }
+            let canon = std::fs::canonicalize(&path).unwrap_or_else(|_| path.clone());
+            if system_owned_paths.contains(&path) || system_owned_paths.contains(&canon) {
+                continue;
+            }
+            if !seen_canon.insert(canon.clone()) {
+                continue;
+            }
+
+            let lower_name = file_name.to_ascii_lowercase();
+            let is_appimage = lower_name.ends_with(".appimage");
+            if *is_appimage_dir && !is_appimage {
+                continue;
+            }
+
+            let clean_name = if is_appimage {
+                file_name
+                    .rsplit_once('.')
+                    .map(|(stem, _)| stem)
+                    .unwrap_or(file_name)
+                    .to_string()
+            } else {
+                file_name.to_string()
+            };
+            let key = clean_name.to_ascii_lowercase();
+            if !seen_names.insert(key.clone()) {
+                continue;
+            }
+            if is_protected_package(&key) {
+                continue;
+            }
+
+            let exec_str = path.to_string_lossy().to_string();
+            let size_bytes = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            let source = if is_appimage {
+                AppSource::AppImage
+            } else {
+                AppSource::LocalBinary
+            };
+            let version = lookup_managed_version(
+                managed_records,
+                &path,
+                Some(exec_str.as_str()),
+                &clean_name,
+            )
+            .unwrap_or_else(|| (*default_label).to_string());
+            let id_prefix = if is_appimage { "appimage" } else { "bin" };
+            out.push(InstalledApp {
+                id: format!("{id_prefix}:{key}"),
+                name: clean_name.clone(),
+                package_name: clean_name,
+                version,
+                source,
+                size_bytes,
+                exec_path: Some(exec_str),
+                desktop_file: None,
+                icon_name: None,
+                is_protected: false,
+                residuals: Vec::new(),
+            });
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn which_binary(name: &str) -> Option<PathBuf> {
+    for fixed in [format!("/usr/bin/{name}"), format!("/bin/{name}")] {
+        let p = PathBuf::from(fixed);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(path_var) = std::env::var("PATH") {
+        for dir in path_var.split(':') {
+            let cand = PathBuf::from(dir).join(name);
+            if cand.is_file() {
+                return Some(cand);
             }
         }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn query_system_owned_paths(paths: &[PathBuf]) -> HashSet<PathBuf> {
+    let mut owned = HashSet::new();
+    if paths.is_empty() {
+        return owned;
+    }
+    if let Some(dpkg) = which_binary("dpkg") {
+        for chunk in paths.chunks(64) {
+            let mut cmd = Command::new(&dpkg);
+            cmd.arg("-S");
+            for p in chunk {
+                cmd.arg(p);
+            }
+            if let Ok(out) = cmd.output() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines() {
+                    if let Some((_, path_part)) = line.split_once(": ") {
+                        owned.insert(PathBuf::from(path_part.trim()));
+                    }
+                }
+            }
+        }
+        return owned;
+    }
+    if let Some(pacman) = which_binary("pacman") {
+        for chunk in paths.chunks(64) {
+            let mut cmd = Command::new(&pacman);
+            cmd.arg("-Qo");
+            for p in chunk {
+                cmd.arg(p);
+            }
+            if let Ok(out) = cmd.output() {
+                let stdout = String::from_utf8_lossy(&out.stdout);
+                for line in stdout.lines() {
+                    if let Some((path_part, _)) = line.split_once(" is owned by ") {
+                        owned.insert(PathBuf::from(path_part.trim()));
+                    }
+                }
+            }
+        }
+        return owned;
+    }
+    if let Some(rpm) = which_binary("rpm") {
+        for p in paths {
+            if let Ok(out) = Command::new(&rpm)
+                .args(["-qf", "--qf", "%{NAME}"])
+                .arg(p)
+                .output()
+                && out.status.success()
+            {
+                owned.insert(p.clone());
+            }
+        }
+    }
+    owned
+}
+
+#[cfg(target_os = "linux")]
+fn scan_linux_installed_apps() -> Vec<InstalledApp> {
+    let xdg_data_dirs = std::env::var("XDG_DATA_DIRS").ok();
+    let home = dirs::home_dir();
+    let desktop_dirs = collect_desktop_directories(xdg_data_dirs.as_deref(), home.as_deref());
+
+    let mut desktop_entries = Vec::new();
+    let mut seen_desktop_canonical = HashSet::new();
+    for dir in desktop_dirs {
+        collect_desktop_files_recursive(&dir, 2, &mut seen_desktop_canonical, &mut desktop_entries);
     }
 
     let mut apps = Vec::new();
@@ -1100,7 +1377,7 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
         unclaimed_system_desktops.push(entry);
     }
 
-    // 4. Batch-resolve system desktop files via dpkg / rpm / pacman
+    // 4. Batch-resolve system desktop files via dpkg / rpm / pacman, keeping unclaimed .desktop entries as LocalDesktop.
     if !unclaimed_system_desktops.is_empty() {
         unclaimed_system_desktops.sort_by(|a, b| {
             is_helper_desktop_stem(&a.desktop_stem)
@@ -1108,12 +1385,107 @@ fn scan_linux_installed_apps() -> Vec<InstalledApp> {
                 .then_with(|| a.desktop_stem.len().cmp(&b.desktop_stem.len()))
                 .then_with(|| a.desktop_stem.cmp(&b.desktop_stem))
         });
-        let system_apps = resolve_system_desktop_packages(&unclaimed_system_desktops);
+        let (system_apps, resolved_paths) =
+            resolve_system_desktop_packages(&unclaimed_system_desktops);
         for mut app in system_apps {
-            if seen_keys.insert((app.source, app.package_name.clone())) {
+            let dedup_key = app
+                .desktop_file
+                .as_ref()
+                .and_then(|p| p.file_stem())
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| app.package_name.clone());
+            if seen_keys.insert((app.source, dedup_key)) {
                 app.residuals = scan_residual_paths(&app);
                 apps.push(app);
             }
+        }
+        // Lossless fallback: preserve any valid .desktop entry not claimed by dpkg/rpm/pacman.
+        for entry in &unclaimed_system_desktops {
+            if resolved_paths.contains(&entry.desktop_path) {
+                continue;
+            }
+            let pkg_key = strip_coolview_desktop_prefix(&entry.desktop_stem);
+            if seen_keys.insert((AppSource::LocalDesktop, pkg_key.clone())) {
+                let size_bytes = entry
+                    .exec_bin
+                    .as_deref()
+                    .and_then(|b| std::fs::metadata(b).ok())
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                let version = lookup_managed_version(
+                    &managed_records,
+                    &entry.desktop_path,
+                    entry.exec_bin.as_deref(),
+                    &pkg_key,
+                )
+                .unwrap_or_else(|| "Desktop".to_string());
+                let mut app = InstalledApp {
+                    id: format!("local:{pkg_key}"),
+                    name: entry.name.clone(),
+                    package_name: pkg_key.clone(),
+                    version,
+                    source: AppSource::LocalDesktop,
+                    size_bytes,
+                    exec_path: entry.exec_bin.clone(),
+                    desktop_file: Some(entry.desktop_path.clone()),
+                    icon_name: entry.icon.clone(),
+                    is_protected: !entry.coolview_managed
+                        && (is_protected_package(&entry.desktop_stem)
+                            || is_protected_package(&pkg_key)
+                            || is_protected_package(&entry.name)),
+                    residuals: Vec::new(),
+                };
+                app.residuals = scan_residual_paths(&app);
+                apps.push(app);
+            }
+        }
+    }
+
+    // 5. Discover standalone non-system binaries & standalone AppImages.
+    let mut claimed_exec_canonicals: HashSet<PathBuf> = HashSet::new();
+    for app in &apps {
+        if let Some(ref exec) = app.exec_path {
+            let p = PathBuf::from(exec);
+            if p.is_absolute() {
+                claimed_exec_canonicals.insert(std::fs::canonicalize(&p).unwrap_or(p));
+            } else if let Some(resolved) = which_binary(exec) {
+                claimed_exec_canonicals
+                    .insert(std::fs::canonicalize(&resolved).unwrap_or(resolved));
+            }
+        }
+    }
+
+    let mut binary_specs: Vec<(PathBuf, &'static str, bool)> = Vec::new();
+    if let Some(ref h) = home {
+        binary_specs.push((h.join("Applications"), "AppImage", true));
+        binary_specs.push((h.join("AppImages"), "AppImage", true));
+        binary_specs.push((h.join(".local/bin"), "Local Binary", false));
+        binary_specs.push((h.join(".cargo/bin"), "Cargo", false));
+        binary_specs.push((h.join("go/bin"), "Go", false));
+    }
+    binary_specs.push((PathBuf::from("/usr/local/bin"), "Local Binary", false));
+
+    let mut shared_dir_candidates = Vec::new();
+    if let Ok(rd) = std::fs::read_dir("/usr/local/bin") {
+        for entry in rd.flatten() {
+            let p = entry.path();
+            if is_executable_regular_file(&p) {
+                shared_dir_candidates.push(p);
+            }
+        }
+    }
+    let system_owned = query_system_owned_paths(&shared_dir_candidates);
+    let local_binaries = scan_non_system_binaries_in_dirs(
+        &binary_specs,
+        &claimed_exec_canonicals,
+        &system_owned,
+        &managed_records,
+    );
+    for mut bin_app in local_binaries {
+        if seen_keys.insert((bin_app.source, bin_app.package_name.clone())) {
+            bin_app.residuals = scan_residual_paths(&bin_app);
+            apps.push(bin_app);
         }
     }
 
@@ -1186,27 +1558,37 @@ fn query_snap_apps() -> Vec<(String, String)> {
 }
 
 #[cfg(target_os = "linux")]
-fn resolve_system_desktop_packages(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
-    if Path::new("/usr/bin/dpkg").is_file() {
-        return resolve_via_dpkg(entries);
+fn resolve_system_desktop_packages(
+    entries: &[&DesktopEntryInfo],
+) -> (Vec<InstalledApp>, HashSet<PathBuf>) {
+    if let Some(dpkg) = which_binary("dpkg") {
+        return resolve_via_dpkg(&dpkg, entries);
     }
-    if Path::new("/usr/bin/rpm").is_file() || Path::new("/bin/rpm").is_file() {
-        return resolve_via_rpm(entries);
+    if let Some(rpm) = which_binary("rpm") {
+        return resolve_via_rpm(&rpm, entries);
     }
-    if Path::new("/usr/bin/pacman").is_file() {
-        return resolve_via_pacman(entries);
+    if let Some(pacman) = which_binary("pacman") {
+        return resolve_via_pacman(&pacman, entries);
     }
-    Vec::new()
+    (Vec::new(), HashSet::new())
 }
 
 #[cfg(target_os = "linux")]
-fn resolve_via_dpkg(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
+fn resolve_via_dpkg(
+    dpkg_bin: &Path,
+    entries: &[&DesktopEntryInfo],
+) -> (Vec<InstalledApp>, HashSet<PathBuf>) {
     let mut path_to_pkg: HashMap<PathBuf, String> = HashMap::new();
     for chunk in entries.chunks(64) {
-        let mut cmd = Command::new("dpkg");
+        let mut cmd = Command::new(dpkg_bin);
         cmd.arg("-S");
         for e in chunk {
             cmd.arg(&e.desktop_path);
+            if let Ok(canon) = std::fs::canonicalize(&e.desktop_path)
+                && canon != e.desktop_path
+            {
+                cmd.arg(canon);
+            }
         }
         let Ok(out) = cmd.output() else {
             continue;
@@ -1255,17 +1637,39 @@ fn resolve_via_dpkg(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
         }
     }
 
-    let mut apps = Vec::new();
+    let mut pkg_counts: HashMap<&str, usize> = HashMap::new();
     for entry in entries {
-        let Some(pkg) = path_to_pkg.get(&entry.desktop_path) else {
+        let canon = std::fs::canonicalize(&entry.desktop_path).ok();
+        if let Some(pkg) = path_to_pkg
+            .get(&entry.desktop_path)
+            .or_else(|| canon.as_ref().and_then(|c| path_to_pkg.get(c)))
+        {
+            *pkg_counts.entry(pkg.as_str()).or_insert(0) += 1;
+        }
+    }
+
+    let mut apps = Vec::new();
+    let mut resolved = HashSet::new();
+    for entry in entries {
+        let canon = std::fs::canonicalize(&entry.desktop_path).ok();
+        let Some(pkg) = path_to_pkg
+            .get(&entry.desktop_path)
+            .or_else(|| canon.as_ref().and_then(|c| path_to_pkg.get(c)))
+        else {
             continue;
         };
+        resolved.insert(entry.desktop_path.clone());
         let (version, size_bytes) = pkg_meta
             .get(pkg)
             .cloned()
             .unwrap_or_else(|| ("—".to_string(), 0));
+        let id = if pkg_counts.get(pkg.as_str()).copied().unwrap_or(0) > 1 {
+            format!("apt:{pkg}:{}", entry.desktop_stem)
+        } else {
+            format!("apt:{pkg}")
+        };
         apps.push(InstalledApp {
-            id: format!("apt:{pkg}"),
+            id,
             name: entry.name.clone(),
             package_name: pkg.clone(),
             version,
@@ -1278,14 +1682,18 @@ fn resolve_via_dpkg(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
             residuals: Vec::new(),
         });
     }
-    apps
+    (apps, resolved)
 }
 
 #[cfg(target_os = "linux")]
-fn resolve_via_rpm(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
-    let mut apps = Vec::new();
+fn resolve_via_rpm(
+    rpm_bin: &Path,
+    entries: &[&DesktopEntryInfo],
+) -> (Vec<InstalledApp>, HashSet<PathBuf>) {
+    let mut matched: Vec<(&DesktopEntryInfo, String, String, u64)> = Vec::new();
+    let mut pkg_counts: HashMap<String, usize> = HashMap::new();
     for entry in entries {
-        let Ok(out) = Command::new("rpm")
+        let Ok(out) = Command::new(rpm_bin)
             .args(["-qf", "--qf", "%{NAME}\t%{VERSION}-%{RELEASE}\t%{SIZE}\n"])
             .arg(&entry.desktop_path)
             .output()
@@ -1306,8 +1714,21 @@ fn resolve_via_rpm(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
         let pkg = cols[0].trim().to_string();
         let version = cols[1].trim().to_string();
         let size_bytes = cols[2].trim().parse::<u64>().unwrap_or(0);
+        *pkg_counts.entry(pkg.clone()).or_insert(0) += 1;
+        matched.push((entry, pkg, version, size_bytes));
+    }
+
+    let mut apps = Vec::new();
+    let mut resolved = HashSet::new();
+    for (entry, pkg, version, size_bytes) in matched {
+        resolved.insert(entry.desktop_path.clone());
+        let id = if pkg_counts.get(&pkg).copied().unwrap_or(0) > 1 {
+            format!("dnf:{pkg}:{}", entry.desktop_stem)
+        } else {
+            format!("dnf:{pkg}")
+        };
         apps.push(InstalledApp {
-            id: format!("dnf:{pkg}"),
+            id,
             name: entry.name.clone(),
             package_name: pkg.clone(),
             version,
@@ -1320,14 +1741,17 @@ fn resolve_via_rpm(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
             residuals: Vec::new(),
         });
     }
-    apps
+    (apps, resolved)
 }
 
 #[cfg(target_os = "linux")]
-fn resolve_via_pacman(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
+fn resolve_via_pacman(
+    pacman_bin: &Path,
+    entries: &[&DesktopEntryInfo],
+) -> (Vec<InstalledApp>, HashSet<PathBuf>) {
     let mut path_to_pkg: HashMap<PathBuf, (String, String)> = HashMap::new();
     for chunk in entries.chunks(64) {
-        let mut cmd = Command::new("pacman");
+        let mut cmd = Command::new(pacman_bin);
         cmd.arg("-Qo");
         for e in chunk {
             cmd.arg(&e.desktop_path);
@@ -1348,13 +1772,27 @@ fn resolve_via_pacman(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
         }
     }
 
+    let mut pkg_counts: HashMap<&str, usize> = HashMap::new();
+    for entry in entries {
+        if let Some((pkg, _)) = path_to_pkg.get(&entry.desktop_path) {
+            *pkg_counts.entry(pkg.as_str()).or_insert(0) += 1;
+        }
+    }
+
     let mut apps = Vec::new();
+    let mut resolved = HashSet::new();
     for entry in entries {
         let Some((pkg, version)) = path_to_pkg.get(&entry.desktop_path) else {
             continue;
         };
+        resolved.insert(entry.desktop_path.clone());
+        let id = if pkg_counts.get(pkg.as_str()).copied().unwrap_or(0) > 1 {
+            format!("pacman:{pkg}:{}", entry.desktop_stem)
+        } else {
+            format!("pacman:{pkg}")
+        };
         apps.push(InstalledApp {
-            id: format!("pacman:{pkg}"),
+            id,
             name: entry.name.clone(),
             package_name: pkg.clone(),
             version: version.clone(),
@@ -1367,7 +1805,7 @@ fn resolve_via_pacman(entries: &[&DesktopEntryInfo]) -> Vec<InstalledApp> {
             residuals: Vec::new(),
         });
     }
-    apps
+    (apps, resolved)
 }
 
 fn mock_installed_apps() -> Vec<InstalledApp> {
@@ -1472,6 +1910,19 @@ fn mock_installed_apps() -> Vec<InstalledApp> {
                 size_bytes: 65_536,
                 kind: "config".to_string(),
             }],
+        },
+        InstalledApp {
+            id: "bin:lazygit".to_string(),
+            name: "lazygit".to_string(),
+            package_name: "lazygit".to_string(),
+            version: "Local Binary".to_string(),
+            source: AppSource::LocalBinary,
+            size_bytes: 22_020_096,
+            exec_path: Some(home.join(".local/bin/lazygit").display().to_string()),
+            desktop_file: None,
+            icon_name: None,
+            is_protected: false,
+            residuals: Vec::new(),
         },
     ]
 }
@@ -1724,5 +2175,118 @@ mod tests {
         assert_eq!(remaining[0].app_id, "obsidian");
 
         let _ = std::fs::remove_file(&manifest_path);
+    }
+
+    #[test]
+    fn collect_desktop_dirs_merges_xdg_data_dirs_and_deduplicates() {
+        let home = PathBuf::from("/home/tester");
+        let dirs =
+            collect_desktop_directories(Some("/usr/share:/opt/neon/share:/usr/share"), Some(&home));
+        assert!(dirs.contains(&PathBuf::from("/usr/share/applications")));
+        assert!(dirs.contains(&PathBuf::from("/opt/neon/share/applications")));
+        assert!(dirs.contains(&PathBuf::from("/home/tester/.local/share/applications")));
+        let unique: HashSet<&PathBuf> = dirs.iter().collect();
+        assert_eq!(unique.len(), dirs.len());
+    }
+
+    #[test]
+    fn scan_non_system_binaries_discovers_local_bins_and_skips_desktop_claimed() {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("coolview-bin-scan-{unique}"));
+        let bin_dir = root.join("local_bin");
+        let appimage_dir = root.join("Applications");
+        std::fs::create_dir_all(&bin_dir).unwrap();
+        std::fs::create_dir_all(&appimage_dir).unwrap();
+
+        let make_exec = |p: &Path| {
+            std::fs::write(p, b"#!/bin/sh\necho hi\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        };
+
+        let fzf_path = bin_dir.join("fzf");
+        let claimed_path = bin_dir.join("already-desktop");
+        let sys_owned_path = bin_dir.join("sys-pkg-tool");
+        let backup_path = bin_dir.join("fzf.bak");
+        let standalone_ai = appimage_dir.join("MyTool-1.0.AppImage");
+        let non_ai = appimage_dir.join("readme-exec");
+        for p in [
+            &fzf_path,
+            &claimed_path,
+            &sys_owned_path,
+            &backup_path,
+            &standalone_ai,
+            &non_ai,
+        ] {
+            make_exec(p);
+        }
+
+        let mut claimed = HashSet::new();
+        claimed.insert(std::fs::canonicalize(&claimed_path).unwrap());
+        let mut sys_owned = HashSet::new();
+        sys_owned.insert(sys_owned_path.clone());
+
+        let specs = vec![
+            (appimage_dir.clone(), "AppImage", true),
+            (bin_dir.clone(), "Local Binary", false),
+        ];
+        let found = scan_non_system_binaries_in_dirs(&specs, &claimed, &sys_owned, &[]);
+        let names: HashSet<String> = found.iter().map(|a| a.name.clone()).collect();
+        assert!(names.contains("fzf"));
+        assert!(names.contains("MyTool-1.0"));
+        assert!(!names.contains("already-desktop"));
+        assert!(!names.contains("sys-pkg-tool"));
+        assert!(!names.contains("fzf.bak"));
+        assert!(!names.contains("readme-exec"));
+        assert_eq!(
+            found.iter().find(|a| a.name == "fzf").unwrap().source,
+            AppSource::LocalBinary
+        );
+        assert_eq!(
+            found
+                .iter()
+                .find(|a| a.name == "MyTool-1.0")
+                .unwrap()
+                .source,
+            AppSource::AppImage
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn preview_uninstall_command_handles_user_vs_root_local_binary() {
+        let user_bin = InstalledApp {
+            id: "bin:fzf".to_string(),
+            name: "fzf".to_string(),
+            package_name: "fzf".to_string(),
+            version: "Local Binary".to_string(),
+            source: AppSource::LocalBinary,
+            size_bytes: 1024,
+            exec_path: Some("/home/tester/.local/bin/fzf".to_string()),
+            desktop_file: None,
+            icon_name: None,
+            is_protected: false,
+            residuals: Vec::new(),
+        };
+        assert_eq!(
+            preview_uninstall_command(&user_bin, false),
+            "gio trash /home/tester/.local/bin/fzf"
+        );
+
+        let root_bin = InstalledApp {
+            exec_path: Some("/usr/local/bin/custom-cli".to_string()),
+            ..user_bin
+        };
+        assert_eq!(
+            preview_uninstall_command(&root_bin, false),
+            "pkexec rm -f /usr/local/bin/custom-cli"
+        );
     }
 }

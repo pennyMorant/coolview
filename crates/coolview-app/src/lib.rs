@@ -14,6 +14,7 @@ pub mod mcp;
 pub mod scheduler;
 pub mod settings;
 pub mod single_instance;
+pub mod system_packages;
 pub mod updater;
 
 pub type AppResult<T> = Result<T, AppError>;
@@ -53,6 +54,12 @@ pub use mcp::{handle_mcp_request, run_mcp_stdio_server};
 pub use scheduler::ActivePage;
 pub use settings::{AppLanguage, AppSettings, ChartRefreshMode, UpdateChannel};
 pub use single_instance::{socket_path, spawn_toggle_listener, try_send_toggle};
+pub use system_packages::{
+    PackageRiskLevel, RemovalImpactPreview, SystemPackageInfo, SystemPackageReport,
+    SystemPkgManagerKind, UpgradablePackage, build_system_remove_command,
+    build_system_upgrade_command, classify_package_risk, format_command_preview,
+    is_kernel_or_driver_package, preview_system_package_removal, scan_system_packages_with_mode,
+};
 pub use updater::{
     BuildInfo, GITHUB_REPO_SLUG, InstallKind, ReleaseTransport, SystemHttpTransport,
     TransportError, UpdateCandidate, UpdateStatus, check_for_updates, download_and_install_update,

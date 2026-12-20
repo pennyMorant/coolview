@@ -136,7 +136,11 @@ fn settings_card(card_pad: f32, card_hover: Hsla, theme: ThemePalette) -> gpui_k
         .rounded(px(SHAPE_LG))
         .bg(theme.surface_container)
         .border_1()
-        .border_color(theme.border_subtle)
+        .border_color(if theme.is_dark {
+            theme.border_subtle.opacity(0.62)
+        } else {
+            theme.border_subtle
+        })
         .hover(move |s| s.border_color(card_hover));
     if theme.is_dark {
         card

@@ -2891,26 +2891,8 @@ impl ProcessesView {
         let term_hover_bg = theme
             .danger
             .opacity(if theme.is_dark { 0.28 } else { 0.14 });
-        let kill_border = gpui_kit::hsla(
-            theme.danger.h,
-            theme.danger.s,
-            if theme.is_dark {
-                (theme.danger.l + 0.08).min(0.95)
-            } else {
-                (theme.danger.l - 0.08).max(0.10)
-            },
-            0.65,
-        );
-        let kill_hover_bg = gpui_kit::hsla(
-            theme.danger.h,
-            theme.danger.s,
-            if theme.is_dark {
-                (theme.danger.l + 0.06).min(0.95)
-            } else {
-                (theme.danger.l - 0.07).max(0.10)
-            },
-            theme.danger.a,
-        );
+        let kill_border = theme.danger_border();
+        let kill_hover_bg = theme.danger_hover();
 
         let spark_max =
             (sparkline_data.iter().copied().fold(0.0_f32, f32::max) * 1.5).clamp(15.0, 100.0);
@@ -4109,7 +4091,7 @@ impl ProcessesView {
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::BOLD)
                                 .whitespace_nowrap()
-                                .text_color(theme.on_saturated)
+                                .text_color(theme.on_accent)
                                 .hover(move |s| s.bg(kill_hover_bg))
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.telemetry.update(cx, |s, cx| {

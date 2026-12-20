@@ -11,10 +11,13 @@ use crate::i18n::t;
 use crate::theme::{SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family};
 use crate::widgets::anim::cubic_ease_out;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UpdatePopoverAction {
     CheckNow,
     InstallNow,
+    SkipVersion(String),
+    SwitchChannel(UpdateChannel),
+    OpenThirdPartyUpdates,
     RelaunchNow,
     OpenSettings,
 }
@@ -26,6 +29,7 @@ pub fn render_update_popover<FClose, FAction>(
     install_kind: &InstallKind,
     channel: UpdateChannel,
     status: &UpdateStatus,
+    third_party_updatable: usize,
     lang: AppLanguage,
     viewport_w: f32,
     viewport_h: f32,
@@ -198,6 +202,31 @@ where
                         )
                         .child(cta_label),
                 )
+                .child({
+                    let action_skip = on_action.clone();
+                    let skip_ver = candidate.version_label.clone();
+                    let skip_hover = theme.surface_high;
+                    div()
+                        .id("update-popover-skip-ver")
+                        .w_full()
+                        .py(px(5.0))
+                        .rounded(px(SHAPE_SM))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(skip_hover))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(11.0))
+                        .text_color(theme.text_muted)
+                        .on_click(move |_ev, window, cx| {
+                            action_skip(
+                                UpdatePopoverAction::SkipVersion(skip_ver.clone()),
+                                window,
+                                cx,
+                            );
+                        })
+                        .child(t(lang, "跳过此版本", "Skip This Version"))
+                })
         }
         UpdateStatus::Downloading {
             candidate,
@@ -598,7 +627,7 @@ where
         }
     };
 
-    let action_settings = on_action;
+    let action_settings = on_action.clone();
     let popover_w = (viewport_w - 32.0).clamp(300.0, 380.0);
     let popover_max_h = (viewport_h - 80.0).max(240.0);
 
@@ -769,8 +798,92 @@ where
                         .pb(px(6.0))
                         .child(body),
                 )
-                // Footer link to Settings
-                .child(
+                // Third-Party Updates summary shortcut row
+                .child({
+                    let action_tp = on_action.clone();
+                    let tp_hover = theme.surface_high;
+                    let badge_bg = if third_party_updatable > 0 {
+                        theme.status_warning_bg
+                    } else {
+                        theme.surface_container
+                    };
+                    let badge_fg = if third_party_updatable > 0 {
+                        theme.status_warning
+                    } else {
+                        theme.text_muted
+                    };
+                    let badge_text = if third_party_updatable > 0 {
+                        if lang.is_zh() {
+                            format!("{third_party_updatable} 个可更新")
+                        } else {
+                            format!("{third_party_updatable} available")
+                        }
+                    } else {
+                        t(lang, "打开更新中心", "Open Center").to_string()
+                    };
+                    div()
+                        .id("update-popover-third-party-jump")
+                        .flex_shrink_0()
+                        .px(px(10.0))
+                        .py(px(7.5))
+                        .rounded(px(SHAPE_SM))
+                        .bg(theme.surface_container)
+                        .border_1()
+                        .border_color(theme.border_subtle.opacity(if theme.is_dark {
+                            0.62
+                        } else {
+                            1.0
+                        }))
+                        .cursor_pointer()
+                        .hover(move |s| s.bg(tp_hover))
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap(px(8.0))
+                        .on_click(move |_ev, window, cx| {
+                            action_tp(UpdatePopoverAction::OpenThirdPartyUpdates, window, cx);
+                        })
+                        .child(
+                            div()
+                                .flex()
+                                .flex_row()
+                                .items_center()
+                                .gap(px(6.0))
+                                .text_size(px(11.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_primary)
+                                .child(IconName::Package)
+                                .child(t(
+                                    lang,
+                                    "第三方与 GitHub 软件更新",
+                                    "Third-Party & GitHub Updates",
+                                )),
+                        )
+                        .child(
+                            div()
+                                .px(px(6.5))
+                                .py(px(2.0))
+                                .rounded_full()
+                                .bg(badge_bg)
+                                .text_size(px(10.5))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(badge_fg)
+                                .child(badge_text),
+                        )
+                })
+                // Footer: quick Stable/Preview channel switch + Settings link
+                .child({
+                    let action_ch = on_action.clone();
+                    let next_channel = match channel {
+                        UpdateChannel::Stable => UpdateChannel::Preview,
+                        UpdateChannel::Preview => UpdateChannel::Stable,
+                    };
+                    let switch_label = match next_channel {
+                        UpdateChannel::Stable => t(lang, "切到 Stable", "Switch to Stable"),
+                        UpdateChannel::Preview => t(lang, "切到 Preview", "Switch to Preview"),
+                    };
+                    let ch_hover = theme.surface_high;
                     div()
                         .flex_shrink_0()
                         .pt(px(8.0))
@@ -782,12 +895,29 @@ where
                         .justify_between()
                         .gap(px(8.0))
                         .text_size(px(11.5))
-                        .text_color(theme.text_muted)
-                        .child(div().flex_1().min_w_0().truncate().child(t(
-                            lang,
-                            "支持 Stable / Preview 双通道无缝切换",
-                            "Switch seamlessly between Stable & Preview",
-                        )))
+                        .child(
+                            div()
+                                .id("update-popover-switch-channel")
+                                .px(px(7.0))
+                                .py(px(3.0))
+                                .rounded(px(SHAPE_SM))
+                                .bg(theme.surface_container)
+                                .border_1()
+                                .border_color(theme.border_subtle)
+                                .cursor_pointer()
+                                .hover(move |s| s.bg(ch_hover))
+                                .text_size(px(11.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.text_secondary)
+                                .on_click(move |_ev, window, cx| {
+                                    action_ch(
+                                        UpdatePopoverAction::SwitchChannel(next_channel),
+                                        window,
+                                        cx,
+                                    );
+                                })
+                                .child(switch_label),
+                        )
                         .child(
                             div()
                                 .id("update-popover-open-settings")
@@ -815,8 +945,8 @@ where
                                         .text_size(px(13.0))
                                         .child(IconName::ChevronRight),
                                 ),
-                        ),
-                )
+                        )
+                })
                 .with_animation(
                     "update-popover-entrance",
                     Animation::new(Duration::from_millis(140)).with_easing(cubic_ease_out),

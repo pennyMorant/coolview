@@ -2,9 +2,9 @@ use std::time::Duration;
 
 use gpui_kit::{
     Animation, AnimationExt as _, AnyElement, App, Background, Div, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, SharedString, Stateful, Styled, Window,
-    assets::IconName, base::spring, component::ActiveTheme as _, div, linear_color_stop,
-    linear_gradient, px,
+    InteractiveElement, IntoElement, ParentElement, SharedString, Stateful,
+    StatefulInteractiveElement, Styled, Window, assets::IconName, base::spring,
+    component::ActiveTheme as _, div, linear_color_stop, linear_gradient, px,
 };
 
 use crate::theme::{SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family};
@@ -371,5 +371,133 @@ pub fn kpi_stat_pill(
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(value_fg)
                 .child(value.into()),
+        )
+}
+
+/// macOS 27 section header row with crisp title and optional muted subtitle/metadata.
+pub fn section_header_row(
+    title: impl Into<SharedString>,
+    subtitle: Option<SharedString>,
+    theme: &ThemePalette,
+) -> Div {
+    let mut header = div().flex().flex_col().gap(px(2.0)).child(
+        div()
+            .text_size(px(crate::theme::TYPE_SUBHEAD))
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(theme.text_primary)
+            .child(title.into()),
+    );
+    if let Some(sub) = subtitle {
+        header = header.child(
+            div()
+                .text_size(px(crate::theme::TYPE_CAPTION))
+                .text_color(theme.text_muted)
+                .child(sub),
+        );
+    }
+    header
+}
+
+/// Unified macOS 27 empty-state card with concentric icon tile, title, and guidance subtitle.
+pub fn empty_state_card(
+    icon: IconName,
+    title: impl Into<SharedString>,
+    subtitle: impl Into<SharedString>,
+    theme: &ThemePalette,
+) -> Div {
+    div()
+        .w_full()
+        .py(px(30.0))
+        .px(px(20.0))
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .child(
+            div()
+                .w(px(38.0))
+                .h(px(38.0))
+                .rounded(px(SHAPE_MD))
+                .bg(theme.surface_container)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(17.0))
+                .text_color(theme.text_muted)
+                .child(icon),
+        )
+        .child(
+            div()
+                .text_size(px(crate::theme::TYPE_SUBHEAD))
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .child(title.into()),
+        )
+        .child(
+            div()
+                .text_size(px(crate::theme::TYPE_CAPTION))
+                .text_color(theme.text_muted)
+                .child(subtitle.into()),
+        )
+}
+
+/// Recessed macOS 27 segmented pill track for filter bars and compact mode switches.
+pub fn segmented_pill_track(theme: &ThemePalette) -> Div {
+    div()
+        .p(px(3.0))
+        .rounded(px(SHAPE_MD))
+        .bg(if theme.is_dark {
+            theme.stage_bg.opacity(0.85)
+        } else {
+            theme.surface_lowest
+        })
+        .border_1()
+        .border_color(
+            theme
+                .border_subtle
+                .opacity(if theme.is_dark { 0.72 } else { 0.90 }),
+        )
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(px(3.0))
+}
+
+/// Floating macOS 27 Liquid Glass modal shell (`SHAPE_SHEET`, outer edge + 1px top specular rim).
+pub fn glass_modal_shell(
+    id: &'static str,
+    width_px: f32,
+    max_height_px: f32,
+    theme: &ThemePalette,
+) -> gpui_kit::Stateful<Div> {
+    div()
+        .id(id)
+        .relative()
+        .w(px(width_px))
+        .max_h(px(max_height_px))
+        .rounded(px(crate::theme::SHAPE_SHEET))
+        .bg(theme.elevated_surface)
+        .border_1()
+        .border_color(theme.glass_outer_edge)
+        .overflow_hidden()
+        .shadow_xl()
+        .p(px(20.0))
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .on_click(|_ev, _window, cx| {
+            cx.stop_propagation();
+        })
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px(12.0))
+                .right(px(12.0))
+                .h(px(1.0))
+                .bg(theme.glass_specular_rim),
         )
 }

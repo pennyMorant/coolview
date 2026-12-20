@@ -6382,7 +6382,11 @@ impl Render for PerformanceView {
         let mut left_pane = div()
             .bg(theme.surface_container)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(if theme.is_dark {
+                theme.border_subtle.opacity(0.62)
+            } else {
+                theme.border_subtle
+            })
             .rounded(px(SHAPE_LG))
             .p(px(density.card_pad()))
             .flex()
@@ -6537,7 +6541,11 @@ impl Render for PerformanceView {
                 .overflow_y_scroll()
                 .bg(theme.surface_container)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(if theme.is_dark {
+                    theme.border_subtle.opacity(0.62)
+                } else {
+                    theme.border_subtle
+                })
                 .rounded(px(SHAPE_LG))
                 .p(px(16.0))
                 .flex()
@@ -6569,7 +6577,11 @@ impl Render for PerformanceView {
             let mut stacked_companion = div()
                 .bg(theme.surface_container)
                 .border_1()
-                .border_color(theme.border_subtle)
+                .border_color(if theme.is_dark {
+                    theme.border_subtle.opacity(0.62)
+                } else {
+                    theme.border_subtle
+                })
                 .rounded(px(SHAPE_LG))
                 .p(px(16.0))
                 .flex()

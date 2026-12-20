@@ -718,6 +718,15 @@ impl ServicesView {
         }
     }
 
+    pub fn open_boot_timing(&mut self, cx: &mut Context<Self>) {
+        self.active_tab = ServicesTab::BootTime;
+        let needs_load = self.telemetry.read(cx).boot_timing_cache.is_none();
+        if needs_load {
+            self.telemetry.update(cx, |s, cx| s.refresh_boot_timing(cx));
+        }
+        cx.notify();
+    }
+
     fn render_boot_timing_pane(
         &self,
         report: Option<&BootTimingReport>,
@@ -939,7 +948,11 @@ impl ServicesView {
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(if theme.is_dark {
+                theme.border_subtle.opacity(0.62)
+            } else {
+                theme.border_subtle
+            })
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -1155,7 +1168,11 @@ impl ServicesView {
             .rounded(px(SHAPE_LG))
             .bg(theme.surface_container)
             .border_1()
-            .border_color(theme.border_subtle)
+            .border_color(if theme.is_dark {
+                theme.border_subtle.opacity(0.62)
+            } else {
+                theme.border_subtle
+            })
             .flex()
             .flex_col()
             .gap(px(8.0))

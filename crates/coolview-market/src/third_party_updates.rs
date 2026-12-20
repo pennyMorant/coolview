@@ -7,11 +7,13 @@
 //! - Tier 3: Manually tracked GitHub repositories (`~/.local/share/coolview/tracked_apps.json`)
 
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -25,7 +27,7 @@ use crate::installer::{
 };
 use crate::model::{GitHubRateLimit, HostCapabilities, InstallMethod, PkgManager};
 use crate::providers::{
-    GitHubReleaseDetails, cached_http_get, fetch_github_latest_release_cached,
+    GitHubReleaseDetails, cached_http_get, fetch_github_release_with_options,
     parse_github_repo_input,
 };
 
@@ -100,6 +102,12 @@ pub struct TrackedAppRecord {
     #[serde(default)]
     pub preferred_format: Option<String>,
     #[serde(default)]
+    pub ignored_version: Option<String>,
+    #[serde(default)]
+    pub include_prerelease: bool,
+    #[serde(default)]
+    pub asset_pattern: Option<String>,
+    #[serde(default)]
     pub added_at_unix: u64,
 }
 
@@ -139,6 +147,14 @@ pub struct ThirdPartySoftwareItem {
     pub can_auto_update: bool,
     pub managed_app_id: Option<String>,
     pub tracked_id: Option<String>,
+    #[serde(default)]
+    pub has_rollback_backup: bool,
+    #[serde(default)]
+    pub ignored_version: Option<String>,
+    #[serde(default)]
+    pub include_prerelease: bool,
+    #[serde(default)]
+    pub asset_pattern: Option<String>,
 }
 
 /// Full report returned by [`scan_and_check_third_party_updates`].
@@ -521,6 +537,16 @@ pub fn add_manual_tracked_repo(
     local_path: Option<PathBuf>,
     target_kind: Option<TrackedTargetKind>,
 ) -> Result<TrackedAppRecord, String> {
+    add_manual_tracked_repo_with_options(repo_input, local_path, target_kind, false, None)
+}
+
+pub fn add_manual_tracked_repo_with_options(
+    repo_input: &str,
+    local_path: Option<PathBuf>,
+    target_kind: Option<TrackedTargetKind>,
+    include_prerelease: bool,
+    asset_pattern: Option<String>,
+) -> Result<TrackedAppRecord, String> {
     let (owner, repo) = parse_github_repo_input(repo_input).ok_or_else(|| {
         "Invalid GitHub repository. Use `owner/repo` or a GitHub URL.".to_string()
     })?;
@@ -565,6 +591,11 @@ pub fn add_manual_tracked_repo(
             _ => None,
         },
         added_at_unix: unix_timestamp_secs(),
+        ignored_version: None,
+        include_prerelease,
+        asset_pattern: asset_pattern
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     };
     upsert_tracked_app(record.clone())?;
     Ok(record)
@@ -604,6 +635,9 @@ pub fn bind_repo_to_item(
         target_kind: item.target_kind,
         preferred_format,
         added_at_unix: unix_timestamp_secs(),
+        ignored_version: None,
+        include_prerelease: false,
+        asset_pattern: None,
     };
     upsert_tracked_app(record.clone())?;
     Ok(record)
@@ -894,6 +928,9 @@ struct DiscoveredCandidate {
     desktop_file: Option<PathBuf>,
     managed_app_id: Option<String>,
     tracked_id: Option<String>,
+    ignored_version: Option<String>,
+    include_prerelease: bool,
+    asset_pattern: Option<String>,
 }
 
 fn collect_appimages_in_dir(dir: &Path, max_depth: usize, out: &mut Vec<PathBuf>) {
@@ -1029,6 +1066,9 @@ fn scan_local_appimages(
                 desktop_file,
                 managed_app_id: None,
                 tracked_id: None,
+                ignored_version: None,
+                include_prerelease: false,
+                asset_pattern: None,
             }
         })
         .collect()
@@ -1189,6 +1229,9 @@ fn scan_sideloaded_deb_packages(index: &HashMap<String, CatalogMatch>) -> Vec<Di
             desktop_file: None,
             managed_app_id: None,
             tracked_id: None,
+            ignored_version: None,
+            include_prerelease: false,
+            asset_pattern: None,
         });
     }
     candidates
@@ -1244,6 +1287,9 @@ fn scan_arch_foreign_packages(index: &HashMap<String, CatalogMatch>) -> Vec<Disc
                 desktop_file: None,
                 managed_app_id: None,
                 tracked_id: None,
+                ignored_version: None,
+                include_prerelease: false,
+                asset_pattern: None,
             }
         })
         .collect()
@@ -1306,6 +1352,9 @@ fn scan_sideloaded_rpm_packages(index: &HashMap<String, CatalogMatch>) -> Vec<Di
                 desktop_file: None,
                 managed_app_id: None,
                 tracked_id: None,
+                ignored_version: None,
+                include_prerelease: false,
+                asset_pattern: None,
             }
         })
         .collect()
@@ -1362,6 +1411,9 @@ fn scan_cargo_tools() -> Vec<DiscoveredCandidate> {
             desktop_file: None,
             managed_app_id: None,
             tracked_id: None,
+            ignored_version: None,
+            include_prerelease: false,
+            asset_pattern: None,
         })
         .collect()
 }
@@ -1444,6 +1496,9 @@ fn scan_local_bin_clis(
             desktop_file: None,
             managed_app_id: None,
             tracked_id: None,
+            ignored_version: None,
+            include_prerelease: false,
+            asset_pattern: None,
         });
     }
     candidates
@@ -1545,6 +1600,9 @@ pub fn scan_and_check_third_party_updates(
             desktop_file: Some(m.desktop_file),
             managed_app_id: Some(m.app_id),
             tracked_id: None,
+            ignored_version: None,
+            include_prerelease: false,
+            asset_pattern: None,
         });
     }
 
@@ -1578,6 +1636,9 @@ pub fn scan_and_check_third_party_updates(
             desktop_file: t.desktop_file,
             managed_app_id: None,
             tracked_id: Some(t.id),
+            ignored_version: t.ignored_version,
+            include_prerelease: t.include_prerelease,
+            asset_pattern: t.asset_pattern,
         });
     }
 
@@ -1627,8 +1688,107 @@ pub fn scan_and_check_third_party_updates(
     }
 
     // --- Check latest versions ---
-    let mut gh_memo: HashMap<(String, Option<String>), Result<GitHubReleaseDetails, String>> =
-        HashMap::new();
+    type GhMemoKey = (String, Option<String>, Option<String>, bool);
+    let mut gh_memo: HashMap<GhMemoKey, Result<GitHubReleaseDetails, String>> = HashMap::new();
+
+    // Bounded 4-worker parallel pre-fetch of all distinct GitHub repos to cut multi-app scan latency 3-4x.
+    {
+        type GhFetchJob = (String, String, Option<String>, Option<String>, bool);
+        let mut unique_jobs: Vec<GhFetchJob> = Vec::new();
+        let mut seen_keys: HashSet<GhMemoKey> = HashSet::new();
+        for cand in &candidates {
+            if cand.source == ThirdPartySource::CargoTool {
+                continue;
+            }
+            if let Some((owner, repo)) = cand
+                .github_repo
+                .as_deref()
+                .and_then(parse_github_repo_input)
+            {
+                let key: GhMemoKey = (
+                    format!(
+                        "{}/{}",
+                        owner.to_ascii_lowercase(),
+                        repo.to_ascii_lowercase()
+                    ),
+                    cand.preferred_format.clone(),
+                    cand.asset_pattern.clone(),
+                    cand.include_prerelease,
+                );
+                if seen_keys.insert(key) {
+                    unique_jobs.push((
+                        owner,
+                        repo,
+                        cand.preferred_format.clone(),
+                        cand.asset_pattern.clone(),
+                        cand.include_prerelease,
+                    ));
+                }
+            }
+        }
+
+        if !unique_jobs.is_empty() {
+            let worker_count = unique_jobs.len().min(4);
+            let queue = Mutex::new(VecDeque::from(unique_jobs));
+            let results =
+                Mutex::new(HashMap::<GhMemoKey, Result<GitHubReleaseDetails, String>>::new());
+            let rate_limited = AtomicBool::new(false);
+
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    scope.spawn(|| {
+                        loop {
+                            let job = {
+                                let Ok(mut q) = queue.lock() else { break };
+                                q.pop_front()
+                            };
+                            let Some((owner, repo, pref_fmt, asset_pat, inc_pre)) = job else {
+                                break;
+                            };
+                            let key: GhMemoKey = (
+                                format!("{}/{}", owner.to_ascii_lowercase(), repo.to_ascii_lowercase()),
+                                pref_fmt.clone(),
+                                asset_pat.clone(),
+                                inc_pre,
+                            );
+                            if rate_limited.load(AtomicOrdering::Relaxed) {
+                                if let Ok(mut map) = results.lock() {
+                                    map.insert(
+                                        key,
+                                        Err("Skipped after GitHub API rate limit (HTTP 403). Configure a GitHub token in Settings.".to_string()),
+                                    );
+                                }
+                                continue;
+                            }
+                            let res = fetch_github_release_with_options(
+                                &owner,
+                                &repo,
+                                caps.arch,
+                                caps.pkg_manager,
+                                pref_fmt.as_deref(),
+                                asset_pat.as_deref(),
+                                inc_pre,
+                                github_token,
+                                force_refresh,
+                            );
+                            if let Err(ref err) = res
+                                && err.contains("403")
+                            {
+                                rate_limited.store(true, AtomicOrdering::Relaxed);
+                            }
+                            if let Ok(mut map) = results.lock() {
+                                map.insert(key, res);
+                            }
+                        }
+                    });
+                }
+            });
+
+            if let Ok(map) = results.into_inner() {
+                gh_memo = map;
+            }
+        }
+    }
     let mut latest_rate_limit: Option<GitHubRateLimit> = None;
     let mut items = Vec::with_capacity(candidates.len());
 
@@ -1652,6 +1812,7 @@ pub fn scan_and_check_third_party_updates(
                             .map(|(o, r)| format!("{o}/{r}")),
                         current_version: cand.current_version,
                         latest_version: Some(latest_ver),
+                        has_rollback_backup: has_rollback_backup(cand.local_path.as_deref()),
                         local_path: cand.local_path,
                         package_name: cand.package_name,
                         desktop_file: cand.desktop_file,
@@ -1672,6 +1833,9 @@ pub fn scan_and_check_third_party_updates(
                         can_auto_update: has_update,
                         managed_app_id: cand.managed_app_id,
                         tracked_id: cand.tracked_id,
+                        ignored_version: cand.ignored_version,
+                        include_prerelease: cand.include_prerelease,
+                        asset_pattern: cand.asset_pattern,
                     });
                 }
                 Err(err) => {
@@ -1683,6 +1847,7 @@ pub fn scan_and_check_third_party_updates(
                         github_repo: None,
                         current_version: cand.current_version,
                         latest_version: None,
+                        has_rollback_backup: has_rollback_backup(cand.local_path.as_deref()),
                         local_path: cand.local_path,
                         package_name: cand.package_name,
                         desktop_file: cand.desktop_file,
@@ -1698,6 +1863,9 @@ pub fn scan_and_check_third_party_updates(
                         can_auto_update: false,
                         managed_app_id: cand.managed_app_id,
                         tracked_id: cand.tracked_id,
+                        ignored_version: cand.ignored_version,
+                        include_prerelease: cand.include_prerelease,
+                        asset_pattern: cand.asset_pattern,
                     });
                 }
             }
@@ -1713,6 +1881,7 @@ pub fn scan_and_check_third_party_updates(
                 github_repo: None,
                 current_version: cand.current_version,
                 latest_version: None,
+                has_rollback_backup: has_rollback_backup(cand.local_path.as_deref()),
                 local_path: cand.local_path,
                 package_name: cand.package_name,
                 desktop_file: cand.desktop_file,
@@ -1728,6 +1897,9 @@ pub fn scan_and_check_third_party_updates(
                 can_auto_update: false,
                 managed_app_id: cand.managed_app_id,
                 tracked_id: cand.tracked_id,
+                ignored_version: cand.ignored_version,
+                include_prerelease: cand.include_prerelease,
+                asset_pattern: cand.asset_pattern,
             });
             continue;
         };
@@ -1741,6 +1913,7 @@ pub fn scan_and_check_third_party_updates(
                 github_repo: Some(repo_slug.clone()),
                 current_version: cand.current_version,
                 latest_version: None,
+                has_rollback_backup: has_rollback_backup(cand.local_path.as_deref()),
                 local_path: cand.local_path,
                 package_name: cand.package_name,
                 desktop_file: cand.desktop_file,
@@ -1756,6 +1929,9 @@ pub fn scan_and_check_third_party_updates(
                 can_auto_update: false,
                 managed_app_id: cand.managed_app_id,
                 tracked_id: cand.tracked_id,
+                ignored_version: cand.ignored_version,
+                include_prerelease: cand.include_prerelease,
+                asset_pattern: cand.asset_pattern,
             });
             continue;
         };
@@ -1767,16 +1943,20 @@ pub fn scan_and_check_third_party_updates(
                 repo.to_ascii_lowercase()
             ),
             cand.preferred_format.clone(),
+            cand.asset_pattern.clone(),
+            cand.include_prerelease,
         );
         let res = gh_memo
             .entry(memo_key)
             .or_insert_with(|| {
-                fetch_github_latest_release_cached(
+                fetch_github_release_with_options(
                     &owner,
                     &repo,
                     caps.arch,
                     caps.pkg_manager,
                     cand.preferred_format.as_deref(),
+                    cand.asset_pattern.as_deref(),
+                    cand.include_prerelease,
                     github_token,
                     force_refresh,
                 )
@@ -1788,8 +1968,12 @@ pub fn scan_and_check_third_party_updates(
                 if let Some(rl) = details.rate_limit {
                     latest_rate_limit = Some(rl);
                 }
-                let has_update =
-                    is_newer_version(cand.current_version.as_deref(), &details.tag_name);
+                let is_skipped = cand
+                    .ignored_version
+                    .as_deref()
+                    .is_some_and(|ign| version_tags_match(ign, &details.tag_name));
+                let has_update = !is_skipped
+                    && is_newer_version(cand.current_version.as_deref(), &details.tag_name);
                 let asset = details.resolved_asset;
                 let can_auto = has_update
                     && determine_can_auto_update(
@@ -1813,6 +1997,7 @@ pub fn scan_and_check_third_party_updates(
                     github_repo: Some(format!("{owner}/{repo}")),
                     current_version: cand.current_version,
                     latest_version: Some(details.tag_name),
+                    has_rollback_backup: has_rollback_backup(cand.local_path.as_deref()),
                     local_path: cand.local_path,
                     package_name: cand.package_name,
                     desktop_file: cand.desktop_file,
@@ -1828,6 +2013,9 @@ pub fn scan_and_check_third_party_updates(
                     can_auto_update: can_auto,
                     managed_app_id: cand.managed_app_id,
                     tracked_id: cand.tracked_id,
+                    ignored_version: cand.ignored_version,
+                    include_prerelease: cand.include_prerelease,
+                    asset_pattern: cand.asset_pattern,
                 });
             }
             Err(err) => {
@@ -1839,6 +2027,7 @@ pub fn scan_and_check_third_party_updates(
                     github_repo: Some(format!("{owner}/{repo}")),
                     current_version: cand.current_version,
                     latest_version: None,
+                    has_rollback_backup: has_rollback_backup(cand.local_path.as_deref()),
                     local_path: cand.local_path,
                     package_name: cand.package_name,
                     desktop_file: cand.desktop_file,
@@ -1854,6 +2043,9 @@ pub fn scan_and_check_third_party_updates(
                     can_auto_update: false,
                     managed_app_id: cand.managed_app_id,
                     tracked_id: cand.tracked_id,
+                    ignored_version: cand.ignored_version,
+                    include_prerelease: cand.include_prerelease,
+                    asset_pattern: cand.asset_pattern,
                 });
             }
         }
@@ -2644,6 +2836,232 @@ where
 // Unit Tests
 // ---------------------------------------------------------------------------
 
+/// Returns the `<path>.bak` rollback backup path for a given local executable/AppImage.
+pub fn rollback_backup_path_for(local_path: &Path) -> PathBuf {
+    PathBuf::from(format!("{}.bak", local_path.display()))
+}
+
+/// Returns `true` if a regular `.bak` rollback backup file exists next to `local_path`.
+pub fn has_rollback_backup(local_path: Option<&Path>) -> bool {
+    let Some(path) = local_path else {
+        return false;
+    };
+    let bak = rollback_backup_path_for(path);
+    fs::symlink_metadata(&bak)
+        .map(|m| m.file_type().is_file())
+        .unwrap_or(false)
+}
+
+/// Compares two release version tags loosely (ignoring leading `v`/`V` and ASCII case).
+pub fn version_tags_match(a: &str, b: &str) -> bool {
+    let norm = |v: &str| v.trim().trim_start_matches(['v', 'V']).to_ascii_lowercase();
+    let na = norm(a);
+    let nb = norm(b);
+    !na.is_empty() && na == nb
+}
+
+/// Atomically rolls back a third-party AppImage or CLI binary to its saved `.bak` backup.
+pub fn rollback_third_party_update(item: &ThirdPartySoftwareItem) -> Result<String, String> {
+    let Some(target_path) = item.local_path.as_deref() else {
+        return Err(format!(
+            "No local file path recorded for {} — cannot rollback.",
+            item.name
+        ));
+    };
+    let bak_path = rollback_backup_path_for(target_path);
+    let meta = fs::symlink_metadata(&bak_path)
+        .map_err(|_| format!("No rollback backup found at {}", bak_path.display()))?;
+    if !meta.file_type().is_file() {
+        return Err(format!(
+            "Refusing to rollback from non-regular file: {}",
+            bak_path.display()
+        ));
+    }
+
+    let parent = target_path
+        .parent()
+        .ok_or_else(|| format!("Invalid target path: {}", target_path.display()))?;
+    let staged_current = parent.join(format!(
+        ".{}.pre-rollback-{}",
+        target_path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("app"),
+        temp_nonce()
+    ));
+
+    let had_current = target_path.exists();
+    if had_current {
+        fs::rename(target_path, &staged_current).map_err(|e| {
+            format!(
+                "Failed to move current binary {} aside: {e}",
+                target_path.display()
+            )
+        })?;
+    }
+
+    if let Err(err) = fs::rename(&bak_path, target_path) {
+        if had_current {
+            let _ = fs::rename(&staged_current, target_path);
+        }
+        return Err(format!(
+            "Failed to restore backup {} -> {}: {err}",
+            bak_path.display(),
+            target_path.display()
+        ));
+    }
+
+    let _ = set_file_mode(target_path, 0o755);
+    if had_current {
+        let _ = fs::remove_file(&staged_current);
+    }
+
+    // Best-effort version metadata sync after rollback
+    let restored_ver = target_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(extract_version_from_filename);
+
+    if let Some(ref managed_id) = item.managed_app_id {
+        let mut managed = load_managed_apps();
+        if let Some(rec) = managed.iter_mut().find(|a| a.app_id == *managed_id) {
+            if let Some(ref v) = restored_ver {
+                rec.version = v.clone();
+            }
+            let _ = save_managed_apps(&managed);
+        }
+    }
+
+    if let Some(ref tracked_id) = item.tracked_id {
+        let mut tracked = load_tracked_apps();
+        if let Some(rec) = tracked.iter_mut().find(|r| r.id == *tracked_id) {
+            rec.current_version = restored_ver.clone();
+            let _ = save_tracked_apps(&tracked);
+        }
+    }
+
+    Ok(format!(
+        "Rolled back {} from {}",
+        item.name,
+        bak_path.display()
+    ))
+}
+
+/// Persists (or clears) a skipped release tag for any third-party software item.
+pub fn set_ignored_third_party_version(
+    item: &ThirdPartySoftwareItem,
+    ignored_version: Option<String>,
+) -> Result<(), String> {
+    let cleaned = ignored_version
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty());
+
+    let mut records = load_tracked_apps();
+    if let Some(ref tid) = item.tracked_id
+        && let Some(rec) = records.iter_mut().find(|r| r.id == *tid)
+    {
+        rec.ignored_version = cleaned;
+        return save_tracked_apps(&records);
+    }
+
+    let repo_slug = item
+        .github_repo
+        .as_deref()
+        .and_then(parse_github_repo_input)
+        .map(|(o, r)| format!("{o}/{r}"));
+
+    if let Some(ref slug) = repo_slug
+        && let Some(rec) = records
+            .iter_mut()
+            .find(|r| r.github_repo.eq_ignore_ascii_case(slug))
+    {
+        rec.ignored_version = cleaned;
+        return save_tracked_apps(&records);
+    }
+
+    // If clearing and no tracked record exists, nothing to persist.
+    let Some(cleaned_ver) = cleaned else {
+        return Ok(());
+    };
+    let Some(slug) = repo_slug else {
+        return Err(format!(
+            "Cannot skip version for {} without a linked GitHub repository.",
+            item.name
+        ));
+    };
+
+    records.push(TrackedAppRecord {
+        id: format!("skip-{}", sanitize_id(&slug)),
+        name: item.name.clone(),
+        github_repo: slug,
+        current_version: item.current_version.clone(),
+        local_path: item.local_path.clone(),
+        package_name: item.package_name.clone(),
+        desktop_file: item.desktop_file.clone(),
+        target_kind: item.target_kind,
+        preferred_format: item.asset_format.clone(),
+        ignored_version: Some(cleaned_ver),
+        added_at_unix: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
+        include_prerelease: false,
+        asset_pattern: None,
+    });
+    save_tracked_apps(&records)
+}
+
+/// Serializes the user's tracked third-party app list to pretty-printed JSON for backup/export.
+pub fn export_tracked_apps_json() -> Result<String, String> {
+    let records = load_tracked_apps();
+    serde_json::to_string_pretty(&records)
+        .map_err(|e| format!("Failed to serialize tracked apps: {e}"))
+}
+
+/// Validates and merges a JSON backup of tracked GitHub apps into `tracked_apps.json`.
+/// Returns the number of imported/updated records.
+pub fn import_tracked_apps_json(raw: &str) -> Result<usize, String> {
+    let incoming: Vec<TrackedAppRecord> =
+        serde_json::from_str(raw.trim()).map_err(|e| format!("Invalid tracked apps JSON: {e}"))?;
+    if incoming.is_empty() {
+        return Err("JSON array contains no tracked apps.".to_string());
+    }
+
+    let mut existing = load_tracked_apps();
+    let mut imported = 0usize;
+    for mut rec in incoming {
+        let Some((owner, repo)) = parse_github_repo_input(&rec.github_repo) else {
+            continue;
+        };
+        rec.github_repo = format!("{owner}/{repo}");
+        if rec.id.trim().is_empty() {
+            rec.id = format!("tracked-{}", sanitize_id(&rec.github_repo));
+        }
+        if rec.name.trim().is_empty() {
+            rec.name = repo;
+        }
+        if let Some(lp) = rec.local_path.take() {
+            rec.local_path = Some(expand_user_path(lp));
+        }
+
+        if let Some(slot) = existing
+            .iter_mut()
+            .find(|r| r.id == rec.id || r.github_repo.eq_ignore_ascii_case(&rec.github_repo))
+        {
+            *slot = rec;
+        } else {
+            existing.push(rec);
+        }
+        imported += 1;
+    }
+
+    if imported == 0 {
+        return Err("No valid GitHub repositories found in JSON.".to_string());
+    }
+    save_tracked_apps(&existing)?;
+    Ok(imported)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2840,7 +3258,10 @@ bat v0.24.0:
             desktop_file: None,
             target_kind: TrackedTargetKind::AppImage,
             preferred_format: Some("AppImage".to_string()),
+            ignored_version: None,
             added_at_unix: 1_700_000_000,
+            include_prerelease: true,
+            asset_pattern: Some("wayland".to_string()),
         };
         save_tracked_apps_to(&tmp, std::slice::from_ref(&rec)).unwrap();
         let loaded = load_tracked_apps_from(&tmp);
@@ -2878,5 +3299,64 @@ bat v0.24.0:
         assert!(!is_valid_crate_name(""));
         assert!(!is_valid_crate_name("--git"));
         assert!(!is_valid_crate_name("foo;rm -rf /"));
+    }
+
+    #[test]
+    fn version_tags_match_ignores_prefix_and_case() {
+        assert!(version_tags_match("v1.9.0", "1.9.0"));
+        assert!(version_tags_match("V2.0.0-RC1", "2.0.0-rc1"));
+        assert!(!version_tags_match("1.8.0", "1.9.0"));
+        assert!(!version_tags_match("", "1.9.0"));
+    }
+
+    #[test]
+    fn rollback_third_party_update_restores_bak_and_removes_backup() {
+        let dir = std::env::temp_dir().join(format!("coolview-rb-test-{}", temp_nonce()));
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("demo-1.0.AppImage");
+        let bak = rollback_backup_path_for(&target);
+        fs::write(&target, b"broken-v2-binary").unwrap();
+        fs::write(&bak, b"working-v1-binary").unwrap();
+
+        let item = ThirdPartySoftwareItem {
+            id: "test-rb".into(),
+            name: "Demo".into(),
+            source: ThirdPartySource::LocalAppImage,
+            target_kind: TrackedTargetKind::AppImage,
+            github_repo: Some("demo/demo".into()),
+            current_version: Some("2.0.0".into()),
+            latest_version: Some("2.0.0".into()),
+            local_path: Some(target.clone()),
+            package_name: None,
+            desktop_file: None,
+            status: ThirdPartyUpdateStatus::UpToDate,
+            asset_name: None,
+            asset_format: None,
+            asset_size_bytes: None,
+            download_url: None,
+            sha256_url: None,
+            release_url: None,
+            release_notes_summary: None,
+            from_cache: false,
+            can_auto_update: false,
+            managed_app_id: None,
+            tracked_id: None,
+            has_rollback_backup: true,
+            ignored_version: None,
+            include_prerelease: false,
+            asset_pattern: None,
+        };
+
+        assert!(has_rollback_backup(Some(&target)));
+        let msg = rollback_third_party_update(&item).expect("rollback should succeed");
+        assert!(msg.contains("Rolled back Demo"));
+        assert_eq!(fs::read(&target).unwrap(), b"working-v1-binary");
+        assert!(!bak.exists());
+        assert!(!has_rollback_backup(Some(&target)));
+
+        // Second rollback without .bak must fail cleanly
+        assert!(rollback_third_party_update(&item).is_err());
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

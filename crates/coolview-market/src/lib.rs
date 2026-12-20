@@ -28,8 +28,11 @@ pub use providers::{
 };
 pub use third_party_updates::{
     ThirdPartySoftwareItem, ThirdPartySource, ThirdPartyUpdateReport, ThirdPartyUpdateStatus,
-    TrackedAppRecord, TrackedTargetKind, add_manual_tracked_repo, bind_repo_to_item,
-    format_size_human, is_newer_version, load_tracked_apps, remove_tracked_app,
+    TrackedAppRecord, TrackedTargetKind, add_manual_tracked_repo,
+    add_manual_tracked_repo_with_options, bind_repo_to_item, export_tracked_apps_json,
+    format_size_human, has_rollback_backup, import_tracked_apps_json, is_newer_version,
+    load_tracked_apps, remove_tracked_app, rollback_backup_path_for, rollback_third_party_update,
     run_batch_third_party_updates_streaming, run_third_party_update_streaming,
-    scan_and_check_third_party_updates, tracked_manifest_path, upsert_tracked_app,
+    scan_and_check_third_party_updates, set_ignored_third_party_version, tracked_manifest_path,
+    upsert_tracked_app, version_tags_match,
 };

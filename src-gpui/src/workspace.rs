@@ -18,7 +18,9 @@ use gpui_kit::{
 use crate::command_palette::{PaletteCommand, default_palette_items, render_command_palette};
 use crate::i18n::t;
 use crate::state::{TelemetryEntity, TelemetryState};
-use crate::theme::{SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family, ui_font_family};
+use crate::theme::{
+    SHAPE_MD, SHAPE_SHEET, SHAPE_SM, SHAPE_XS, ThemePalette, mono_font_family, ui_font_family,
+};
 use crate::tray::TrayCapabilities;
 use crate::update_popover::{UpdatePopoverAction, render_update_popover};
 use crate::views::{
@@ -246,6 +248,29 @@ impl WorkspaceView {
                 self.telemetry
                     .update(cx, |s, cx| s.set_active_page(page, cx));
             }
+            PaletteCommand::OpenThirdPartyUpdates => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Apps, cx));
+                self.apps_view.update(cx, |v, cx| v.open_updates_tab(cx));
+            }
+            PaletteCommand::OpenTrackGitHubModal => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Apps, cx));
+                self.apps_view
+                    .update(cx, |v, cx| v.open_track_repo_modal(window, cx));
+            }
+            PaletteCommand::OpenDiskRadar => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Diagnostics, cx));
+                self.diagnostics_view
+                    .update(cx, |v, cx| v.open_disk_radar(cx));
+            }
+            PaletteCommand::OpenBootTiming => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Services, cx));
+                self.services_view
+                    .update(cx, |v, cx| v.open_boot_timing(cx));
+            }
             PaletteCommand::ToggleFreeze => {
                 self.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
             }
@@ -290,6 +315,20 @@ impl WorkspaceView {
             UpdatePopoverAction::RelaunchNow => {
                 self.telemetry
                     .update(cx, |s, cx| s.relaunch_into_update(cx));
+            }
+            UpdatePopoverAction::SkipVersion(ver) => {
+                self.telemetry
+                    .update(cx, |s, cx| s.skip_self_update_version(ver, cx));
+            }
+            UpdatePopoverAction::SwitchChannel(next_channel) => {
+                self.telemetry
+                    .update(cx, |s, cx| s.set_update_channel(next_channel, cx));
+            }
+            UpdatePopoverAction::OpenThirdPartyUpdates => {
+                self.update_popover_open = false;
+                self.telemetry
+                    .update(cx, |s, cx| s.set_active_page(ActivePage::Apps, cx));
+                self.apps_view.update(cx, |v, cx| v.open_updates_tab(cx));
             }
             UpdatePopoverAction::OpenSettings => {
                 self.update_popover_open = false;
@@ -1199,9 +1238,14 @@ impl Focusable for WorkspaceView {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (dark_mode, active_page, lang) = {
+        let (dark_mode, active_page, lang, ui_toast) = {
             let state = self.telemetry.read(cx);
-            (state.dark_mode, state.active_page, state.resolved_language)
+            (
+                state.dark_mode,
+                state.active_page,
+                state.resolved_language,
+                state.ui_toast.clone(),
+            )
         };
 
         let next_placeholder = Self::search_placeholder(active_page, lang);
@@ -1337,13 +1381,25 @@ impl Render for WorkspaceView {
         }
 
         if self.update_popover_open {
-            let (build_info, install_kind, channel, update_status) = {
+            let (build_info, install_kind, channel, update_status, third_party_updatable) = {
                 let s = self.telemetry.read(cx);
                 (
                     s.hub.build_info(),
                     s.hub.install_kind().clone(),
                     s.hub.settings().update_channel,
                     s.update_status.clone(),
+                    s.third_party_report
+                        .as_ref()
+                        .map(|r| {
+                            r.items
+                                .iter()
+                                .filter(|i| {
+                                    i.status
+                                        == coolview_market::ThirdPartyUpdateStatus::UpdateAvailable
+                                })
+                                .count()
+                        })
+                        .unwrap_or(0),
                 )
             };
             let entity_close = cx.entity().downgrade();
@@ -1353,6 +1409,7 @@ impl Render for WorkspaceView {
                 &install_kind,
                 channel,
                 &update_status,
+                third_party_updatable,
                 lang,
                 vw,
                 vh,
@@ -1392,6 +1449,91 @@ impl Render for WorkspaceView {
                     });
                 },
             ));
+        }
+
+        if let Some(toast) = ui_toast {
+            let toast_accent = if toast.is_error {
+                theme.danger
+            } else {
+                theme.status_healthy
+            };
+            let toast_bg = theme.elevated_surface;
+            let toast_border = if toast.is_error {
+                theme.danger.opacity(0.55)
+            } else {
+                theme.glass_outer_edge
+            };
+            let toast_icon = if toast.is_error {
+                IconName::TriangleAlert
+            } else {
+                IconName::CircleCheck
+            };
+            let toast_seq = toast.seq;
+            root = root.child(
+                div()
+                    .id(SharedString::from(format!("workspace-toast-{toast_seq}")))
+                    .absolute()
+                    .bottom(px(20.0))
+                    .left_0()
+                    .right_0()
+                    .flex()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("workspace-toast-pill")
+                            .relative()
+                            .max_w(px((vw - 48.0).clamp(240.0, 520.0)))
+                            .px(px(14.0))
+                            .py(px(9.0))
+                            .rounded(px(SHAPE_SHEET))
+                            .bg(toast_bg)
+                            .border_1()
+                            .border_color(toast_border)
+                            .shadow_lg()
+                            .cursor_pointer()
+                            .flex()
+                            .flex_row()
+                            .items_center()
+                            .gap(px(8.0))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.telemetry.update(cx, |s, cx| {
+                                    s.ui_toast = None;
+                                    cx.notify();
+                                });
+                            }))
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top_0()
+                                    .left(px(12.0))
+                                    .right(px(12.0))
+                                    .h(px(1.0))
+                                    .bg(theme.glass_specular_rim),
+                            )
+                            .child(
+                                gpui_kit::svg()
+                                    .path(toast_icon.path())
+                                    .size(px(14.0))
+                                    .text_color(toast_accent)
+                                    .flex_shrink_0(),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(crate::theme::TYPE_BODY))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(theme.text_primary)
+                                    .child(toast.message),
+                            )
+                            .child(
+                                div()
+                                    .flex_shrink_0()
+                                    .pl(px(4.0))
+                                    .text_size(px(12.0))
+                                    .text_color(theme.text_muted)
+                                    .child(IconName::X),
+                            ),
+                    ),
+            );
         }
 
         root
