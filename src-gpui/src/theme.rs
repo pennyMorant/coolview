@@ -49,6 +49,7 @@ pub fn init_font_families(cx: &gpui_kit::App) {
             "Maple Mono",
             "Iosevka",
             "SF Mono",
+            "Menlo",
             "Noto Sans Mono",
             "DejaVu Sans Mono",
             "Liberation Mono",
@@ -294,7 +295,7 @@ impl ThemePalette {
             glass_cluster_bg: hex_rgba(0x161920, 0.96),
             glass_slider_top: hex_rgba(0x3A4150, 1.0),
             glass_slider_bottom: hex_rgba(0x2B303C, 1.0),
-            glass_specular_rim: hex_rgba(0xFFFFFF, 0.15),
+            glass_specular_rim: hsla(0.0, 0.0, 0.0, 0.0),
             glass_outer_edge: hex_rgba(0xFFFFFF, 0.105),
         }
     }
@@ -378,7 +379,7 @@ impl ThemePalette {
             glass_cluster_bg: hex_rgba(0xE1E5EC, 0.95),
             glass_slider_top: hex_rgba(0xFFFFFF, 1.0),
             glass_slider_bottom: hex_rgba(0xF7F9FC, 1.0),
-            glass_specular_rim: hex_rgba(0xFFFFFF, 0.92),
+            glass_specular_rim: hsla(0.0, 0.0, 0.0, 0.0),
             glass_outer_edge: hex_rgba(0x0F172A, 0.115),
         }
     }

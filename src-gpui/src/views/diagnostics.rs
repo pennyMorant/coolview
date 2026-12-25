@@ -488,7 +488,7 @@ impl DiagnosticsView {
                                         .justify_center()
                                         .font_family(mono_font)
                                         .text_size(px(10.5))
-                                        .font_weight(FontWeight::BOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(proto_fg)
                                         .whitespace_nowrap()
                                         .child(Self::protocol_label(sock.protocol)),
@@ -604,7 +604,7 @@ impl DiagnosticsView {
                                             .min_w_0()
                                             .font_family(mono_font)
                                             .text_size(px(10.5))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(st_fg)
                                             .truncate()
                                             .child(SharedString::from(sock.state.clone())),
@@ -868,7 +868,7 @@ impl DiagnosticsView {
                                 .child(
                                     div()
                                         .font_family(mono_font)
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_secondary)
                                         .child(label),
                                 ),
@@ -876,7 +876,7 @@ impl DiagnosticsView {
                         .child(
                             div()
                                 .font_family(mono_font)
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .whitespace_nowrap()
                                 .child(format_pct(val)),
@@ -1385,7 +1385,7 @@ impl DiagnosticsView {
                                         .items_center()
                                         .font_family(mono_font)
                                         .text_size(px(11.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.status_warning)
                                         .whitespace_nowrap()
                                         .child(SharedString::from(lock.lock_mode)),
@@ -1682,7 +1682,7 @@ impl DiagnosticsView {
                     .items_center()
                     .font_family(mono_font)
                     .text_size(px(10.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(root_fg)
                     .whitespace_nowrap()
                     .child(root_label),
@@ -2013,7 +2013,7 @@ impl DiagnosticsView {
                                             div()
                                                 .font_family(mono_font)
                                                 .text_size(px(13.0))
-                                                .font_weight(FontWeight::BOLD)
+                                                .font_weight(FontWeight::MEDIUM)
                                                 .text_color(if whitelisted {
                                                     theme.text_muted
                                                 } else if item.size_bytes > 0 {
@@ -2348,7 +2348,7 @@ impl DiagnosticsView {
                         div()
                             .font_family(mono_font)
                             .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if cat_selected > 0 {
                                 theme.text_primary
                             } else {
@@ -2430,7 +2430,7 @@ impl DiagnosticsView {
                                                         div()
                                                             .font_family(mono_font)
                                                             .text_size(px(16.0))
-                                                            .font_weight(FontWeight::BOLD)
+                                                            .font_weight(FontWeight::MEDIUM)
                                                             .text_color(theme.text_primary)
                                                             .whitespace_nowrap()
                                                             .child(format_bytes(total_reclaimable)),
@@ -2458,7 +2458,7 @@ impl DiagnosticsView {
                                                 div()
                                                     .font_family(mono_font)
                                                     .text_size(px(16.0))
-                                                    .font_weight(FontWeight::BOLD)
+                                                    .font_weight(FontWeight::MEDIUM)
                                                     .text_color(theme.accent)
                                                     .whitespace_nowrap()
                                                     .child(format_bytes(selected_bytes)),
@@ -2576,7 +2576,7 @@ impl DiagnosticsView {
                             div()
                                 .font_family(mono_font)
                                 .text_size(px(12.5))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(fg)
                                 .whitespace_nowrap()
                                 .child(format_bytes(summary.total_freed_bytes)),
@@ -2702,7 +2702,7 @@ impl DiagnosticsView {
                                 div()
                                     .font_family(mono_font)
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_muted)
                                     .whitespace_nowrap()
                                     .child(format_bytes(cat_bytes)),
@@ -3421,7 +3421,7 @@ impl DiagnosticsView {
                             .text_right()
                             .font_family(mono_font)
                             .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
                             .whitespace_nowrap()
                             .child(format!(

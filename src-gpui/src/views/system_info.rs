@@ -11,11 +11,10 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{
-    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
-};
+use crate::theme::{SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity};
 use crate::widgets::anim::{lerp_hsla, paint_filled_circle};
 use crate::widgets::brand_logo::brand_logo;
+use crate::widgets::metric::tabular_nums;
 use crate::widgets::micro_bar::full_width_bar;
 
 /// System & Thermal Dossier ("整机与温控") — Sculptural Linux Workstation Dossier.
@@ -188,7 +187,7 @@ impl SystemInfoView {
             .border_color(fg.opacity(0.18))
             .flex()
             .items_center()
-            .font_family(mono_font_family())
+            .font_features(tabular_nums())
             .text_size(px(11.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(fg)
@@ -229,7 +228,7 @@ impl SystemInfoView {
                 div()
                     .flex_1()
                     .min_w_0()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
@@ -493,8 +492,8 @@ impl SystemInfoView {
                         )))
                         .child(
                             div()
-                                .font_family(mono_font_family())
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_features(tabular_nums())
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.cpu_blue)
                                 .child(format_pct(snapshot.cpu.total_pct)),
                         ),
@@ -763,7 +762,7 @@ impl SystemInfoView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font_family())
+                                        .font_features(tabular_nums())
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_secondary)
                                         .child(format_bytes(mem.used_bytes)),
@@ -771,8 +770,8 @@ impl SystemInfoView {
                         )
                         .child(
                             div()
-                                .font_family(mono_font_family())
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_features(tabular_nums())
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.mem_violet)
                                 .child(format_pct(used_ratio * 100.0)),
                         ),
@@ -817,12 +816,13 @@ impl SystemInfoView {
                     }
                     let subtitle = spec_parts.join(" · ");
 
-                    let populated_border = theme.mem_violet.opacity(0.35);
-                    let populated_hover_border = theme.mem_violet.opacity(0.55);
+                    let populated_border = theme.border_subtle;
+                    let populated_hover_border = theme.border_strong;
                     let surface_high = theme.surface_high;
 
                     let mut slot_card = div()
-                        .flex_1()
+                        .flex_grow(1.0)
+                        .flex_basis(gpui_kit::relative(0.4))
                         .min_w(px(108.0))
                         .min_h(px(74.0))
                         .p(px(8.0))
@@ -846,7 +846,7 @@ impl SystemInfoView {
                             div()
                                 .min_w_0()
                                 .w_full()
-                                .font_family(mono_font_family())
+                                .font_features(tabular_nums())
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_muted)
@@ -857,9 +857,9 @@ impl SystemInfoView {
                             div()
                                 .min_w_0()
                                 .w_full()
-                                .font_family(mono_font_family())
+                                .font_features(tabular_nums())
                                 .text_size(px(14.0))
-                                .font_weight(FontWeight::BOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .truncate()
                                 .child(SharedString::from(cap_str)),
@@ -870,7 +870,7 @@ impl SystemInfoView {
                             div()
                                 .min_w_0()
                                 .w_full()
-                                .font_family(mono_font_family())
+                                .font_features(tabular_nums())
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::NORMAL)
                                 .text_color(theme.text_secondary)
@@ -929,7 +929,8 @@ impl SystemInfoView {
         theme: &ThemePalette,
     ) -> impl IntoElement {
         div()
-            .flex_1()
+            .flex_grow(1.0)
+            .flex_basis(gpui_kit::relative(0.4))
             .min_w(px(108.0))
             .min_h(px(74.0))
             .p(px(8.0))
@@ -954,7 +955,7 @@ impl SystemInfoView {
                 div()
                     .min_w_0()
                     .w_full()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(10.5))
                     .font_weight(FontWeight::NORMAL)
                     .text_color(theme.text_muted)
@@ -1131,9 +1132,9 @@ impl SystemInfoView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font_family())
+                                        .font_features(tabular_nums())
                                         .text_size(px(12.5))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.gpu_emerald)
                                         .text_right()
                                         .flex_shrink_0()
@@ -1145,7 +1146,7 @@ impl SystemInfoView {
                             div()
                                 .min_w_0()
                                 .w_full()
-                                .font_family(mono_font_family())
+                                .font_features(tabular_nums())
                                 .text_size(px(11.5))
                                 .text_color(theme.text_muted)
                                 .truncate()
@@ -1338,9 +1339,9 @@ impl SystemInfoView {
                             )
                             .child(
                                 div()
-                                    .font_family(mono_font_family())
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.disk_amber)
                                     .flex_shrink_0()
                                     .child(format!(
@@ -1357,7 +1358,7 @@ impl SystemInfoView {
                         div()
                             .min_w_0()
                             .w_full()
-                            .font_family(mono_font_family())
+                            .font_features(tabular_nums())
                             .text_size(px(11.5))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_muted)
@@ -1395,7 +1396,7 @@ impl SystemInfoView {
                             .pt(px(6.0))
                             .border_t_1()
                             .border_color(theme.border_subtle)
-                            .font_family(mono_font_family())
+                            .font_features(tabular_nums())
                             .text_size(px(11.5))
                             .font_weight(FontWeight::NORMAL)
                             .text_color(theme.text_secondary)
@@ -1532,9 +1533,9 @@ impl SystemInfoView {
                             )
                             .child(
                                 div()
-                                    .font_family(mono_font_family())
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.net_cyan)
                                     .flex_shrink_0()
                                     .child(format!(
@@ -1679,9 +1680,9 @@ impl SystemInfoView {
                     )
                     .child(
                         div()
-                            .font_family(mono_font_family())
+                            .font_features(tabular_nums())
                             .text_size(px(12.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.status_healthy)
                             .flex_shrink_0()
                             .child(format!("{:.0}%{power_str}", bat.capacity_pct)),
@@ -1785,9 +1786,9 @@ impl SystemInfoView {
                                         .flex()
                                         .items_center()
                                         .justify_center()
-                                        .font_family(mono_font_family())
+                                        .font_features(tabular_nums())
                                         .text_size(px(10.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(tag_fg)
                                         .flex_shrink_0()
                                         .child(kind_tag),
@@ -1814,9 +1815,9 @@ impl SystemInfoView {
                                 .flex_shrink_0()
                                 .child(
                                     div()
-                                        .font_family(mono_font_family())
+                                        .font_features(tabular_nums())
                                         .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(val_color)
                                         .text_right()
                                         .whitespace_nowrap()
@@ -2027,7 +2028,7 @@ impl Render for SystemInfoView {
             .child(
                 div()
                     .min_w_0()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(12.0))
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(theme.text_secondary)
@@ -2070,7 +2071,7 @@ impl Render for SystemInfoView {
                 platform_subtitle = platform_subtitle.child(
                     div()
                         .min_w_0()
-                        .font_family(mono_font_family())
+                        .font_features(tabular_nums())
                         .text_size(px(11.5))
                         .text_color(theme.text_muted)
                         .truncate()
@@ -2209,23 +2210,6 @@ impl Render for SystemInfoView {
                     .child(platform_subtitle),
             );
 
-        let accent_bar = div()
-            .absolute()
-            .left(px(6.0))
-            .top(px(13.0))
-            .bottom(px(13.0))
-            .w(px(3.5))
-            .rounded_full()
-            .bg(theme.accent);
-
-        let specular_rim = div()
-            .absolute()
-            .top_0()
-            .left(px(12.0))
-            .right(px(12.0))
-            .h(px(1.0))
-            .bg(theme.glass_specular_rim);
-
         let mut host_banner = div()
             .relative()
             .flex_shrink_0()
@@ -2242,9 +2226,7 @@ impl Render for SystemInfoView {
             })
             .overflow_hidden()
             .flex()
-            .gap(px(section_gap))
-            .child(specular_rim)
-            .child(accent_bar);
+            .gap(px(section_gap));
 
         if !theme.is_dark {
             host_banner = host_banner.shadow_xs();

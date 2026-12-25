@@ -388,7 +388,9 @@ impl SystemBackend for MockBackend {
             io_full_avg10: (0.08 + compile_burst * 0.62) as f32,
         };
 
-        let gpus = if mask.gpu {
+        // Mock data is free to compute, so ignore the mask: returning empty lists on fast ticks
+        // made the disk and network readouts flicker to zero, which real backends never do.
+        let gpus = {
             let gpu_busy =
                 (14.0 + 9.0 * (t * 0.25).sin() + 4.0 * (t * 0.6).cos()).clamp(2.0, 95.0) as f32;
             vec![GpuSnapshot {
@@ -409,11 +411,9 @@ impl SystemBackend for MockBackend {
                 rebar_enabled: Some(true),
                 fan_rpm: None,
             }]
-        } else {
-            Vec::new()
         };
 
-        let (disks, networks) = if mask.disks_and_net {
+        let (disks, networks) = {
             let read_bps = (18 * MIB)
                 + ((t * 0.45).sin().abs() * (42 * MIB) as f64) as u64
                 + (compile_burst * (110 * MIB) as f64) as u64;
@@ -513,8 +513,6 @@ impl SystemBackend for MockBackend {
                 },
             ];
             (disks, networks)
-        } else {
-            (Vec::new(), Vec::new())
         };
 
         let (sensors, battery) = if mask.sensors {

@@ -20,6 +20,7 @@ use crate::widgets::macos_chrome::{
     animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, sidebar_nav_row,
     sidebar_section_title, subpage_transition,
 };
+use crate::widgets::metric::tabular_nums;
 
 #[path = "services_containers.rs"]
 mod containers;
@@ -97,7 +98,6 @@ impl ServicesView {
         icon: IconName,
         icon_fg: Hsla,
         icon_bg: Hsla,
-        accent_color: Hsla,
         density: UiDensity,
         theme: &ThemePalette,
     ) -> impl IntoElement {
@@ -170,20 +170,10 @@ impl ServicesView {
                     .font_family(mono_font_family())
                     .text_size(px(value_size))
                     .line_height(px(value_size * 1.05))
-                    .font_weight(FontWeight::BOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
                     .truncate()
                     .child(SharedString::from(value)),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(12.0))
-                    .right(px(12.0))
-                    .bottom(px(0.0))
-                    .h(px(2.5))
-                    .rounded_t(px(2.0))
-                    .bg(accent_color.opacity(0.85)),
             );
         if theme.is_dark {
             card
@@ -203,20 +193,14 @@ impl ServicesView {
         lang: AppLanguage,
         theme: &ThemePalette,
     ) -> impl IntoElement {
-        let (failed_color, failed_icon_fg, failed_icon_bg, failed_accent) = if failed_units > 0 {
+        let (failed_color, failed_icon_fg, failed_icon_bg) = if failed_units > 0 {
             (
                 theme.status_critical,
                 theme.status_critical,
                 theme.err_container,
-                theme.status_critical,
             )
         } else {
-            (
-                theme.text_primary,
-                theme.text_muted,
-                theme.surface_high,
-                theme.border_subtle,
-            )
+            (theme.text_primary, theme.text_muted, theme.surface_high)
         };
         let accent_fill = theme
             .accent
@@ -234,7 +218,6 @@ impl ServicesView {
                 IconName::ServerCog,
                 theme.cpu_blue,
                 theme.cpu_blue_fill,
-                theme.border_strong,
                 density,
                 theme,
             ))
@@ -245,7 +228,6 @@ impl ServicesView {
                 IconName::Play,
                 theme.status_healthy,
                 theme.status_healthy_bg,
-                theme.status_healthy,
                 density,
                 theme,
             ))
@@ -256,7 +238,6 @@ impl ServicesView {
                 IconName::TriangleAlert,
                 failed_icon_fg,
                 failed_icon_bg,
-                failed_accent,
                 density,
                 theme,
             ))
@@ -267,7 +248,6 @@ impl ServicesView {
                 IconName::Zap,
                 theme.accent,
                 accent_fill,
-                theme.accent,
                 density,
                 theme,
             ))
@@ -507,7 +487,7 @@ impl ServicesView {
                                     .min_w_0()
                                     .font_family(mono_font)
                                     .text_size(px(12.0))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .truncate()
                                     .child(SharedString::from(unit_name.to_string())),
@@ -543,7 +523,7 @@ impl ServicesView {
                                     .items_center()
                                     .font_family(mono_font)
                                     .text_size(px(10.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.cpu_blue)
                                     .whitespace_nowrap()
                                     .child("journalctl"),
@@ -940,7 +920,7 @@ impl ServicesView {
                             div()
                                 .font_family(mono_font)
                                 .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .child(Self::format_boot_ms(ms)),
                         ),
@@ -1000,7 +980,7 @@ impl ServicesView {
                                         div()
                                             .font_family(mono_font)
                                             .text_size(px(17.0))
-                                            .font_weight(FontWeight::BOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.text_primary)
                                             .child(Self::format_boot_ms(total_ms)),
                                     ),
@@ -1103,7 +1083,7 @@ impl ServicesView {
                             .text_right()
                             .font_family(mono_font)
                             .text_size(px(12.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(bar_color)
                             .whitespace_nowrap()
                             .child(Self::format_boot_ms(item.duration_ms)),
@@ -1246,7 +1226,6 @@ impl ServicesView {
         let hover_bg = theme.row_hover;
         let hover_border = theme.border_subtle;
         let transparent = theme.transparent;
-        let mono_font = mono_font_family();
 
         let start_border = theme
             .status_healthy
@@ -1259,9 +1238,6 @@ impl ServicesView {
                 .status_healthy
                 .opacity(if theme.is_dark { 0.45 } else { 0.35 });
 
-        let restart_border = theme
-            .accent
-            .opacity(if theme.is_dark { 0.22 } else { 0.18 });
         let restart_hover_bg = theme
             .accent
             .opacity(if theme.is_dark { 0.28 } else { 0.16 });
@@ -1269,9 +1245,6 @@ impl ServicesView {
             .accent
             .opacity(if theme.is_dark { 0.45 } else { 0.35 });
 
-        let stop_border = theme
-            .danger
-            .opacity(if theme.is_dark { 0.22 } else { 0.18 });
         let stop_hover_bg = theme
             .danger
             .opacity(if theme.is_dark { 0.28 } else { 0.16 });
@@ -1455,8 +1428,9 @@ impl ServicesView {
             }
             empty.into_any_element()
         } else {
-            let neutral_btn_bg = theme.surface_container;
-            let neutral_btn_border = theme.border_subtle;
+            // Row actions rest as plain text and only take on a surface when hovered.
+            let neutral_btn_bg = theme.transparent;
+            let neutral_btn_border = theme.transparent;
             div()
                 .id("services-list-scroll")
                 .flex_1()
@@ -1469,12 +1443,12 @@ impl ServicesView {
                 .children(units.into_iter().enumerate().map(|(idx, unit)| {
                     let is_active = unit.active_state == "active";
                     let is_failed = unit.active_state == "failed";
-                    let (status_fg, status_bg, status_border) = if is_active {
-                        (theme.status_healthy, theme.status_healthy_bg, start_border)
+                    let status_fg = if is_active {
+                        theme.status_healthy
                     } else if is_failed {
-                        (theme.status_critical, theme.err_container, stop_border)
+                        theme.status_critical
                     } else {
-                        (theme.text_muted, theme.surface_high, theme.border_subtle)
+                        theme.text_muted
                     };
                     let unit_name_color = if is_failed {
                         theme.status_critical
@@ -1512,12 +1486,12 @@ impl ServicesView {
                         (neutral_btn_bg, neutral_btn_border, theme.text_muted)
                     };
                     let (restart_bg, restart_bd, restart_fg) = if is_active {
-                        (accent_fill, restart_border, theme.accent)
+                        (neutral_btn_bg, neutral_btn_border, theme.text_primary)
                     } else {
-                        (neutral_btn_bg, neutral_btn_border, theme.text_secondary)
+                        (neutral_btn_bg, neutral_btn_border, theme.text_muted)
                     };
                     let (stop_bg, stop_bd, stop_fg) = if is_active {
-                        (neutral_btn_bg, neutral_btn_border, theme.danger)
+                        (neutral_btn_bg, neutral_btn_border, theme.text_primary)
                     } else {
                         (neutral_btn_bg, neutral_btn_border, theme.text_muted)
                     };
@@ -1544,9 +1518,9 @@ impl ServicesView {
                         .child(
                             div()
                                 .min_w_0()
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(unit_name_color)
                                 .truncate()
                                 .child(SharedString::from(unit.name.clone())),
@@ -1557,12 +1531,10 @@ impl ServicesView {
                                 .h(px(18.0))
                                 .px(px(5.5))
                                 .rounded(px(SHAPE_XS))
-                                .bg(theme.surface_container)
-                                .border_1()
-                                .border_color(theme.border_subtle)
+                                .bg(theme.surface_high.opacity(0.6))
                                 .flex()
                                 .items_center()
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_muted)
@@ -1577,12 +1549,10 @@ impl ServicesView {
                                 .h(px(18.0))
                                 .px(px(5.5))
                                 .rounded(px(SHAPE_XS))
-                                .bg(theme.surface_container)
-                                .border_1()
-                                .border_color(theme.border_subtle)
+                                .bg(theme.surface_high.opacity(0.6))
                                 .flex()
                                 .items_center()
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
@@ -1598,12 +1568,10 @@ impl ServicesView {
                                 .h(px(18.0))
                                 .px(px(5.5))
                                 .rounded(px(SHAPE_XS))
-                                .bg(theme.surface_container)
-                                .border_1()
-                                .border_color(theme.border_subtle)
+                                .bg(theme.surface_high.opacity(0.6))
                                 .flex()
                                 .items_center()
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(10.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_secondary)
@@ -1681,40 +1649,19 @@ impl ServicesView {
                             .flex()
                             .justify_end()
                             .child(
-                                div()
-                                    .min_w_0()
-                                    .max_w_full()
-                                    .h(px(21.0))
-                                    .px(px(7.0))
-                                    .rounded(px(SHAPE_XS))
-                                    .bg(status_bg)
-                                    .border_1()
-                                    .border_color(status_border)
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .gap(px(5.0))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .w(px(5.5))
-                                            .h(px(5.5))
-                                            .rounded_full()
-                                            .bg(status_fg),
-                                    )
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .font_family(mono_font)
-                                            .text_size(px(11.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(status_fg)
-                                            .truncate()
-                                            .child(format!(
-                                                "{} ({})",
-                                                unit.active_state, unit.sub_state
-                                            )),
-                                    ),
+                                div().min_w_0().max_w_full().child(
+                                    div()
+                                        .min_w_0()
+                                        .font_features(tabular_nums())
+                                        .text_size(px(11.0))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(status_fg)
+                                        .truncate()
+                                        .child(format!(
+                                            "{} ({})",
+                                            unit.active_state, unit.sub_state
+                                        )),
+                                ),
                             ),
                     )
                     .child(
@@ -1788,11 +1735,7 @@ impl ServicesView {
                                     .items_center()
                                     .gap(px(4.0))
                                     .text_size(px(11.5))
-                                    .font_weight(if is_active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::MEDIUM
-                                    })
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(restart_fg)
                                     .whitespace_nowrap()
                                     .hover(move |s| {
@@ -2390,23 +2333,25 @@ impl Render for ServicesView {
             .cloned()
             .collect();
 
-        let kpi_row = Self::render_kpi_summary_row(
-            total_units,
-            active_units,
-            failed_count,
-            enabled_startups,
-            total_startups,
-            density,
-            lang,
-            &theme,
-        );
-
         if self.active_tab != self.last_active_tab {
             self.last_active_tab = self.active_tab;
             self.subpage_epoch = self.subpage_epoch.wrapping_add(1);
         }
 
         let show_sidebar = vw >= 860.0 && !secondary_sidebar_collapsed;
+        // The sidebar already carries these counts as badges; only show them once.
+        let kpi_row = (!show_sidebar).then(|| {
+            Self::render_kpi_summary_row(
+                total_units,
+                active_units,
+                failed_count,
+                enabled_startups,
+                total_startups,
+                density,
+                lang,
+                &theme,
+            )
+        });
 
         let neutral_badge = (theme.text_muted, theme.surface_high);
         let active_badge = if active_units > 0 {
@@ -2592,15 +2537,7 @@ impl Render for ServicesView {
         let sidebar = floating_glass_sidebar(200.0, &theme)
             .p(px(8.0))
             .gap(px(8.0))
-            .child(sidebar_nav)
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .pt(px(8.0))
-                    .border_t_1()
-                    .border_color(theme.border_subtle)
-                    .child(self.render_refresh_button(lang, &theme, cx)),
-            );
+            .child(sidebar_nav);
 
         let compact_top_bar = (!show_sidebar).then(|| {
             let tabs = [
@@ -2799,7 +2736,7 @@ impl Render for ServicesView {
         let stage = content_stage_sheet(&theme)
             .p(px(density.card_pad()))
             .gap(px(density.section_gap()))
-            .child(kpi_row)
+            .children(kpi_row)
             .children(compact_top_bar)
             .child(stage_body);
 

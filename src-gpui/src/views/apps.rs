@@ -4900,7 +4900,7 @@ impl AppsView {
                             .gap(px(6.0))
                             .font_family(mono_font_family())
                             .text_size(px(13.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .child(Self::render_icon(
                                 IconName::Terminal,

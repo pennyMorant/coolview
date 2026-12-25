@@ -64,6 +64,9 @@ pub struct LinuxBackend {
     last_gpus: Vec<GpuSnapshot>,
     last_disks: Vec<DiskSnapshot>,
     last_networks: Vec<NetworkSnapshot>,
+    /// Milliseconds since disk/network counters were last read. They are sampled less often
+    /// than the main tick on most pages, so rates must not divide by a single tick.
+    io_elapsed_ms: u64,
     nvml: Option<NvmlProbe>,
     fdinfo_tracker: DrmFdinfoTracker,
 }
@@ -105,6 +108,7 @@ impl LinuxBackend {
             last_gpus: Vec::new(),
             last_disks: Vec::new(),
             last_networks: Vec::new(),
+            io_elapsed_ms: 0,
             nvml: NvmlProbe::try_load(),
             fdinfo_tracker: DrmFdinfoTracker::new(),
         }
@@ -737,11 +741,13 @@ impl SystemBackend for LinuxBackend {
         } else {
             (self.last_gpus.clone(), HashMap::new())
         };
+        self.io_elapsed_ms = self.io_elapsed_ms.saturating_add(elapsed_ms);
         let (disks, networks) = if mask.disks_and_net
             || (self.last_disks.is_empty() && self.last_networks.is_empty())
         {
-            let disks = self.sample_disks(elapsed_ms);
-            let networks = self.sample_networks(elapsed_ms);
+            let io_elapsed_ms = std::mem::take(&mut self.io_elapsed_ms);
+            let disks = self.sample_disks(io_elapsed_ms);
+            let networks = self.sample_networks(io_elapsed_ms);
             self.last_disks = disks.clone();
             self.last_networks = networks.clone();
             (disks, networks)

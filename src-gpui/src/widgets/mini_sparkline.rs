@@ -1,5 +1,6 @@
 use gpui_kit::{
-    Bounds, Hsla, IntoElement, PathBuilder, Point, Size, Styled, canvas, fill, hsla, px,
+    Background, Bounds, Hsla, IntoElement, PathBuilder, Point, Size, Styled, canvas, fill, hsla,
+    linear_color_stop, linear_gradient, px,
 };
 
 use crate::widgets::anim::{clip_polyline_x, downsample_for_width, paint_filled_circle};
@@ -184,7 +185,7 @@ pub fn ambient_sparkline(
             fill_builder.line_to(Point::new(px(last.0), px(bottom_y)));
             fill_builder.close();
             if let Ok(path) = fill_builder.build() {
-                window.paint_path(path, fill_color);
+                window.paint_path(path, area_gradient(fill_color, fill_color.a));
             }
 
             // Subtle crisp top contour stroke
@@ -199,6 +200,15 @@ pub fn ambient_sparkline(
         },
     )
     .size_full()
+}
+
+/// Vertical area fill that starts at `top_alpha` on the curve and fades to nothing at the baseline.
+pub(crate) fn area_gradient(color: Hsla, top_alpha: f32) -> Background {
+    linear_gradient(
+        180.0,
+        linear_color_stop(color.alpha(top_alpha), 0.0),
+        linear_color_stop(color.alpha(0.0), 1.0),
+    )
 }
 
 /// Fritsch-Carlson Monotone Cubic Hermite spline subdivision.

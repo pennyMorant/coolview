@@ -19,15 +19,14 @@ use gpui_kit::{
 
 use crate::i18n::t;
 use crate::state::TelemetryEntity;
-use crate::theme::{
-    SHAPE_LG, SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity, mono_font_family,
-};
+use crate::theme::{SHAPE_MD, SHAPE_SM, SHAPE_XS, ThemePalette, UiDensity};
 use crate::widgets::anim::{cubic_ease_out, exp_smooth, lerp_hsla, morph_series};
 use crate::widgets::butterfly_chart::{ButterflyChartConfig, butterfly_chart};
 use crate::widgets::macos_chrome::{
     animated_sidebar_slot, content_stage_sheet, floating_glass_sidebar, glass_cluster,
     glass_slider_bg, sidebar_section_title, subpage_transition,
 };
+use crate::widgets::metric::{metric_value, tabular_nums};
 use crate::widgets::micro_bar::{full_width_bar, perceptual_throughput_ratio};
 use crate::widgets::mini_sparkline::ambient_sparkline;
 use crate::widgets::spline_chart::{
@@ -309,9 +308,9 @@ impl PerformanceView {
             .child(
                 div()
                     .min_w_0()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(12.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(value_color)
                     .text_right()
                     .truncate()
@@ -351,8 +350,8 @@ impl PerformanceView {
                         div()
                             .min_w(px(44.0))
                             .flex_shrink_0()
-                            .font_family(mono_font_family())
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_features(tabular_nums())
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
                             .text_right()
                             .child(SharedString::from(value_text)),
@@ -431,7 +430,6 @@ impl PerformanceView {
         let active = self.metric == card.metric;
         let metric = card.metric;
         let is_placeholder_val = card.primary_value == "—" || card.primary_value == "N/A";
-        let mono_font = mono_font_family();
         let hover_bg = theme.row_hover;
         let hover_border = theme.border_subtle;
         let active_border = card.stroke.opacity(if theme.is_dark { 0.34 } else { 0.28 });
@@ -440,7 +438,7 @@ impl PerformanceView {
             .id(("hw-sidebar-channel", idx))
             .relative()
             .w_full()
-            .min_h(px(64.0))
+            .h(px(84.0))
             .pl(px(12.0))
             .pr(px(10.0))
             .pt(px(8.0))
@@ -456,7 +454,6 @@ impl PerformanceView {
             .overflow_hidden()
             .flex()
             .flex_col()
-            .justify_between()
             .gap(px(4.5))
             .hover(move |s| {
                 if active {
@@ -480,18 +477,18 @@ impl PerformanceView {
 
         if !is_placeholder_val {
             let spark_stroke = card.stroke.opacity(if active {
-                if theme.is_dark { 0.44 } else { 0.40 }
+                if theme.is_dark { 0.85 } else { 0.75 }
             } else if theme.is_dark {
-                0.28
+                0.50
             } else {
-                0.24
+                0.45
             });
             let spark_fill = card.stroke.opacity(if active {
-                if theme.is_dark { 0.13 } else { 0.085 }
+                if theme.is_dark { 0.30 } else { 0.20 }
             } else if theme.is_dark {
-                0.075
+                0.18
             } else {
-                0.045
+                0.12
             });
             el = el.child(
                 div()
@@ -499,7 +496,7 @@ impl PerformanceView {
                     .left_0()
                     .right_0()
                     .bottom_0()
-                    .h(px(25.0))
+                    .h(px(28.0))
                     .overflow_hidden()
                     .child(ambient_sparkline(
                         card.spark_values,
@@ -507,19 +504,6 @@ impl PerformanceView {
                         spark_stroke,
                         spark_fill,
                     )),
-            );
-        }
-
-        if active {
-            el = el.child(
-                div()
-                    .absolute()
-                    .left_0()
-                    .top(px(7.0))
-                    .bottom(px(7.0))
-                    .w(px(2.5))
-                    .rounded_r(px(2.0))
-                    .bg(card.stroke),
             );
         }
 
@@ -569,10 +553,10 @@ impl PerformanceView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .font_family(mono_font)
+                        .font_features(tabular_nums())
                         .text_size(px(12.5))
                         .line_height(gpui_kit::relative(1.2))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(if active {
                             card.stroke
                         } else {
@@ -586,7 +570,7 @@ impl PerformanceView {
             div()
                 .w_full()
                 .min_w_0()
-                .font_family(mono_font)
+                .font_features(tabular_nums())
                 .text_size(px(10.5))
                 .line_height(gpui_kit::relative(1.25))
                 .font_weight(if active {
@@ -612,7 +596,6 @@ impl PerformanceView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let active_metric = self.metric;
-        let mono_font = mono_font_family();
         let hover_bg = theme.row_hover;
 
         glass_cluster(theme)
@@ -683,9 +666,9 @@ impl PerformanceView {
                 .child(
                     div()
                         .flex_shrink_0()
-                        .font_family(mono_font)
+                        .font_features(tabular_nums())
                         .text_size(px(11.5))
-                        .font_weight(FontWeight::BOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(if active {
                             card.stroke
                         } else {
@@ -748,7 +731,7 @@ impl PerformanceView {
                 Tab::new().aria_label(label).child(
                     div()
                         .px(px(2.0))
-                        .font_family(mono_font_family())
+                        .font_features(tabular_nums())
                         .text_size(px(11.5))
                         .font_weight(if active {
                             FontWeight::SEMIBOLD
@@ -1129,7 +1112,7 @@ impl PerformanceView {
             .child(tracks)
             .children(show_label.then(|| {
                 div()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(10.5))
                     .font_weight(if is_hovered {
                         FontWeight::BOLD
@@ -1211,9 +1194,9 @@ impl PerformanceView {
             .justify_center()
             .children((usage_pct >= 18.0 || is_hovered).then(|| {
                 div()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(10.5))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(if is_hovered { ccd_accent } else { usage_fg })
                     .whitespace_nowrap()
                     .child(format!("{usage_pct:.0}"))
@@ -1291,7 +1274,6 @@ impl PerformanceView {
         };
 
         if !self.cpu_cores_expanded {
-            let mono_font = mono_font_family();
             let mut left_strip = div()
                 .flex_1()
                 .min_w_0()
@@ -1381,9 +1363,9 @@ impl PerformanceView {
                                 div()
                                     .min_w(px(40.0))
                                     .text_right()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(ccd_accent)
                                     .whitespace_nowrap()
                                     .flex_shrink_0()
@@ -1400,7 +1382,7 @@ impl PerformanceView {
                     ))
                     .child(
                         div()
-                            .font_family(mono_font)
+                            .font_features(tabular_nums())
                             .text_size(px(11.5))
                             .text_color(theme.text_secondary)
                             .whitespace_nowrap()
@@ -1421,9 +1403,9 @@ impl PerformanceView {
                     )
                     .child(
                         div()
-                            .font_family(mono_font)
+                            .font_features(tabular_nums())
                             .text_size(px(11.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.cpu_blue)
                             .whitespace_nowrap()
                             .child(format!(
@@ -1598,9 +1580,9 @@ impl PerformanceView {
                     .border_color(accent.opacity(0.32))
                     .flex()
                     .items_center()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(11.0))
-                    .font_weight(FontWeight::SEMIBOLD)
+                    .font_weight(FontWeight::MEDIUM)
                     .text_color(accent)
                     .whitespace_nowrap()
                     .child(readout),
@@ -1772,7 +1754,7 @@ impl PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font_family())
+                                        .font_features(tabular_nums())
                                         .text_size(px(11.0))
                                         .text_color(theme.text_muted)
                                         .child(format!("{}C", ccd_cores.len())),
@@ -1780,9 +1762,9 @@ impl PerformanceView {
                         )
                         .child(
                             div()
-                                .font_family(mono_font_family())
+                                .font_features(tabular_nums())
                                 .text_size(px(11.5))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(ccd_accent)
                                 .child(format_pct(ccd_avg)),
                         ),
@@ -1893,7 +1875,7 @@ impl PerformanceView {
                                 div()
                                     .w(px(18.0))
                                     .flex_shrink_0()
-                                    .font_family(mono_font_family())
+                                    .font_features(tabular_nums())
                                     .text_size(px(10.5))
                                     .text_color(theme.text_muted)
                                     .child("T0"),
@@ -1909,7 +1891,7 @@ impl PerformanceView {
                                 div()
                                     .w(px(18.0))
                                     .flex_shrink_0()
-                                    .font_family(mono_font_family())
+                                    .font_features(tabular_nums())
                                     .text_size(px(10.5))
                                     .text_color(theme.text_muted)
                                     .child("T1"),
@@ -2065,7 +2047,6 @@ impl PerformanceView {
         let zram_pct = ((zram_used as f64 / total) * 100.0).clamp(0.0, 100.0) as f32;
         let free_pct = (100.0 - active_pct - slab_pct - cache_pct - zram_pct).max(0.0);
 
-        let mono_font = mono_font_family();
         let mut segments: Vec<(String, u64, f32, Hsla, bool)> = vec![(
             t(lang, "活跃应用", "Active").to_string(),
             active_bytes,
@@ -2136,9 +2117,9 @@ impl PerformanceView {
                     .flex_basis(px(0.0))
                     .children((*pct >= 12.0).then(|| {
                         div()
-                            .font_family(mono_font)
+                            .font_features(tabular_nums())
                             .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(if *is_free {
                                 theme.text_secondary
                             } else {
@@ -2176,9 +2157,9 @@ impl PerformanceView {
                     )
                     .child(
                         div()
-                            .font_family(mono_font)
+                            .font_features(tabular_nums())
                             .text_size(px(11.0))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
                             .child(format_bytes(*bytes)),
                     ),
@@ -2228,7 +2209,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(10.5))
                                             .text_color(theme.text_muted)
                                             .child(format!(
@@ -2240,9 +2221,9 @@ impl PerformanceView {
                             )
                             .child(
                                 div()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.status_healthy)
                                     .child(if lang.is_zh() {
                                         format!(
@@ -2325,7 +2306,7 @@ impl PerformanceView {
             )
             .children(static_info.memory_spec.as_ref().map(|spec| {
                 div()
-                    .font_family(mono_font)
+                    .font_features(tabular_nums())
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
                     .truncate()
@@ -2358,7 +2339,6 @@ impl PerformanceView {
         density: UiDensity,
         theme: &ThemePalette,
     ) -> AnyElement {
-        let mono_font = mono_font_family();
         let lit = (ratio.clamp(0.0, 1.0) * 16.0).round() as usize;
         let track_off = if theme.is_dark {
             theme.surface_highest.opacity(0.45)
@@ -2418,9 +2398,9 @@ impl PerformanceView {
                     )
                     .child(
                         div()
-                            .font_family(mono_font)
+                            .font_features(tabular_nums())
                             .text_size(px(val_sz))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_primary)
                             .whitespace_nowrap()
                             .child(value),
@@ -2434,7 +2414,7 @@ impl PerformanceView {
                     .items_center()
                     .justify_between()
                     .gap(px(4.0))
-                    .font_family(mono_font)
+                    .font_features(tabular_nums())
                     .text_size(px(10.5))
                     .text_color(theme.text_muted)
                     .child(div().truncate().child(sub_left))
@@ -2457,7 +2437,6 @@ impl PerformanceView {
             .iter()
             .find(|g| g.is_discrete == Some(true))
             .or_else(|| snapshot.gpus.first())?;
-        let mono_font = mono_font_family();
 
         let vram_ratio = if gpu.vram_total_bytes > 0 {
             (gpu.vram_used_bytes as f64 / gpu.vram_total_bytes as f64) as f32
@@ -2594,7 +2573,7 @@ impl PerformanceView {
             )
             .children(gpu.pcie_link.as_ref().map(|link| {
                 div()
-                    .font_family(mono_font)
+                    .font_features(tabular_nums())
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
                     .child(link.clone())
@@ -2639,7 +2618,6 @@ impl PerformanceView {
         if snapshot.disks.is_empty() {
             return None;
         }
-        let mono_font = mono_font_family();
         let track_bg = if theme.is_dark {
             theme.surface_highest.opacity(0.45)
         } else {
@@ -2689,9 +2667,9 @@ impl PerformanceView {
                             .gap(px(1.0))
                             .child(
                                 div()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(12.0))
-                                    .font_weight(FontWeight::BOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.text_primary)
                                     .truncate()
                                     .child(disk.name.clone()),
@@ -2717,9 +2695,9 @@ impl PerformanceView {
                                     .w(px(68.0))
                                     .flex_shrink_0()
                                     .text_right()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.disk_amber)
                                     .whitespace_nowrap()
                                     .child(format_bps(disk.read_bps)),
@@ -2772,9 +2750,9 @@ impl PerformanceView {
                                 div()
                                     .w(px(68.0))
                                     .flex_shrink_0()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.net_cyan)
                                     .whitespace_nowrap()
                                     .child(format_bps(disk.write_bps)),
@@ -2789,7 +2767,7 @@ impl PerformanceView {
                             .gap(px(6.0))
                             .children(disk.temp_celsius.map(|c| {
                                 div()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.0))
                                     .text_color(theme.text_secondary)
                                     .whitespace_nowrap()
@@ -2878,7 +2856,6 @@ impl PerformanceView {
         if snapshot.networks.is_empty() {
             return None;
         }
-        let mono_font = mono_font_family();
         let total_rx: u64 = snapshot
             .networks
             .iter()
@@ -2978,9 +2955,9 @@ impl PerformanceView {
                             .w(px(82.0))
                             .flex_shrink_0()
                             .text_right()
-                            .font_family(mono_font)
+                            .font_features(tabular_nums())
                             .text_size(px(11.5))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(color)
                             .whitespace_nowrap()
                             .child(format_bps(val_bps)),
@@ -3332,14 +3309,11 @@ impl PerformanceView {
                     .child(t(lang, "CPU 活跃进程 Top-6", "Top-6 Active CPU Processes")),
             )
             .children(procs.into_iter().take(6).enumerate().map(|(rank, p)| {
-                let mono_font = mono_font_family();
                 div()
                     .px(px(10.0))
                     .py(px(6.0))
                     .rounded(px(SHAPE_SM))
                     .bg(theme.stage_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
                     .hover(|s| s.bg(theme.surface_high))
                     .flex()
                     .flex_row()
@@ -3357,7 +3331,7 @@ impl PerformanceView {
                             .child(
                                 div()
                                     .w(px(14.0))
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.0))
                                     .text_color(theme.text_muted)
                                     .flex_shrink_0()
@@ -3373,7 +3347,7 @@ impl PerformanceView {
                             )
                             .child(
                                 div()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.0))
                                     .text_color(theme.text_muted)
                                     .flex_shrink_0()
@@ -3391,9 +3365,9 @@ impl PerformanceView {
                                 div()
                                     .w(px(48.0))
                                     .text_right()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(12.0))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.cpu_blue)
                                     .child(format_pct(p.cpu_pct)),
                             )
@@ -3402,7 +3376,7 @@ impl PerformanceView {
                                     .w(px(64.0))
                                     .flex()
                                     .justify_end()
-                                    .font_family(mono_font)
+                                    .font_features(tabular_nums())
                                     .text_size(px(11.5))
                                     .text_color(theme.text_muted)
                                     .child(format_bytes(p.mem_private_bytes)),
@@ -3520,7 +3494,6 @@ impl PerformanceView {
             let total_slots = static_info
                 .memory_slots_total
                 .unwrap_or(static_info.memory_dimms.len());
-            let mono_font = mono_font_family();
 
             let mut card = div()
                 .p(px(density.card_pad()))
@@ -3619,9 +3592,9 @@ impl PerformanceView {
                                 .gap(px(6.0))
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .truncate()
                                         .child(SharedString::from(slot_label)),
@@ -3631,7 +3604,7 @@ impl PerformanceView {
                     if let Some(sub) = subtitle {
                         info_col = info_col.child(
                             div()
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(11.0))
                                 .text_color(theme.text_muted)
                                 .truncate()
@@ -3645,8 +3618,6 @@ impl PerformanceView {
                             .py(px(6.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.surface_lowest)
-                            .border_1()
-                            .border_color(theme.border_subtle)
                             .hover(|s| s.bg(theme.surface_high))
                             .flex()
                             .flex_row()
@@ -3669,8 +3640,6 @@ impl PerformanceView {
                             .py(px(5.5))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.surface_lowest)
-                            .border_1()
-                            .border_color(theme.border_subtle)
                             .hover(|s| s.bg(theme.surface_high))
                             .flex()
                             .flex_row()
@@ -3694,7 +3663,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(12.0))
                                             .text_color(theme.text_muted)
                                             .truncate()
@@ -3836,14 +3805,11 @@ impl PerformanceView {
                             .child(t(lang, "内存占用 Top-8 进程", "Top-8 Memory Consumers")),
                     )
                     .children(mem_procs.into_iter().take(8).enumerate().map(|(rank, p)| {
-                        let mono_font = mono_font_family();
                         div()
                             .px(px(10.0))
                             .py(px(6.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.stage_bg)
-                            .border_1()
-                            .border_color(theme.border_subtle)
                             .hover(|s| s.bg(theme.surface_high))
                             .flex()
                             .flex_row()
@@ -3861,7 +3827,7 @@ impl PerformanceView {
                                     .child(
                                         div()
                                             .w(px(14.0))
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(11.0))
                                             .text_color(theme.text_muted)
                                             .flex_shrink_0()
@@ -3877,7 +3843,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(11.0))
                                             .text_color(theme.text_muted)
                                             .flex_shrink_0()
@@ -3895,9 +3861,9 @@ impl PerformanceView {
                                         div()
                                             .w(px(62.0))
                                             .text_right()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(12.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.mem_violet)
                                             .child(format_bytes(p.mem_private_bytes)),
                                     )
@@ -3906,7 +3872,7 @@ impl PerformanceView {
                                             .w(px(84.0))
                                             .flex()
                                             .justify_end()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(11.5))
                                             .text_color(theme.text_muted)
                                             .child(format!(
@@ -4040,8 +4006,6 @@ impl PerformanceView {
                         .p(px(density.card_pad()))
                         .rounded(px(SHAPE_MD))
                         .bg(theme.stage_bg)
-                        .border_1()
-                        .border_color(theme.border_subtle)
                         .hover(|s| s.bg(theme.surface_high))
                         .flex()
                         .flex_col()
@@ -4098,14 +4062,11 @@ impl PerformanceView {
             proc_section =
                 proc_section.children(active_gpu_procs.into_iter().take(8).enumerate().map(
                     |(rank, p)| {
-                        let mono_font = mono_font_family();
                         div()
                             .px(px(10.0))
                             .py(px(6.0))
                             .rounded(px(SHAPE_SM))
                             .bg(theme.stage_bg)
-                            .border_1()
-                            .border_color(theme.border_subtle)
                             .hover(|s| s.bg(theme.surface_high))
                             .flex()
                             .flex_row()
@@ -4123,7 +4084,7 @@ impl PerformanceView {
                                     .child(
                                         div()
                                             .w(px(14.0))
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(11.0))
                                             .text_color(theme.text_muted)
                                             .flex_shrink_0()
@@ -4139,7 +4100,7 @@ impl PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(11.0))
                                             .text_color(theme.text_muted)
                                             .flex_shrink_0()
@@ -4157,9 +4118,9 @@ impl PerformanceView {
                                         div()
                                             .w(px(48.0))
                                             .text_right()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(12.0))
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.gpu_emerald)
                                             .child(format_pct(p.gpu_pct)),
                                     )
@@ -4168,7 +4129,7 @@ impl PerformanceView {
                                             .w(px(64.0))
                                             .flex()
                                             .justify_end()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(11.5))
                                             .text_color(theme.net_cyan)
                                             .child(format_bytes(p.gpu_mem_bytes)),
@@ -4363,8 +4324,6 @@ impl PerformanceView {
                     .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
                     .hover(|s| s.bg(theme.surface_high))
                     .flex()
                     .flex_col()
@@ -4381,7 +4340,7 @@ impl PerformanceView {
                     .child(
                         div()
                             .pt(px(2.0))
-                            .font_family(mono_font_family())
+                            .font_features(tabular_nums())
                             .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .truncate()
@@ -4391,7 +4350,7 @@ impl PerformanceView {
                 if !hw_specs.is_empty() {
                     disk_card = disk_card.child(
                         div()
-                            .font_family(mono_font_family())
+                            .font_features(tabular_nums())
                             .text_size(px(11.5))
                             .text_color(theme.text_muted)
                             .truncate()
@@ -4437,7 +4396,7 @@ impl PerformanceView {
                                             div()
                                                 .flex_1()
                                                 .min_w_0()
-                                                .font_family(mono_font_family())
+                                                .font_features(tabular_nums())
                                                 .text_size(px(11.5))
                                                 .text_color(theme.text_secondary)
                                                 .truncate()
@@ -4449,7 +4408,7 @@ impl PerformanceView {
                                         .child(
                                             div()
                                                 .flex_shrink_0()
-                                                .font_family(mono_font_family())
+                                                .font_features(tabular_nums())
                                                 .text_size(px(11.5))
                                                 .text_color(theme.text_muted)
                                                 .child(SharedString::from(format!(
@@ -4511,7 +4470,6 @@ impl PerformanceView {
         } else {
             proc_section =
                 proc_section.children(io_procs.into_iter().take(6).enumerate().map(|(rank, p)| {
-                    let mono_font = mono_font_family();
                     div()
                         .px(px(10.0))
                         .py(px(6.5))
@@ -4534,7 +4492,7 @@ impl PerformanceView {
                                 .child(
                                     div()
                                         .w(px(14.0))
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(11.0))
                                         .text_color(theme.text_muted)
                                         .flex_shrink_0()
@@ -4550,7 +4508,7 @@ impl PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(11.5))
                                         .text_color(theme.text_muted)
                                         .flex_shrink_0()
@@ -4564,7 +4522,7 @@ impl PerformanceView {
                                 .items_center()
                                 .gap(px(5.0))
                                 .flex_shrink_0()
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(11.5))
                                 .child(
                                     div()
@@ -4717,7 +4675,6 @@ impl PerformanceView {
                 theme,
             ));
         } else {
-            let mono_font = mono_font_family();
             for (nic_idx, net) in ordered_nics.into_iter().enumerate() {
                 let (state_label, state_fg, state_bg) = if net.is_up {
                     ("UP", theme.status_healthy, theme.status_healthy_bg)
@@ -4820,8 +4777,6 @@ impl PerformanceView {
                     .p(px(density.card_pad()))
                     .rounded(px(SHAPE_MD))
                     .bg(theme.stage_bg)
-                    .border_1()
-                    .border_color(theme.border_subtle)
                     .hover(|s| s.bg(theme.surface_high))
                     .flex()
                     .flex_col()
@@ -4879,7 +4834,7 @@ impl PerformanceView {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(5.0))
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(11.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.net_cyan)
@@ -4920,7 +4875,7 @@ impl PerformanceView {
                                 .flex_row()
                                 .items_center()
                                 .gap(px(5.0))
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(11.0))
                                 .text_color(theme.text_secondary)
                                 .on_click(cx.listener(move |_this, _, _, cx| {
@@ -4955,7 +4910,7 @@ impl PerformanceView {
                         .items_center()
                         .justify_between()
                         .gap(px(8.0))
-                        .font_family(mono_font)
+                        .font_features(tabular_nums())
                         .text_size(px(11.5))
                         .child(
                             div()
@@ -5370,7 +5325,11 @@ impl Render for PerformanceView {
             },
             ChannelCardData {
                 metric: MetricKind::Gpu,
-                title: t(lang, "独立显卡", "GPU"),
+                title: match primary_gpu.and_then(|g| g.is_discrete) {
+                    Some(true) => t(lang, "独立显卡", "Discrete GPU"),
+                    Some(false) => t(lang, "核芯显卡", "Integrated GPU"),
+                    None => t(lang, "显卡", "GPU"),
+                },
                 subtitle: gpu_sub,
                 primary_value: primary_gpu
                     .map(|g| format_pct(g.busy_pct))
@@ -5432,10 +5391,13 @@ impl Render for PerformanceView {
                     format!("{physical_cores}C / {logical_cores}T")
                 };
                 (
-                    format!(
-                        "{} ({}C/{}T)",
-                        static_info.cpu_model, physical_cores, logical_cores
-                    ),
+                    // Core counts live in the subtitle; drop the "w/ <iGPU>" marketing suffix.
+                    static_info
+                        .cpu_model
+                        .split(" w/ ")
+                        .next()
+                        .unwrap_or_default()
+                        .to_string(),
                     subtitle,
                 )
             }
@@ -5622,7 +5584,6 @@ impl Render for PerformanceView {
             TimeRange::Hour1 => ("-1h", "-30m", t(lang, "实时", "Live")),
             TimeRange::Hour24 => ("-24h", "-12h", t(lang, "实时", "Live")),
         };
-        let mono_font = mono_font_family();
 
         let y_axis_col = div()
             .w(px(y_axis_w))
@@ -5632,7 +5593,7 @@ impl Render for PerformanceView {
             .flex_col()
             .justify_between()
             .items_end()
-            .font_family(mono_font)
+            .font_features(tabular_nums())
             .text_size(px(11.0))
             .text_color(theme.text_muted)
             .child(div().truncate().child(SharedString::from(y_top_label)))
@@ -5648,7 +5609,7 @@ impl Render for PerformanceView {
                 .flex_col()
                 .justify_between()
                 .items_start()
-                .font_family(mono_font)
+                .font_features(tabular_nums())
                 .text_size(px(10.5))
                 .text_color(theme.disk_amber.opacity(0.85))
                 .child("105°C")
@@ -5709,8 +5670,8 @@ impl Render for PerformanceView {
                         Some(SecondarySeriesConfig {
                             values: self.cached_secondary_series.clone(),
                             max_value: 100.0,
-                            stroke_color: theme.status_critical,
-                            fill_color: Some(theme.status_critical.opacity(0.22)),
+                            stroke_color: theme.mem_violet,
+                            fill_color: Some(theme.mem_violet.opacity(0.22)),
                             dashed: false,
                         })
                     }
@@ -5767,7 +5728,7 @@ impl Render for PerformanceView {
             .flex_row()
             .items_center()
             .justify_between()
-            .font_family(mono_font)
+            .font_features(tabular_nums())
             .text_size(px(11.5))
             .text_color(theme.text_muted)
             .child(x_start_label)
@@ -5817,12 +5778,6 @@ impl Render for PerformanceView {
             ),
         };
 
-        let window_tag = match self.range {
-            TimeRange::Live60s => "60s",
-            TimeRange::Min15 => "15m",
-            TimeRange::Hour1 => "1h",
-            TimeRange::Hour24 => "24h",
-        };
         let win_samples = &self.cached_raw_values;
         let win_current = win_samples.last().copied();
         let win_peak = win_samples.iter().copied().reduce(f32::max);
@@ -5843,6 +5798,17 @@ impl Render for PerformanceView {
             }
         };
         let cur_str = format_window_stat(win_current);
+        // Hero readout: reserve width up front so ticking digits never shift the title.
+        let hero_size = match density {
+            UiDensity::Compact => 32.0_f32,
+            UiDensity::Standard => 36.0,
+            UiDensity::Spacious => 42.0,
+        };
+        let hero_w = hero_size
+            * match self.metric {
+                MetricKind::Cpu | MetricKind::Memory | MetricKind::Gpu => 2.5,
+                MetricKind::Disk | MetricKind::Network => 4.2,
+            };
         let peak_str = format_window_stat(win_peak);
         let avg_str = format_window_stat(win_avg);
 
@@ -5908,9 +5874,9 @@ impl Render for PerformanceView {
                         )
                         .child(
                             div()
-                                .font_family(mono_font)
+                                .font_features(tabular_nums())
                                 .text_size(px(11.0))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(stroke_color)
                                 .whitespace_nowrap()
                                 .child({
@@ -5938,7 +5904,7 @@ impl Render for PerformanceView {
                         .min_w_0()
                         .flex_1()
                         .text_right()
-                        .font_family(mono_font)
+                        .font_features(tabular_nums())
                         .text_size(px(11.5))
                         .font_weight(FontWeight::MEDIUM)
                         .text_color(theme.text_secondary)
@@ -5969,7 +5935,7 @@ impl Render for PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(t(lang, "总负载", "Total")),
@@ -5986,11 +5952,11 @@ impl Render for PerformanceView {
                                         .w(px(6.0))
                                         .h(px(6.0))
                                         .rounded_full()
-                                        .bg(theme.status_critical),
+                                        .bg(theme.mem_violet),
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(if lang.is_zh() {
@@ -6029,7 +5995,7 @@ impl Render for PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(10.5))
                                             .text_color(theme.text_secondary)
                                             .child(t(lang, "负载", "Load")),
@@ -6050,7 +6016,7 @@ impl Render for PerformanceView {
                                     )
                                     .child(
                                         div()
-                                            .font_family(mono_font)
+                                            .font_features(tabular_nums())
                                             .text_size(px(10.5))
                                             .text_color(theme.disk_amber)
                                             .child(if lang.is_zh() {
@@ -6085,7 +6051,7 @@ impl Render for PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
@@ -6110,7 +6076,7 @@ impl Render for PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
@@ -6144,7 +6110,7 @@ impl Render for PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
@@ -6169,7 +6135,7 @@ impl Render for PerformanceView {
                                 )
                                 .child(
                                     div()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(10.5))
                                         .text_color(theme.text_secondary)
                                         .child(format!(
@@ -6205,42 +6171,8 @@ impl Render for PerformanceView {
                         .items_center()
                         .gap(px(10.0))
                         .min_w_0()
-                        .child(
-                            div()
-                                .px(px(7.0))
-                                .py(px(2.0))
-                                .rounded(px(SHAPE_SM))
-                                .bg(theme.stage_bg)
-                                .border_1()
-                                .border_color(theme.border_subtle)
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(6.0))
-                                .flex_shrink_0()
-                                .child(
-                                    div()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
-                                        .rounded_full()
-                                        .bg(stroke_color)
-                                        .flex_shrink_0(),
-                                )
-                                .child(
-                                    div()
-                                        .font_family(mono_font)
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.text_secondary)
-                                        .whitespace_nowrap()
-                                        .child(if lang.is_zh() {
-                                            format!("窗口 · {window_tag}")
-                                        } else {
-                                            format!("WINDOW · {window_tag}")
-                                        }),
-                                ),
-                        )
-                        .children(dual_legend),
+                        .children(dual_legend)
+                        .child(refresh_chip),
                 )
                 .child(
                     div()
@@ -6262,48 +6194,15 @@ impl Render for PerformanceView {
                                         .text_size(px(11.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_muted)
-                                        .child(t(lang, "当前", "Current")),
-                                )
-                                .child(
-                                    div()
-                                        .min_w(px(stat_val_w))
-                                        .text_right()
-                                        .font_family(mono_font)
-                                        .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(stroke_color)
-                                        .whitespace_nowrap()
-                                        .child(SharedString::from(cur_str)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .w(px(1.0))
-                                .h(px(12.0))
-                                .bg(theme.border_subtle)
-                                .flex_shrink_0(),
-                        )
-                        .child(
-                            div()
-                                .flex()
-                                .flex_row()
-                                .items_baseline()
-                                .gap(px(6.0))
-                                .flex_shrink_0()
-                                .child(
-                                    div()
-                                        .text_size(px(11.0))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(theme.text_muted)
                                         .child(t(lang, "峰值", "Peak")),
                                 )
                                 .child(
                                     div()
                                         .min_w(px(stat_val_w))
                                         .text_right()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(12.0))
-                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_primary)
                                         .whitespace_nowrap()
                                         .child(SharedString::from(peak_str)),
@@ -6334,7 +6233,7 @@ impl Render for PerformanceView {
                                     div()
                                         .min_w(px(stat_val_w))
                                         .text_right()
-                                        .font_family(mono_font)
+                                        .font_features(tabular_nums())
                                         .text_size(px(12.0))
                                         .font_weight(FontWeight::MEDIUM)
                                         .text_color(theme.text_secondary)
@@ -6350,12 +6249,6 @@ impl Render for PerformanceView {
             .w_full()
             .flex()
             .flex_col()
-            .rounded(px(SHAPE_MD))
-            .bg(theme.surface_lowest)
-            .border_1()
-            .border_color(theme.border_subtle)
-            .px(px(12.0))
-            .py(px(10.0))
             .on_mouse_move(cx.listener(move |this, ev: &MouseMoveEvent, _window, cx| {
                 let x_px: f32 = ev.position.x.into();
                 let next = pointer_x_to_ratio(&bounds_for_move, x_px);
@@ -6379,16 +6272,11 @@ impl Render for PerformanceView {
             osc_well = osc_well.flex_1().min_h(px(180.0));
         }
 
-        let mut left_pane = div()
-            .bg(theme.surface_container)
-            .border_1()
-            .border_color(if theme.is_dark {
-                theme.border_subtle.opacity(0.62)
-            } else {
-                theme.border_subtle
-            })
-            .rounded(px(SHAPE_LG))
-            .p(px(density.card_pad()))
+        // The chart sits directly on the stage: it is the page's single focal point,
+        // so it carries no frame of its own.
+        let left_pane = div()
+            .px(px(6.0))
+            .py(px(4.0))
             .flex()
             .flex_col()
             .gap(px(12.0))
@@ -6408,15 +6296,13 @@ impl Render for PerformanceView {
                             .flex()
                             .flex_row()
                             .items_center()
-                            .gap(px(10.0))
-                            .child(
-                                div()
-                                    .w(px(3.0))
-                                    .h(px(32.0))
-                                    .rounded(px(2.0))
-                                    .bg(stroke_color)
-                                    .flex_shrink_0(),
-                            )
+                            .gap(px(14.0))
+                            .child(div().flex_shrink_0().min_w(px(hero_w)).child(metric_value(
+                                &cur_str,
+                                hero_size,
+                                theme.text_primary,
+                                theme.text_muted,
+                            )))
                             .child(
                                 div()
                                     .flex_1()
@@ -6450,15 +6336,10 @@ impl Render for PerformanceView {
                             .items_center()
                             .gap(px(8.0))
                             .flex_shrink_0()
-                            .child(refresh_chip)
                             .child(range_seg),
                     ),
             )
             .child(osc_well);
-
-        if !theme.is_dark {
-            left_pane = left_pane.shadow_xs();
-        }
 
         // Right Companion Pane content per active metric
         let companion_body = match self.metric {
@@ -6533,28 +6414,17 @@ impl Render for PerformanceView {
 
         let stage_inner: AnyElement = if is_desktop_dual {
             let right_w = (stage_vw * 0.37).clamp(360.0, 640.0);
-            let mut right_companion = div()
+            let right_companion = div()
                 .id("perf-right-companion")
                 .w(px(right_w))
                 .flex_shrink_0()
                 .h_full()
                 .overflow_y_scroll()
-                .bg(theme.surface_container)
-                .border_1()
-                .border_color(if theme.is_dark {
-                    theme.border_subtle.opacity(0.62)
-                } else {
-                    theme.border_subtle
-                })
-                .rounded(px(SHAPE_LG))
-                .p(px(16.0))
+                .py(px(4.0))
                 .flex()
                 .flex_col()
                 .gap(px(12.0))
                 .child(div().pb(px(14.0)).child(companion_body));
-            if !theme.is_dark {
-                right_companion = right_companion.shadow_xs();
-            }
             div()
                 .size_full()
                 .p(px(14.0))
@@ -6568,29 +6438,13 @@ impl Render for PerformanceView {
                         .min_h_0()
                         .flex()
                         .flex_row()
-                        .gap(px(12.0))
+                        .gap(px(22.0))
                         .child(left_pane.flex_1().min_w_0().h_full())
                         .child(right_companion),
                 )
                 .into_any_element()
         } else {
-            let mut stacked_companion = div()
-                .bg(theme.surface_container)
-                .border_1()
-                .border_color(if theme.is_dark {
-                    theme.border_subtle.opacity(0.62)
-                } else {
-                    theme.border_subtle
-                })
-                .rounded(px(SHAPE_LG))
-                .p(px(16.0))
-                .flex()
-                .flex_col()
-                .gap(px(12.0))
-                .child(companion_body);
-            if !theme.is_dark {
-                stacked_companion = stacked_companion.shadow_xs();
-            }
+            let stacked_companion = div().flex().flex_col().gap(px(12.0)).child(companion_body);
             div()
                 .id("perf-scroll")
                 .size_full()

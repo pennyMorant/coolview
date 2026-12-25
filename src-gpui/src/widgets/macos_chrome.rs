@@ -159,33 +159,7 @@ pub fn sidebar_nav_row(
         });
 
     if active {
-        row = row
-            .bg(glass_slider_bg(theme))
-            .child(
-                // Subtle 1px top specular highlight on active glass row
-                div()
-                    .absolute()
-                    .top_0()
-                    .left(px(8.0))
-                    .right(px(8.0))
-                    .h(px(1.0))
-                    .bg(if theme.is_dark {
-                        theme.glass_specular_rim
-                    } else {
-                        theme.glass_specular_rim.opacity(0.85)
-                    }),
-            )
-            .child(
-                // Crisp 2.5px × 14px leading accent indicator pill
-                div()
-                    .absolute()
-                    .left(px(3.0))
-                    .top(px(7.0))
-                    .w(px(2.5))
-                    .h(px(14.0))
-                    .rounded_full()
-                    .bg(theme.accent),
-            );
+        row = row.bg(glass_slider_bg(theme));
         if !theme.is_dark {
             row = row.shadow_xs();
         }

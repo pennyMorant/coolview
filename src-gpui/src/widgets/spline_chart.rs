@@ -9,7 +9,7 @@ use crate::widgets::anim::{
     clip_polyline_x, downsample_for_width, paint_filled_circle, paint_stroked_circle,
     sample_polyline_y_at_x,
 };
-use crate::widgets::mini_sparkline::monotone_cubic_subdivide;
+use crate::widgets::mini_sparkline::{area_gradient, monotone_cubic_subdivide};
 
 /// Shared horizontal chart bounds `(origin_x_px, width_px)` used to map pointer X coordinates
 /// to a `[0.0, 1.0]` hover ratio for Time-Machine scrubbing.
@@ -198,42 +198,19 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                 return;
             }
 
-            // 2. 3-layer vertical depth gradient under the curve (base 0.04 -> mid ~0.10 -> top ~0.20)
+            // 2. Continuous vertical gradient under the curve, fading out at the baseline
             let first = smooth_pts[0];
             let last = *smooth_pts.last().unwrap();
 
-            let base_fill_color = hsla(cfg.fill_color.h, cfg.fill_color.s, cfg.fill_color.l, 0.04);
-            let mut base_builder = PathBuilder::fill();
-            base_builder.move_to(Point::new(px(first.0), px(bottom_y)));
+            let mut area_builder = PathBuilder::fill();
+            area_builder.move_to(Point::new(px(first.0), px(bottom_y)));
             for &(x, y) in &smooth_pts {
-                base_builder.line_to(Point::new(px(x), px(y)));
+                area_builder.line_to(Point::new(px(x), px(y)));
             }
-            base_builder.line_to(Point::new(px(last.0), px(bottom_y)));
-            base_builder.close();
-            if let Ok(path) = base_builder.build() {
-                window.paint_path(path, base_fill_color);
-            }
-
-            for (depth_frac, band_alpha) in [(0.56_f32, 0.06_f32), (0.24_f32, 0.11_f32)] {
-                let band_color = hsla(
-                    cfg.fill_color.h,
-                    cfg.fill_color.s,
-                    cfg.fill_color.l,
-                    band_alpha,
-                );
-                let mut band_builder = PathBuilder::fill();
-                band_builder.move_to(Point::new(px(first.0), px(first.1)));
-                for &(x, y) in smooth_pts.iter().skip(1) {
-                    band_builder.line_to(Point::new(px(x), px(y)));
-                }
-                for &(x, y) in smooth_pts.iter().rev() {
-                    let band_y = y + (bottom_y - y) * depth_frac;
-                    band_builder.line_to(Point::new(px(x), px(band_y)));
-                }
-                band_builder.close();
-                if let Ok(path) = band_builder.build() {
-                    window.paint_path(path, band_color);
-                }
+            area_builder.line_to(Point::new(px(last.0), px(bottom_y)));
+            area_builder.close();
+            if let Ok(path) = area_builder.build() {
+                window.paint_path(path, area_gradient(cfg.fill_color, 0.34));
             }
 
             // 3. Optional secondary overlay area fill (painted beneath primary stroke so it never dims primary line)
@@ -297,10 +274,7 @@ pub fn spline_chart(cfg: SplineChartConfig) -> impl IntoElement {
                             fill_builder.line_to(Point::new(px(s_last.0), px(bottom_y)));
                             fill_builder.close();
                             if let Ok(path) = fill_builder.build() {
-                                window.paint_path(
-                                    path,
-                                    hsla(s_fill.h, s_fill.s, s_fill.l, s_fill.a.clamp(0.06, 0.28)),
-                                );
+                                window.paint_path(path, area_gradient(s_fill, 0.30));
                             }
                         }
                         secondary_smooth_pts = Some(SecondaryRenderPath {

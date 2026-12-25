@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use coolview_app::{ActivePage, AppLanguage};
+use coolview_app::AppLanguage;
 use coolview_core::model::{
     HostStaticInfo, IoPriorityClass, NetworkSocketEntry, ProcessEntry, ProcessIdentity,
     ProcessMemoryDetail, ProcessOrigin, ProcessSignal, ProcessState, SocketProtocol,
@@ -31,6 +31,7 @@ use crate::theme::{
 };
 use crate::widgets::anim::{cubic_ease_out, exp_smooth};
 use crate::widgets::macos_chrome::glass_slider_bg;
+use crate::widgets::metric::{metric_value, tabular_nums};
 use crate::widgets::micro_bar::{micro_bar, tri_segment_bar};
 use crate::widgets::mini_sparkline::{ambient_sparkline, mini_sparkline};
 
@@ -512,9 +513,9 @@ impl ProcessesView {
 
         let (card_min_h, pad_x, pad_y, label_sz, val_sz, sub_sz, wave_h, inner_gap) = match density
         {
-            UiDensity::Spacious => (108.0, 18.0, 13.0, 12.5, 23.0, 11.5, 62.0, 5.0),
-            UiDensity::Standard => (96.0, 15.0, 11.0, 12.0, 20.5, 11.5, 54.0, 4.0),
-            UiDensity::Compact => (86.0, 12.5, 9.5, 11.5, 18.0, 11.0, 48.0, 3.0),
+            UiDensity::Spacious => (138.0, 18.0, 10.0, 12.5, 30.0, 11.5, 44.0, 3.0),
+            UiDensity::Standard => (126.0, 15.0, 8.0, 12.0, 26.0, 11.5, 40.0, 3.0),
+            UiDensity::Compact => (112.0, 12.5, 6.0, 11.5, 23.0, 11.0, 34.0, 2.0),
         };
 
         let metric = ch.metric;
@@ -544,8 +545,8 @@ impl ProcessesView {
         } else {
             theme.text_secondary
         };
-        let wave_stroke = ch.color.opacity(if theme.is_dark { 0.48 } else { 0.52 });
-        let wave_fill = ch.color.opacity(if theme.is_dark { 0.11 } else { 0.10 });
+        let wave_stroke = ch.color.opacity(0.85);
+        let wave_fill = ch.color.opacity(if theme.is_dark { 0.30 } else { 0.20 });
 
         let mut cell = div()
             .id(("lumen-horizon-seg", idx))
@@ -555,7 +556,9 @@ impl ProcessesView {
             .min_w_0()
             .min_h(px(card_min_h))
             .px(px(pad_x))
-            .py(px(pad_y))
+            .pt(px(pad_y))
+            // The wave owns a reserved band below the text, so the two never overlap.
+            .pb(px(if is_placeholder { pad_y } else { wave_h + 4.0 }))
             .cursor_pointer()
             .overflow_hidden()
             .flex()
@@ -630,25 +633,16 @@ impl ProcessesView {
                     .child(SharedString::from(ch.label)),
             );
 
-        let mid_row = div()
+        let mid_row = metric_value(&ch.value, val_sz, value_color, theme.text_muted)
             .w_full()
-            .min_w_0()
-            .overflow_hidden()
-            .font_family(mono_font_family())
-            .text_size(px(val_sz))
-            .line_height(gpui_kit::relative(1.12))
-            .font_weight(FontWeight::BOLD)
-            .text_color(value_color)
-            .whitespace_nowrap()
-            .truncate()
-            .child(SharedString::from(ch.value));
+            .overflow_hidden();
 
         let bottom_row = div()
             .w_full()
             .min_w_0()
             .overflow_hidden()
             .whitespace_nowrap()
-            .font_family(mono_font_family())
+            .font_features(tabular_nums())
             .text_size(px(sub_sz))
             .line_height(gpui_kit::relative(1.25))
             .text_color(sub_color)
@@ -864,19 +858,8 @@ impl ProcessesView {
             .gap(px(8.0));
 
         let make_dock = || {
-            let mut dock = div()
-                .w_full()
-                .rounded(px(SHAPE_MD))
-                .bg(theme.surface_container)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .overflow_hidden()
-                .flex()
-                .flex_row();
-            if !theme.is_dark {
-                dock = dock.shadow_xs();
-            }
-            dock
+            // Open instrument strip: hairline dividers only, no surrounding card.
+            div().w_full().overflow_hidden().flex().flex_row()
         };
 
         if vw >= 1220.0 {
@@ -965,10 +948,10 @@ impl ProcessesView {
                     .child(
                         div()
                             .flex_shrink_0()
-                            .font_family(mono_font_family())
+                            .font_features(tabular_nums())
                             .text_size(px(12.0))
                             .line_height(gpui_kit::relative(1.3))
-                            .font_weight(FontWeight::BOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(text_primary)
                             .whitespace_nowrap()
                             .child(SharedString::from(val)),
@@ -1045,7 +1028,6 @@ impl ProcessesView {
         let hover_bg = theme.surface_high;
         let hover_text = theme.text_primary;
         let border_subtle = theme.border_subtle;
-        let border_strong = theme.border_strong;
         let pill_h = 32.0_f32;
         let pill_px = if tier == TableTier::S { 9.5 } else { 11.0 };
 
@@ -1174,7 +1156,7 @@ impl ProcessesView {
                 .border_color(if expand_all {
                     theme.glass_outer_edge
                 } else {
-                    border_subtle
+                    theme.transparent
                 })
                 .flex()
                 .items_center()
@@ -1194,10 +1176,10 @@ impl ProcessesView {
                 .whitespace_nowrap()
                 .hover(move |s| {
                     if expand_all {
-                        s.border_color(border_strong)
+                        s.border_color(border_subtle)
                     } else {
                         s.bg(hover_bg)
-                            .border_color(border_strong)
+                            .border_color(border_subtle)
                             .text_color(hover_text)
                     }
                 })
@@ -1209,8 +1191,6 @@ impl ProcessesView {
                 if !theme.is_dark {
                     expand_chip = expand_chip.shadow_xs();
                 }
-            } else {
-                expand_chip = expand_chip.bg(theme.glass_cluster_bg);
             }
             left_controls = left_controls.child(expand_chip.child(if expand_all {
                 t(lang, "全部折叠", "Collapse All")
@@ -1234,7 +1214,7 @@ impl ProcessesView {
         } else if is_frozen {
             theme.glass_outer_edge
         } else {
-            border_subtle
+            theme.transparent
         };
         let mut freeze_chip = div()
             .id("proc-freeze-chip")
@@ -1258,7 +1238,7 @@ impl ProcessesView {
             })
             .text_color(freeze_fg)
             .whitespace_nowrap()
-            .hover(move |s| s.bg(hover_bg).border_color(border_strong))
+            .hover(move |s| s.bg(hover_bg))
             .on_click(cx.listener(|this, _ev, _window, cx| {
                 this.telemetry.update(cx, |s, cx| s.toggle_freeze(cx));
             }));
@@ -1269,8 +1249,6 @@ impl ProcessesView {
             if !theme.is_dark {
                 freeze_chip = freeze_chip.shadow_xs();
             }
-        } else {
-            freeze_chip = freeze_chip.bg(theme.glass_cluster_bg);
         }
         if show_pause_icon {
             freeze_chip = freeze_chip.child(
@@ -1304,7 +1282,7 @@ impl ProcessesView {
                 .border_color(if studio_open {
                     theme.glass_outer_edge
                 } else {
-                    border_subtle
+                    theme.transparent
                 })
                 .flex()
                 .items_center()
@@ -1324,10 +1302,10 @@ impl ProcessesView {
                 .whitespace_nowrap()
                 .hover(move |s| {
                     if studio_open {
-                        s.border_color(border_strong)
+                        s.border_color(border_subtle)
                     } else {
                         s.bg(hover_bg)
-                            .border_color(border_strong)
+                            .border_color(border_subtle)
                             .text_color(hover_text)
                     }
                 })
@@ -1340,8 +1318,6 @@ impl ProcessesView {
                 if !theme.is_dark {
                     studio_chip = studio_chip.shadow_xs();
                 }
-            } else {
-                studio_chip = studio_chip.bg(theme.glass_cluster_bg);
             }
             left_controls =
                 left_controls.child(studio_chip.child(t(lang, "详情边栏", "Inspector")));
@@ -1365,7 +1341,7 @@ impl ProcessesView {
                     .flex_shrink_0()
                     .flex()
                     .items_center()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(12.0))
                     .text_color(theme.text_muted)
                     .whitespace_nowrap()
@@ -1637,6 +1613,7 @@ impl ProcessesView {
         meta: &ProcessRowMeta,
         tier: TableTier,
         damped_cpu_bar_ratio: f32,
+        mem_bar_scale: f32,
         is_selected: bool,
         lang: AppLanguage,
         theme: &ThemePalette,
@@ -1837,7 +1814,7 @@ impl ProcessesView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(10.5))
                     .line_height(relative(1.0))
                     .font_weight(FontWeight::MEDIUM)
@@ -1857,7 +1834,7 @@ impl ProcessesView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(10.5))
                     .line_height(relative(1.0))
                     .font_weight(FontWeight::MEDIUM)
@@ -1874,9 +1851,7 @@ impl ProcessesView {
                     .flex_shrink_0()
                     .px(px(6.0))
                     .rounded(px(SHAPE_XS))
-                    .bg(theme.surface_container)
-                    .border_1()
-                    .border_color(theme.border_subtle)
+                    .bg(count_pill_bg)
                     .flex()
                     .items_center()
                     .justify_center()
@@ -1951,7 +1926,7 @@ impl ProcessesView {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(12.0))
                     .text_color(theme.text_secondary)
                     .whitespace_nowrap()
@@ -2012,7 +1987,7 @@ impl ProcessesView {
             .gap(px(3.0))
             .child(
                 div()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(12.5))
                     .line_height(relative(1.15))
                     .font_weight(if cpu_idle {
@@ -2049,7 +2024,7 @@ impl ProcessesView {
                 .gap(px(3.0))
                 .child(
                     div()
-                        .font_family(mono_font_family())
+                        .font_features(tabular_nums())
                         .text_size(px(12.5))
                         .line_height(relative(1.15))
                         .font_weight(FontWeight::MEDIUM)
@@ -2058,7 +2033,7 @@ impl ProcessesView {
                         .child(format_bytes(row.mem_private_bytes)),
                 )
                 .child(micro_bar(
-                    row.mem_bar_ratio,
+                    row.mem_bar_ratio * mem_bar_scale,
                     mem_color,
                     theme.surface_high,
                     mem_bar_w,
@@ -2073,7 +2048,7 @@ impl ProcessesView {
                 .flex()
                 .items_center()
                 .justify_end()
-                .font_family(mono_font_family())
+                .font_features(tabular_nums())
                 .text_size(px(12.0))
                 .font_weight(if disk_idle {
                     FontWeight::NORMAL
@@ -2101,7 +2076,7 @@ impl ProcessesView {
                 .flex()
                 .items_center()
                 .justify_end()
-                .font_family(mono_font_family())
+                .font_features(tabular_nums())
                 .text_size(px(12.0))
                 .font_weight(if gpu_idle {
                     FontWeight::NORMAL
@@ -2131,7 +2106,7 @@ impl ProcessesView {
                     .flex()
                     .items_center()
                     .justify_end()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .text_size(px(12.0))
                     .text_color(theme.text_secondary)
                     .whitespace_nowrap()
@@ -2146,7 +2121,6 @@ impl ProcessesView {
     fn render_cgroup_spotlight(
         &self,
         snapshot: &SystemSnapshot,
-        static_info: &HostStaticInfo,
         tier: TableTier,
         density: UiDensity,
         lang: AppLanguage,
@@ -2304,57 +2278,13 @@ impl ProcessesView {
             }
         }
 
-        let gpu_summary = snapshot
-            .gpus
-            .first()
-            .map(|g| {
-                if g.vram_total_bytes > 0 {
-                    format!(
-                        "{} ({})",
-                        compact_gpu_model(&g.name),
-                        format_bytes(g.vram_total_bytes)
-                    )
-                } else {
-                    compact_gpu_model(&g.name)
-                }
-            })
-            .unwrap_or_else(|| t(lang, "集成 / 未检测", "Integrated / None").into());
-
-        let board_summary = match (&static_info.motherboard, &static_info.bios_version) {
-            (Some(mb), Some(bios)) => format!("{mb} · {bios}"),
-            (Some(mb), None) => mb.clone(),
-            (None, Some(bios)) => format!("BIOS {bios}"),
-            (None, None) => static_info.kernel_version.clone(),
-        };
-
-        let mem_summary = match static_info.memory_spec.as_deref() {
-            Some(spec) => format!(
-                "{} {}",
-                format_bytes(static_info.total_memory_bytes),
-                compact_memory_label(Some(spec))
-            ),
-            None => format_bytes(static_info.total_memory_bytes),
-        };
-
-        let hover_bg = theme.row_hover;
         let mover_hover_bg = theme.surface_high;
         let mover_hover_border = theme.border_subtle;
         let text_primary = theme.text_primary;
         let text_muted = theme.text_muted;
         let spotlight_card = |pad: f32| {
-            let mut card = div()
-                .p(px(pad))
-                .rounded(px(SHAPE_MD))
-                .bg(theme.stage_bg)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .flex()
-                .flex_col()
-                .gap(px(8.0));
-            if !theme.is_dark {
-                card = card.shadow_xs();
-            }
-            card
+            // Sections are separated by whitespace, not nested boxes.
+            div().py(px(pad * 0.5)).flex().flex_col().gap(px(10.0))
         };
 
         div()
@@ -2386,20 +2316,7 @@ impl ProcessesView {
                             .font_weight(FontWeight::BOLD)
                             .text_color(theme.text_primary)
                             .truncate()
-                            .child(t(lang, "Cgroup 资源聚光灯", "Cgroup Resource Spotlight")),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .px(px(8.0))
-                            .py(px(2.5))
-                            .rounded(px(SHAPE_XS))
-                            .bg(theme.stage_bg)
-                            .text_size(px(11.5))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(theme.text_secondary)
-                            .whitespace_nowrap()
-                            .child(t(lang, "实时切片", "Live Slices")),
+                            .child(t(lang, "资源分布", "Resource Breakdown")),
                     ),
             )
             // Scrollable Spotlight Cards
@@ -2435,8 +2352,8 @@ impl ProcessesView {
                                     .child(
                                         div()
                                             .flex_shrink_0()
-                                            .font_family(mono_font_family())
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_features(tabular_nums())
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.text_primary)
                                             .whitespace_nowrap()
                                             .child(format_bytes(total_bucket_mem)),
@@ -2482,13 +2399,16 @@ impl ProcessesView {
                                                         .bg(color),
                                                 )
                                                 .child(
-                                                    div().text_color(color).truncate().child(label),
+                                                    div()
+                                                        .text_color(theme.text_secondary)
+                                                        .truncate()
+                                                        .child(label),
                                                 ),
                                         )
                                         .child(
                                             div()
                                                 .flex_shrink_0()
-                                                .font_family(mono_font_family())
+                                                .font_features(tabular_nums())
                                                 .font_weight(FontWeight::MEDIUM)
                                                 .text_color(text_primary)
                                                 .whitespace_nowrap()
@@ -2515,27 +2435,7 @@ impl ProcessesView {
                                         IconName::Activity,
                                         t(lang, "活跃资源波动捕捉", "Top Active Movers"),
                                         theme.text_muted,
-                                    ))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(4.0))
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .text_color(theme.disk_amber)
-                                            .whitespace_nowrap()
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_size(px(12.5))
-                                                    .child(IconName::Zap),
-                                            )
-                                            .child(t(lang, "活跃", "Active")),
-                                    ),
+                                    )),
                             )
                             .child(div().flex().flex_col().gap(px(4.0)).children(
                                 movers.into_iter().enumerate().map(
@@ -2550,17 +2450,9 @@ impl ProcessesView {
                                             .gap(px(5.0))
                                             .child(
                                                 div()
-                                                    .w(px(6.0))
-                                                    .h(px(6.0))
-                                                    .flex_shrink_0()
-                                                    .rounded_full()
-                                                    .bg(accent),
-                                            )
-                                            .child(
-                                                div()
-                                                    .font_family(mono_font_family())
+                                                    .font_features(tabular_nums())
                                                     .text_size(px(12.0))
-                                                    .font_weight(FontWeight::SEMIBOLD)
+                                                    .font_weight(FontWeight::MEDIUM)
                                                     .text_color(accent)
                                                     .whitespace_nowrap()
                                                     .child(SharedString::from(metric_str)),
@@ -2621,7 +2513,7 @@ impl ProcessesView {
                                                     .child(
                                                         div()
                                                             .flex_shrink_0()
-                                                            .font_family(mono_font_family())
+                                                            .font_features(tabular_nums())
                                                             .text_size(px(11.0))
                                                             .font_weight(FontWeight::NORMAL)
                                                             .text_color(text_muted)
@@ -2633,90 +2525,6 @@ impl ProcessesView {
                                     },
                                 ),
                             )),
-                    )
-                    // 3. Host Hardware Quick Glance
-                    .child(
-                        spotlight_card(density.card_pad())
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_row()
-                                    .items_center()
-                                    .justify_between()
-                                    .text_size(px(12.5))
-                                    .child(Self::section_header_label(
-                                        IconName::Cpu,
-                                        t(lang, "宿主机硬件速览", "Host Quick Glance"),
-                                        theme.text_muted,
-                                    ))
-                                    .child(
-                                        div()
-                                            .id("spotlight-goto-sysinfo")
-                                            .flex_shrink_0()
-                                            .px(px(7.0))
-                                            .py(px(2.5))
-                                            .rounded(px(SHAPE_SM))
-                                            .flex()
-                                            .flex_row()
-                                            .items_center()
-                                            .gap(px(3.0))
-                                            .cursor_pointer()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(theme.accent)
-                                            .whitespace_nowrap()
-                                            .hover(move |s| s.bg(hover_bg))
-                                            .on_click(cx.listener(|this, _, _, cx| {
-                                                this.telemetry.update(cx, |s, cx| {
-                                                    s.set_active_page(ActivePage::SystemInfo, cx);
-                                                });
-                                            }))
-                                            .child(t(lang, "查看整机档案", "System Info"))
-                                            .child(
-                                                div()
-                                                    .flex()
-                                                    .items_center()
-                                                    .justify_center()
-                                                    .text_size(px(13.0))
-                                                    .child(IconName::ChevronRight),
-                                            ),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .flex_col()
-                                    .gap(px(6.0))
-                                    .text_size(px(12.5))
-                                    .child(Self::kv_row(
-                                        "CPU",
-                                        format!(
-                                            "{} ({}C/{}T)",
-                                            compact_cpu_model(&static_info.cpu_model),
-                                            static_info.physical_cores,
-                                            static_info.logical_cores
-                                        ),
-                                        text_muted,
-                                        text_primary,
-                                    ))
-                                    .child(Self::kv_row(
-                                        t(lang, "内存", "Memory"),
-                                        mem_summary,
-                                        text_muted,
-                                        text_primary,
-                                    ))
-                                    .child(Self::kv_row(
-                                        t(lang, "显卡", "GPU"),
-                                        gpu_summary,
-                                        text_muted,
-                                        text_primary,
-                                    ))
-                                    .child(Self::kv_row(
-                                        t(lang, "主板 / BIOS", "Board / BIOS"),
-                                        board_summary,
-                                        text_muted,
-                                        text_primary,
-                                    )),
-                            ),
                     ),
             )
             // Subtle Footer Hint
@@ -2791,7 +2599,7 @@ impl ProcessesView {
                     .min_w_0()
                     .overflow_hidden()
                     .whitespace_nowrap()
-                    .font_family(mono_font_family())
+                    .font_features(tabular_nums())
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(val_color)
                     .truncate()
@@ -3085,7 +2893,7 @@ impl ProcessesView {
                         .cursor_pointer()
                         .font_family(mono_font_family())
                         .text_size(px(11.5))
-                        .font_weight(FontWeight::SEMIBOLD)
+                        .font_weight(FontWeight::MEDIUM)
                         .text_color(pill_fg)
                         .whitespace_nowrap()
                         .hover(move |s| s.bg(pill_hover_bg).border_color(pill_fg))
@@ -3269,7 +3077,7 @@ impl ProcessesView {
                             .items_center()
                             .font_family(mono_font_family())
                             .text_size(px(10.5))
-                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_weight(FontWeight::MEDIUM)
                             .text_color(theme.text_secondary)
                             .child(format!("Nice {current_nice:+}")),
                     ),
@@ -3545,7 +3353,7 @@ impl ProcessesView {
                                 div()
                                     .flex_shrink_0()
                                     .font_family(mono_font_family())
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.cpu_blue)
                                     .whitespace_nowrap()
                                     .child(format_pct(entry.cpu_pct)),
@@ -3631,7 +3439,7 @@ impl ProcessesView {
                                         div()
                                             .flex_shrink_0()
                                             .font_family(mono_font_family())
-                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .font_weight(FontWeight::MEDIUM)
                                             .text_color(theme.mem_violet)
                                             .whitespace_nowrap()
                                             .child(format_bytes(private_b)),
@@ -3823,7 +3631,7 @@ impl ProcessesView {
                                     .flex_shrink_0()
                                     .font_family(mono_font_family())
                                     .text_size(px(11.5))
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight::MEDIUM)
                                     .text_color(theme.net_cyan)
                                     .child(SharedString::from(total_unique.to_string())),
                             ),
@@ -4020,7 +3828,7 @@ impl ProcessesView {
                                 .cursor_pointer()
                                 .font_family(mono_font_family())
                                 .text_size(px(12.5))
-                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.text_primary)
                                 .whitespace_nowrap()
                                 .hover(move |s| s.bg(btn_hover_bg).border_color(btn_hover_border))
@@ -4693,6 +4501,17 @@ impl Render for ProcessesView {
         let mut next_damped_bars = HashMap::with_capacity(visible_cap);
         let mut row_elements = Vec::with_capacity(visible_cap);
         let default_meta = ProcessRowMeta::default();
+        // Scale bars to the largest visible row so they rank processes against each other.
+        // Against whole-machine capacity nearly every bar collapses to a single dot. The floors
+        // stop an idle system from rendering its busiest 0.3% process as a full bar.
+        let (max_cpu, max_mem) = self
+            .cached_rows
+            .iter()
+            .take(120)
+            .fold((0.25_f32, 0.02_f32), |(c, m), r| {
+                (c.max(r.cpu_bar_ratio), m.max(r.mem_bar_ratio))
+            });
+        let (cpu_bar_scale, mem_bar_scale) = (1.0 / max_cpu, 1.0 / max_mem);
         for (idx, row) in self.cached_rows.iter().take(120).enumerate() {
             let target_ratio = row.cpu_bar_ratio.clamp(0.0, 1.0);
             let damped_cpu_ratio = if bars_settling {
@@ -4715,7 +4534,8 @@ impl Render for ProcessesView {
                 row,
                 meta,
                 tier,
-                damped_cpu_ratio,
+                damped_cpu_ratio * cpu_bar_scale,
+                mem_bar_scale,
                 is_sel,
                 lang,
                 &theme,
@@ -4922,15 +4742,9 @@ impl Render for ProcessesView {
                     cx,
                 ));
             } else {
-                split_stage = split_stage.child(self.render_cgroup_spotlight(
-                    &snapshot,
-                    &static_info,
-                    tier,
-                    density,
-                    lang,
-                    &theme,
-                    cx,
-                ));
+                split_stage = split_stage.child(
+                    self.render_cgroup_spotlight(&snapshot, tier, density, lang, &theme, cx),
+                );
             }
         }
 
